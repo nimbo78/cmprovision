@@ -1,5 +1,11 @@
 """Read-only field lists shared by HDMI and HyperPixel. All fields in older snapshots are optional."""
 import math
+import time
+
+
+def usb_prep_active(data, now=None):
+    until = data.get("usb_prep_until")
+    return type(until) is int and until > (time.time() if now is None else now)
 
 
 def record(value):
@@ -30,6 +36,15 @@ def hardware_rows(device):
     return rows(*[(label, hw.get(key)) for key, label in (
         ("model", "Model"), ("revision", "Revision"), ("ram", "RAM"), ("emmc", "eMMC"),
         ("wifi", "Wi-Fi"), ("sku", "SKU"))])
+
+
+def switch_rows(switch):
+    if switch.get("answering") is False:
+        return []
+    facts = record(switch.get("facts"))
+    return rows(*[(label, facts.get(label)) for label in
+                  ("Software", "Patch", "PoE", "Temp", "CPU", "RAM", "PWR1", "PWR2")
+                  if isinstance(facts.get(label), str)])
 
 
 def has_run(device):

@@ -113,7 +113,11 @@ class PortsPageTest extends TestCase
         $switch = SwitchRow::put(['ip' => '192.0.2.10', 'snmp_community' => 'public']);
         $table = [SwitchSnapshot::OID_SYSNAME.'.0' => 'sw-din',
             SwitchSnapshot::OID_ENT_CLASS.'.1' => 3, SwitchSnapshot::OID_ENT_MODEL.'.1' => 'S5735I-S8U4XN-V2',
-            SwitchSnapshot::OID_ENT_SERIAL.'.1' => 'SW-DIN-123'];
+            SwitchSnapshot::OID_ENT_SERIAL.'.1' => 'SW-DIN-123',
+            SwitchSnapshot::OID_SYSDESCR.'.0' => "Huawei YunShan OS\nVersion 1.25.0.1 (S5700 V600R025C00SPC500)",
+            '.1.3.6.1.4.1.2011.5.25.19.1.8.1.11.0' => 'V600R025SPH180',
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.3.1' => 320000,
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.5.1' => 4300];
         foreach (['GE' => [8, 5], '10GE' => [4, 16]] as $type => [$count, $base])
             for ($n = 1; $n <= $count; $n++) {
                 $index = $base + $n;
@@ -129,6 +133,10 @@ class PortsPageTest extends TestCase
             ->assertSee('Front panel · 90° counterclockwise')
             ->assertSeeHtml('aria-label="sw-din front panel"')
             ->assertSeeHtml('<h3 class="ports-panel-model">S5735I-S8U4XN-V2</h3>')
+            ->assertSeeHtml('aria-label="Switch telemetry"')
+            ->assertSee('V600R025C00SPC500')
+            ->assertSee('SPH180')
+            ->assertSee('4.3 / 320 W')
             ->assertSee('4 × 10GE SFP+')
             ->assertSeeInOrder(['aria-label="10G SFP+"', 'grid-column: 5 / span 2', 'grid-column: 9 / span 2',
                 'grid-column: 13 / span 2', 'grid-column: 16 / span 2', 'aria-label="1G RJ45"',
@@ -148,6 +156,7 @@ class PortsPageTest extends TestCase
         $display = app(WallboardSnapshot::class)->current()['switches'][0];
         $this->assertTrue($display['verified_layout']);
         $this->assertSame('industrial-columns', $display['layout']);
+        $this->assertSame(['Software' => 'V600R025C00SPC500', 'Patch' => 'SPH180', 'PoE' => '4.3 / 320 W'], $display['facts']);
         [$left, $right] = array_column($display['blocks'], 'ports');
         $this->assertSame([0, 2, 4, 6, 9, 11, 13, 15], array_column($left, 'panel_y'));
         $this->assertSame([4, 8, 12, 15], array_column($right, 'panel_y'));

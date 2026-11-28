@@ -474,8 +474,11 @@ def network_strip(c, data, y, limit=2):
 
 
 def header(c, data, now):
+    from display_details import usb_prep_active
+
     counts = data.get('counts', {})
     rescue = rescue_banner(data)
+    prep = '[USB Prep]' if usb_prep_active(data, now) else ''
     if c.cols >= 100:
         # Six columns by three rows are roughly square in a console font.
         # Keep the web mark's simple cm tile; the name is ordinary readable text.
@@ -485,6 +488,8 @@ def header(c, data, now):
         c.text(8, 1, 'cmprovision', 'fg')
         c.text(21, 1, 'PROVISIONING STAND', 'dim')
         x = max(48, c.cols - 36)
+        if prep:
+            c.text(42, 1, prep, 'warn')
         c.text(x, 0, safe(data.get('host')) + ' / HDMI', 'dim')
         count_line = ('LOCAL %02d  OURS %02d  DONE %02d' % (len(data.get('modules', [])), len(data.get('recognized', [])), counts.get('done', 0))) if data.get('recognized') else ('ON STAND %02d   DONE %02d' % (len(data.get('modules', [])), counts.get('done', 0)))
         c.text(x, 1, count_line, 'good')
@@ -496,7 +501,10 @@ def header(c, data, now):
         height = network_strip(c, data, 5) if c.rows >= 30 else 0
         c.line(5 + height)
         return 7 + height
-    c.text(0, 0, '[cm] cmprovision // ' + safe(data.get('host', 'HDMI')), 'accent')
+    host_width = c.cols - len(prep) - 1 if prep else c.cols
+    c.text(0, 0, '[cm] cmprovision // ' + safe(data.get('host', 'HDMI')), 'accent', host_width)
+    if prep:
+        c.text(c.cols - len(prep), 0, prep, 'warn')
     c.text(0, 1, 'PROJECT: ' + safe(data.get('project') or 'none active'), 'dim')
     local = ('LOCAL %d / OURS %d' % (len(data.get('modules', [])), len(data.get('recognized', [])))) if data.get('recognized') else ('ON STAND %d' % len(data.get('modules', [])))
     c.text(0, 2, local + ' / DONE %d / RUN %d / FAIL %d / STALE %d' %
@@ -575,6 +583,7 @@ INDUSTRIAL_MIN_WIDTH = 4 + INDUSTRIAL_GUTTER + 17 * 8 // 2
 
 
 def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_location, host):
+    from display_details import switch_rows
     from hdmi_port_info import link_reading, port_endpoint, power_reading
     span = 16 if width >= INDUSTRIAL_MIN_WIDTH else 8
     pages = 16 // span
@@ -582,7 +591,9 @@ def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_locatio
     available = width - 4 - INDUSTRIAL_GUTTER
     tile_width = 2 * available // (span + 1) - 1
     left = x + 2
-    c.marquee(left, y + 1, 'S/N ' + (safe(switch.get('serial')) or 'unknown'), width - 4, 'dim')
+    caption = ['S/N ' + (safe(switch.get('serial')) or 'unknown')]
+    caption.extend(f'{label} {safe(value)}' for label, value in switch_rows(switch))
+    c.marquee(left, y + 1, ' · '.join(caption), width - 4, 'dim')
 
     # Two offline summaries can leave just six rows above the navigation hint.
     fiber_link_row = height >= 10

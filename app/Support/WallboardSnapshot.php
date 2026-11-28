@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\UsbDiagnosticReport;
 use App\Services\OuiVendors;
 use App\Services\Switch\Stand;
+use App\Services\UsbPrep;
 
 /* Local display only. No HTTP route, credentials, raw logs or commands to modules. The Ports page and this
    reader share the same switch cache and classification; a disconnected historical module is not on the stand. */
@@ -75,7 +76,8 @@ class WallboardSnapshot
                 'serial' => $state['snapshot']['identity']['serial'] ?? null,
                 'verified_layout' => isset($switch['panel']), 'answering' => $answering,
                 'checked_at' => $state['checked_at'], 'silent_since' => $state['error']['since'] ?? null, 'blocks' => $blocks]
-                + array_intersect_key($switch['panel'] ?? [], ['layout' => true]);
+                + array_intersect_key($switch['panel'] ?? [], ['layout' => true])
+                + ($answering ? array_intersect_key($state['snapshot'] ?? [], ['facts' => true]) : []);
         }
 
         // No map: no switch configured, or none has answered yet. The modules that are on the bench still count.
@@ -120,6 +122,7 @@ class WallboardSnapshot
             // Both local displays use the same station-wide sunrise calculation as the web UI.
             'display_auto_mode' => DisplaySunMode::auto(now()->toDateTimeImmutable(), SunPlace::forZone(config('app.display_timezone'))),
             'hdmi_auto_mode' => Setting::find('hdmi_color_mode')?->value === 'auto',
+            'usb_prep_until' => app(UsbPrep::class)->until(),
             // Independent of FPMS enablement: HDMI and either panel layout consume the same secret-free status.
             'rescue_wifi' => app(\App\Services\RescueWifi::class)->status(),
             // Both displays share the bounded, secret-free 30-second network snapshot, independently of FPMS enablement.

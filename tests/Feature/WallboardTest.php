@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Livewire\WallboardSettings;
 use App\Models\Cm;
+use App\Models\Setting;
 use App\Models\User;
 use App\Models\UsbDiagnosticReport;
 use App\Services\Switch\MacTable;
@@ -63,6 +64,20 @@ class WallboardTest extends TestCase
         $this->assertArrayNotHasKey('config', $snapshot['switches'][0]);
         $this->assertArrayNotHasKey('storage_diagnostics', $snapshot['modules'][0]);
         $this->assertSame('failed', $cm->fresh()->phase, 'a snapshot does not restart or alter a run');
+    }
+
+    public function test_usb_prep_deadline_is_shared_with_the_displays_even_when_fpms_is_disabled(): void
+    {
+        $this->stand();
+        $reader = app(WallboardSnapshot::class);
+        $this->assertNull($reader->current()['usb_prep_until']);
+
+        $until = now()->addMinutes(60)->getTimestamp();
+        Setting::updateOrCreate(['key' => 'usb_prep_until'], ['value' => (string) $until]);
+        $this->assertSame($until, $reader->current()['usb_prep_until']);
+
+        app(\App\Services\UsbPrep::class)->stop();
+        $this->assertSame(0, $reader->current()['usb_prep_until']);
     }
 
     public function test_each_switch_keeps_its_own_chassis_serial_after_a_poll_times_out()

@@ -23,7 +23,7 @@ def passports(data):
                     name = None
                     kind = "PoE without link" if port.get("link_up") is False else "Powered port"
                 elif port.get("server") or port.get("station"):
-                    kind = "This station" if port.get("server") else "Other station"
+                    continue
                 elif name:
                     kind = "Network neighbor"
                 else:

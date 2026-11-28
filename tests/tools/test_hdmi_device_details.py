@@ -73,6 +73,13 @@ class CardDetailsTest(unittest.TestCase):
         self.assertFalse(details.has_run(selected[1]))
         self.assertEqual([{"serial":"A"}], data["modules"])
 
+    def test_connected_stations_are_not_device_slides(self):
+        ports = [dict(name="Gi0/1", port_id="p1", link_up=True, server=True, endpoint="local"),
+                 dict(name="Gi0/2", port_id="p2", link_up=True, station={"name": "peer"}, endpoint="peer"),
+                 dict(name="Gi0/3", port_id="p3", link_up=True, endpoint="access-point")]
+        data = {"switches": [dict(name="sw", blocks=[dict(ports=ports)])]}
+        self.assertEqual(["access-point"], [card["name"] for card in passports(data)])
+
     def test_simultaneous_failures_queue_once_and_a_disconnected_one_is_dropped(self):
         slides = PassportRotation()
         cards = [dict(serial=s, state="fail") for s in ("A","B","C")]

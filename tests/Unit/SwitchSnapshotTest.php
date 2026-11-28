@@ -123,6 +123,16 @@ class SwitchSnapshotTest extends TestCase
             SwitchSnapshot::OID_ENT_NAME.'.16842753' => 'S5735I-S8U4XN-V2 1',
             SwitchSnapshot::OID_ENT_SERIAL.'.16842753' => 'test-chassis',
             SwitchSnapshot::OID_ENT_HW_REV.'.16842753' => 'ES5D2V12S036 VER A',
+            '.1.3.6.1.2.1.47.1.1.1.1.10.16842753' => 'V600R025C00SPC500',
+            '.1.3.6.1.4.1.2011.5.25.19.1.8.1.11.0' => 'V600R025SPH180',
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.3.1' => 320000,
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.5.1' => 4300,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11.16777216' => 0,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11.16842753' => 48,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5.16842753' => 11,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7.16842753' => 46,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.1' => 2,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.2' => 1,
         ];
         $s = $this->take($table);
         $this->assertSame('S5735I-S8U4XN-V2', $s['model']);
@@ -132,6 +142,10 @@ class SwitchSnapshotTest extends TestCase
         $this->assertNull($s['ports'][17]['transceiver']);
         $this->assertNull($s['ports'][17]['poe']);
         $this->assertNull($s['ports'][18]['media']);
+        $this->assertSame([
+            'Software' => 'V600R025C00SPC500', 'Patch' => 'SPH180', 'PoE' => '4.3 / 320 W',
+            'Temp' => '48 °C', 'CPU' => '11%', 'RAM' => '46%', 'PWR1' => 'No input', 'PWR2' => 'On',
+        ], $s['facts']);
 
         foreach ([
             [SwitchSnapshot::OID_ENT_SERIAL.'.16842753' => 'another-board'],
@@ -143,6 +157,7 @@ class SwitchSnapshotTest extends TestCase
             $s = $this->take($different + $table);
             $this->assertSame('CloudEngine S5735I-S-V2', $s['model']);
             $this->assertNull($s['ports'][17]['media']);
+            $this->assertArrayNotHasKey('facts', $s);
         }
     }
 

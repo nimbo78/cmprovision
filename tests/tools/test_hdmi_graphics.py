@@ -104,6 +104,15 @@ class GraphicsTest(unittest.TestCase):
             self.assertIn(value, labels)
         self.assertGreaterEqual(labels.count("assembly-west"), 3)  # roster, current front panel and card
 
+    def test_usb_prep_badge_expires_without_a_new_snapshot(self):
+        data = dict(example(), usb_prep_until=110)
+        for view in ("desk", "map", "flow", "engineer", "tour"):
+            with self.subTest(view=view):
+                _, active = self.draw(data, view=view, now=109)
+                _, expired = self.draw(data, view=view, now=110)
+                self.assertIn("USB Prep", [label for label, _ in active])
+                self.assertNotIn("USB Prep", [label for label, _ in expired])
+
     def test_verified_catalyst_chassis_displays_every_socket_in_physical_order(self):
         for count, suffix, size, palette in ((24, "P-4X", (1600, 900), "warm"), (48, "T-4G-E", (1600, 670), "warm-light"),
                                             (24, "T-4G-A", (1280, 720), "neutral-light"), (48, "P-4X", (1920, 1080), "neutral")):

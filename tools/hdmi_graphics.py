@@ -500,6 +500,12 @@ def header(p, board, data):
                 ("Failed",counts.get("failed",0),"bad"), ("Silent",counts.get("stale",0),"warn"))
     counter_start = right-6*84
     p.label(margin, 105, "Provisioning stand", 38, weight="bold")
+    if details.usb_prep_active(data, p.now):
+        x = margin + p.measure("Provisioning stand", 38, "bold") + 18
+        caption = "USB Prep"
+        w = p.measure(caption, 17, "bold") + 24
+        p.rect(x, 91, w, 28, "amber", radius=7)
+        p.label(x + 12, 105, caption, 17, "warn", "bold")
     p.label(margin, 146, "Project", 17, "muted")
     project = clean(data.get("project") or "None active")
     project_width = min(p.w*.28, max(90,p.measure(project,17,"bold")))
@@ -667,9 +673,16 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
         p.chip(chip_x, y+27, page_name, size=14, outlined=True)
     p.label(x+71, y+27, switch.get("name") or "Switch %d" % (index+1), 21, weight="mono", width=chip_x-x-84, hostname=True)
     switch_details(p, switch, x+71, y+51, w-91)
+    top = y+65
+    facts = dict(details.switch_rows(switch))
+    for keys in (("Software", "Patch", "PoE"), ("Temp", "CPU", "RAM", "PWR1", "PWR2")):
+        line = " · ".join(f"{label} {facts[label]}" for label in keys if label in facts)
+        if line:
+            p.label(x+21, top+9, line, 15, "fg", width=w-42, scroll=True)
+            top += 20
     legend_y = y+h-40
     if industrial_columns(switch):
-        industrial_panel(p, board, stand, index, groups, card, x+20, y+65, w-40, legend_y-y-72)
+        industrial_panel(p, board, stand, index, groups, card, x+20, top, w-40, legend_y-top-7)
     elif groups:
         columns = [math.ceil(len(b["ports"])/b["rows"]) for b in groups]
         inner = w-42

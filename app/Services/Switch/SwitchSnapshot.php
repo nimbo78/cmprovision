@@ -148,7 +148,7 @@ class SwitchSnapshot
         foreach (array_keys($ports) as $ifIndex)
         {
             $connector = null;
-            if ($identity['model'] === 'S5735I-S8U4XN-V2')
+            if ($identity['model'] === HuaweiSwitchTelemetry::MODEL)
             {
                 $name = $ports[$ifIndex]['name'];
                 if (preg_match('/^GE1\/0\/[1-8]$/iD', $name))
@@ -158,6 +158,10 @@ class SwitchSnapshot
             }
             $ports[$ifIndex] += $media[$ifIndex] ?? ['media' => $connector, 'transceiver' => null];
         }
+
+        $facts = $identity['model'] === HuaweiSwitchTelemetry::MODEL
+            ? (new HuaweiSwitchTelemetry($this->snmp))->read($identity['main_board'])
+            : [];
 
         return [
             'id' => $this->id,
@@ -170,7 +174,7 @@ class SwitchSnapshot
             'poe' => (bool) $poe,
             'discovery' => $seen['discovery'],
             'ports' => $ports,
-        ];
+        ] + ($facts ? ['facts' => $facts] : []);
     }
 
     /* The addresses the switch itself answers from: base MAC, its interfaces' (SVI and ports) and the ARP entry of its
@@ -260,7 +264,7 @@ class SwitchSnapshot
     protected function identity(array $classes): array
     {
         $chassis = array_search(3, array_map('intval', $classes), true);
-        $model = $revision = $serial = null;
+        $board = $model = $revision = $serial = null;
         if ($chassis !== false)
         {
             $model = $this->value(self::OID_ENT_MODEL.'.'.$chassis);
@@ -286,6 +290,8 @@ class SwitchSnapshot
                         break;
                     }
             }
+            if ($model === HuaweiSwitchTelemetry::MODEL && $board === null)
+                $board = $this->yunshanFixedBoard($classes, $serial);
         }
         $mac = $this->value(self::OID_BRIDGE_ADDRESS.'.0', false);   // six octets as they are (SNMP_VALUE_PLAIN)
         return [
@@ -294,6 +300,7 @@ class SwitchSnapshot
             'serial' => $serial,
             'name' => $this->value(self::OID_SYSNAME.'.0'),
             'mac' => self::mac($mac),
+            'main_board' => isset($board['index']) ? (int) $board['index'] : null,
         ];
     }
 
