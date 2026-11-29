@@ -542,6 +542,13 @@ class WallboardTest extends TestCase
         $component->set('view', 'invalid')->call('save')->assertHasErrors('view');
         $component->set('view', 'auto')->set('style', 'invalid')->call('save')->assertHasErrors('style');
         $component->set('style', 'warm')->set('color_mode', 'invalid')->call('save')->assertHasErrors('color_mode');
+        $component->assertSeeHtml('aria-label="Show Switch map in Auto"')
+            ->assertSet('auto_slide_types', Wallboard::AUTO_SLIDE_TYPES)
+            ->set('auto_slide_types', [])->call('save')->assertHasErrors('auto_slide_types')
+            ->set('auto_slide_types', ['invalid'])->call('save')->assertHasErrors('auto_slide_types.0');
+        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'warm', 'view' => 'auto', 'rotation' => 8]
+            + $timings + ['auto_slide_types' => ['map']]);
+        $component->set('color_mode', 'dark')->set('auto_slide_types', ['map'])->call('save')->assertHasNoErrors();
     }
 
     public function test_hdmi_timings_live_in_the_snapshot_and_keep_the_root_config_compatible(): void
@@ -555,11 +562,13 @@ class WallboardTest extends TestCase
         });
 
         $wallboard = app(Wallboard::class);
-        $wallboard->save(Wallboard::DEFAULTS + $timings);
+        $wallboard->save(Wallboard::DEFAULTS + $timings + ['auto_slide_types' => ['map']]);
         $this->assertSame($timings, array_intersect_key($wallboard->settings(), $timings));
         $this->assertSame($timings, app(WallboardSnapshot::class)->current()['hdmi_slide_timings']);
+        $this->assertSame(['map'], app(WallboardSnapshot::class)->current()['hdmi_auto_slide_types']);
 
         $wallboard->save(Wallboard::DEFAULTS);
         $this->assertSame([], app(WallboardSnapshot::class)->current()['hdmi_slide_timings']);
+        $this->assertSame(Wallboard::AUTO_SLIDE_TYPES, app(WallboardSnapshot::class)->current()['hdmi_auto_slide_types']);
     }
 }

@@ -12,6 +12,8 @@ class Wallboard
     const DEFAULTS = ['mode' => 'off', 'palette' => 'warm', 'view' => 'auto', 'rotation' => 12];
     const SLIDE_TIMINGS_KEY = 'hdmi_slide_timings';
     const SLIDE_TIMINGS = ['map_rotation', 'diagnostics_rotation'];
+    const AUTO_SLIDE_TYPES_KEY = 'hdmi_auto_slide_types';
+    const AUTO_SLIDE_TYPES = ['map', 'device', 'diagnostics'];
     const VIEWS = [
         'auto' => 'Auto — stand overview, full switch map or failure diagnostics',
         'desk' => 'Stand console', 'map' => 'Full switch map',
@@ -25,7 +27,22 @@ class Wallboard
             $data['palette'] = ['phosphor' => 'warm', 'mono' => 'neutral'][$data['palette']] ?? $data['palette'];
         $settings = is_array($data) ? array_intersect_key($data, self::DEFAULTS) + self::DEFAULTS : self::DEFAULTS;
 
-        return $settings + self::slideTimings();
+        $types = self::autoSlideTypes();
+
+        return $settings + self::slideTimings() + ($types === self::AUTO_SLIDE_TYPES ? [] : ['auto_slide_types' => $types]);
+    }
+
+    public static function autoSlideTypes(): array
+    {
+        return self::normalizeSlideTypes(json_decode((string) Setting::find(self::AUTO_SLIDE_TYPES_KEY)?->value, true));
+    }
+
+    public static function normalizeSlideTypes(mixed $types): array
+    {
+        if (!is_array($types)) return self::AUTO_SLIDE_TYPES;
+
+        return array_values(array_filter(self::AUTO_SLIDE_TYPES, fn ($type) => in_array($type, $types, true)))
+            ?: self::AUTO_SLIDE_TYPES;
     }
 
     public static function slideTimings(): array
@@ -65,6 +82,12 @@ class Wallboard
             Setting::updateOrCreate(['key' => self::SLIDE_TIMINGS_KEY], ['value' => json_encode($timings, JSON_THROW_ON_ERROR)]);
         } else {
             Setting::destroy(self::SLIDE_TIMINGS_KEY);
+        }
+        $types = self::normalizeSlideTypes($settings['auto_slide_types'] ?? null);
+        if ($types === self::AUTO_SLIDE_TYPES) {
+            Setting::destroy(self::AUTO_SLIDE_TYPES_KEY);
+        } else {
+            Setting::updateOrCreate(['key' => self::AUTO_SLIDE_TYPES_KEY], ['value' => json_encode($types, JSON_THROW_ON_ERROR)]);
         }
     }
 }

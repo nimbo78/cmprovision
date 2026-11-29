@@ -49,6 +49,23 @@ def identity(card):
     return card.get("serial") or (card.get("port_id") or card.get("port"), card.get("mac") or card.get("name"))
 
 
+AUTO_SLIDE_TYPES = ("map", "device", "diagnostics")
+
+
+def auto_slide_types(snapshot):
+    values = snapshot.get("hdmi_auto_slide_types")
+    return (tuple(kind for kind in AUTO_SLIDE_TYPES if kind in values) if isinstance(values, list) else ()) or AUTO_SLIDE_TYPES
+
+
+def visible_tour_tick(tick, device_slots, map_slots, cards, stops):
+    """Translate the filtered tour into the card/bank positions used by the renderer."""
+    if not device_slots and not map_slots:
+        return tick
+    lap, slot = divmod(tick, device_slots + map_slots)
+    phase = slot if slot < device_slots else cards + (slot - device_slots)
+    return lap * (cards + stops) + phase
+
+
 def rotation_seconds(config, snapshot, view, tick, card_count, map_stops):
     if view == "engineer":
         field = "diagnostics_rotation"
@@ -79,13 +96,14 @@ class PassportRotation:
                 self.pending.append(event)
         self.failures = current
 
-    def take(self, cards, tick, tour_length, periodic=True):
+    def take(self, cards, tick, tour_length, periodic=True, *, continuous=False):
         keys = [identity(card) for card in cards]
         while self.pending:
             key, _ = self.pending.popleft()
             if key in keys:
                 return keys.index(key)
-        if not periodic or not keys or tick == 0 or tick % max(1, tour_length) or tick == self.last_tour:
+        tour_due = tick > 0 and tick % max(1, tour_length) == 0 and tick != self.last_tour
+        if not periodic or not keys or not (continuous or tour_due):
             return None
         self.last_tour = tick
         index = (keys.index(self.previous)+1) % len(keys) if self.previous in keys else 0

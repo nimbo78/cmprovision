@@ -42,14 +42,20 @@
         <fieldset>
             <legend class="text-sm font-bold text-fg mb-2">Time per slide (5–60 seconds)</legend>
             <div class="grid gap-4 md:grid-cols-3">
-                @foreach (['map_rotation' => 'Switch map', 'rotation' => 'Device card', 'diagnostics_rotation' => 'Device diagnostics'] as $field => $label)
+                @foreach (['map' => ['map_rotation', 'Switch map'], 'device' => ['rotation', 'Device card'], 'diagnostics' => ['diagnostics_rotation', 'Device diagnostics']] as $type => [$field, $label])
                     <div>
                         <label for="wallboard-{{ $field }}" class="block text-sm text-fg mb-2">{{ $label }}</label>
                         <input id="wallboard-{{ $field }}" type="number" min="5" max="60" wire:model="{{ $field }}" class="cmp-field w-full" required>
                         @error($field) <p class="text-sm text-neg" role="alert">{{ $message }}</p> @enderror
+                        <label class="flex items-center gap-2 mt-2 text-sm">
+                            <input type="checkbox" wire:model="auto_slide_types" value="{{ $type }}" aria-label="Show {{ $label }} in Auto">
+                            Show in Auto
+                        </label>
                     </div>
                 @endforeach
             </div>
+            @error('auto_slide_types') <p class="text-sm text-neg mt-2" role="alert">Select at least one type for Auto.</p> @enderror
+            @error('auto_slide_types.*') <p class="text-sm text-neg mt-2" role="alert">{{ $message }}</p> @enderror
         </fieldset>
         <button type="submit" class="cmp-btn" wire:loading.attr="disabled">Save display settings</button>
         @if($notice) <p class="text-sm text-pos" role="status">{{ $notice }}</p> @endif

@@ -768,7 +768,7 @@ def detail(c, x, y, width, module, now, height=15):
         c.marquee(x, y + 11 + offset, line, width, 'fg')
 
 
-def desk(c, data, module, now, tick, switch_offset=0):
+def desk(c, data, module, now, tick, switch_offset=0, show_device_card=True):
     from hdmi_port_info import industrial_columns
     y = header(c, data, now)
     switches = data.get('switches', [])
@@ -779,9 +779,10 @@ def desk(c, data, module, now, tick, switch_offset=0):
                    + max(0, len(s['blocks']) - 1) + 4 for s in switches if s.get('answering') is not False), default=0)
     width = max(30, min(c.cols - 42, max(round(c.cols * 0.60), natural)))
     height = min(17, max(11, c.rows - y - 10))
-    switch_keys = ports(c, 0, y, c.cols if c.cols < 100 else width, height, switches,
+    show_device_card = show_device_card and c.cols >= 100
+    switch_keys = ports(c, 0, y, width if show_device_card else c.cols, height, switches,
                         data.get('modules', []), tick + switch_offset, data.get('host'), observations)
-    if c.cols >= 100:
+    if show_device_card:
         c.box(width + 2, y, c.cols - width - 2, height, 'DEVICE CARD')
         detail(c, width + 4, y + 1, c.cols - width - 6, module, now, height=height - 2)
     table(c, y + height + 1, data.get('modules', []) + data.get('recognized', []), tick, data.get('unknown', []))
@@ -943,7 +944,8 @@ def next_view(view, graphical):
     return views[(views.index(view) + 1) % len(views)]
 
 
-def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=False, step=0, switch_offset=0):
+def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=False, step=0, switch_offset=0,
+          show_device_card=True):
     from hdmi_rotation import passports
     now = now or time.time()
     c = Canvas(max(1, cols), max(1, rows), step)
@@ -962,8 +964,10 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     switch_keys = None
     if view in ('flow', 'engineer'):
         (flow if view == 'flow' else engineer)(c, data, module, now, tick)
+    elif view == 'empty':
+        engineer(c, data, None, now, tick)
     else:
-        switch_keys = desk(c, data, module, now, tick, switch_offset)
+        switch_keys = desk(c, data, module, now, tick, switch_offset, show_device_card)
     problems = [m for m in modules if m['state'] in ('fail', 'stale')]
     stale = now - data.get('generated_at', 0) > 10
     c.line(rows - 5)
@@ -980,9 +984,15 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     if rows < 30:
         # Short consoles keep their card height; the otherwise empty footer row holds scrolling links.
         network_strip(c, data, rows - 3, limit=1)
-    c.text(0, rows - 2, ('PAUSED' if paused else 'AUTO ROTATION') + ' / CARD %d/%d / %s' %
-           ((selected % len(cards)) + 1 if cards else 0, len(cards), view.upper()), 'dim')
-    keys = 'Alt+F1 console / Alt+F8 board / <- -> / Space pause / V view'
+    current = 'PAUSED' if paused else 'AUTO ROTATION'
+    keys = 'Alt+F1 console / Alt+F8 board'
+    if view == 'desk' and not show_device_card:
+        current += ' / SWITCH MAP'
+    elif view != 'empty':
+        current += ' / CARD %d/%d / %s' % ((selected % len(cards)) + 1 if cards else 0, len(cards), view.upper())
+        keys += ' / <- ->'
+    c.text(0, rows - 2, current, 'dim')
+    keys += ' / Space pause / V view'
     if switch_keys:
         if len(keys) + 3 + len(switch_keys) <= cols:
             keys += ' / ' + switch_keys
@@ -1304,7 +1314,8 @@ def paint_console(screen, canvas, ox, oy, inks):
 
 def display(screen):
     from hdmi_presentation import Presentation
-    from hdmi_rotation import PassportRotation, identity as card_key, passports, rotation_seconds
+    from hdmi_rotation import (AUTO_SLIDE_TYPES, PassportRotation, auto_slide_types, identity as card_key,
+                               passports, rotation_seconds, visible_tour_tick)
 
     curses.curs_set(0)
     screen.timeout(1000)
@@ -1322,6 +1333,7 @@ def display(screen):
     cards, profiles, paused_profiles = [], [], []
     profile = last_geometry = None
     urgent_profile = False
+    previous_types = AUTO_SLIDE_TYPES
     stops = desk_stops = 0
     try:
         while not STOP:
@@ -1359,14 +1371,27 @@ def display(screen):
                 else:
                     stops = desk_stops = sum(s.get('answering') is not False for s in switches)
                 last_geometry = geometry
-            if view != 'auto':
+            types = auto_slide_types(data)
+            if view == 'auto' and types != previous_types:
+                tick, switch_offset, last_rotation = 0, 0, monotonic
+                profile, urgent_profile, rotation.last_tour = None, False, 0
+            previous_types = types
+            if view != 'auto' or 'diagnostics' not in types:
                 profile = None
+            if 'diagnostics' not in types:
+                rotation.pending.clear()
+            device_slots = len(cards) if 'device' in types else 0
+            map_slots = stops if 'map' in types else 0
+            tour_size = device_slots + map_slots
             if access or setup:
                 last_rotation = monotonic
             elif not paused:
                 slot_view = 'engineer' if profile is not None else view
-                duration = rotation_seconds(config, data, slot_view, tick, len(cards),
-                                            desk_stops if slot_view == 'desk' else stops)
+                if slot_view == 'auto':
+                    duration = rotation_seconds(config, data, slot_view, tick, device_slots, map_slots)
+                else:
+                    duration = rotation_seconds(config, data, slot_view, tick, len(cards),
+                                                desk_stops if slot_view == 'desk' else stops)
                 if monotonic-last_rotation >= duration:
                     if profile is None:
                         selected += 1
@@ -1374,9 +1399,9 @@ def display(screen):
                         switch_offset = 0
                     profile = None
                     last_rotation = monotonic
-                if view == 'auto' and (profile is None or (rotation.pending and not urgent_profile)):
+                if view == 'auto' and 'diagnostics' in types and (profile is None or (rotation.pending and not urgent_profile)):
                     urgent_profile = bool(rotation.pending)
-                    index = rotation.take(profiles, tick, len(cards)+stops, periodic=profile is None)
+                    index = rotation.take(profiles, tick, tour_size, periodic=profile is None, continuous=not tour_size)
                     if index is not None:
                         profile = card_key(profiles[index])
                         last_rotation = monotonic
@@ -1384,11 +1409,16 @@ def display(screen):
             if profile_index is None:
                 profile = None
             shown_index = profile_index if profile is not None else selected
-            shown_view = 'engineer' if profile is not None else ('tour' if view == 'auto' else view)
+            shown_view = 'engineer' if profile is not None else view
+            shown_tick = tick
+            if shown_view == 'auto':
+                shown_view = 'tour' if tour_size or 'map' in types else 'empty'
+                shown_tick = visible_tour_tick(tick, device_slots, map_slots, len(cards), stops)
+            show_device_card = view != 'auto' or 'device' in types
             palette = resolved_palette(config['palette'], data)
-            showing = graphics.present(board, data, time.monotonic(), now, selected=shown_index, tick=tick,
+            showing = graphics.present(board, data, time.monotonic(), now, selected=shown_index, tick=shown_tick,
                                        paused=paused, view=shown_view, palette=palette, switch_offset=switch_offset,
-                                       access=access, setup=setup)
+                                       access=access, setup=setup, show_device_card=show_device_card)
             if showing:
                 if not graphical:
                     # A previous text-only access card must not reappear underneath the overlay.
@@ -1404,7 +1434,8 @@ def display(screen):
                     canvas = setup_canvas(setup, width, height)
                 else:
                     canvas = frame(data, width, height, shown_index, shown_view, now=now, tick=tick, paused=paused,
-                                   step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset)
+                                   step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset,
+                                   show_device_card=show_device_card)
                 screen.timeout(int(SCROLL_SECONDS * 1000) if canvas.scrolls else 1000)
                 if graphical or (palette, bool(access)) != palette_name:
                     inks = colors(palette, qr=bool(access))

@@ -113,6 +113,21 @@ class GraphicsTest(unittest.TestCase):
                 self.assertIn("USB Prep", [label for label, _ in active])
                 self.assertNotIn("USB Prep", [label for label, _ in expired])
 
+    def test_map_only_uses_the_full_width_and_keeps_port_labels_without_a_device_card(self):
+        _, items = self.draw(view="tour", tick=2, show_device_card=False)
+        labels = [label for label, _ in items]
+        self.assertIn("Devices on the stand", labels)
+        self.assertTrue(any(label.endswith("Gi0/1") for label in labels))
+        self.assertIn("wlanpi-fd3", labels)
+        self.assertNotIn("Device card", labels)
+        self.assertFalse(any("Card 1 /" in label for label in labels))
+
+        _, items = self.draw(view="empty", show_device_card=False)
+        labels = [label for label, _ in items]
+        self.assertIn("Waiting for a connected module", labels)
+        self.assertNotIn("Device diagnostics", labels)
+        self.assertNotIn("Device card", labels)
+
     def test_verified_catalyst_chassis_displays_every_socket_in_physical_order(self):
         for count, suffix, size, palette in ((24, "P-4X", (1600, 900), "warm"), (48, "T-4G-E", (1600, 670), "warm-light"),
                                             (24, "T-4G-A", (1280, 720), "neutral-light"), (48, "P-4X", (1920, 1080), "neutral")):

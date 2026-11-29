@@ -124,6 +124,7 @@ class WallboardSnapshot
             'display_auto_mode' => DisplaySunMode::auto(now()->toDateTimeImmutable(), SunPlace::forZone(config('app.display_timezone'))),
             'hdmi_auto_mode' => Setting::find('hdmi_color_mode')?->value === 'auto',
             'hdmi_slide_timings' => Wallboard::slideTimings(),
+            'hdmi_auto_slide_types' => Wallboard::autoSlideTypes(),
             'usb_prep_until' => app(UsbPrep::class)->until(),
             // Independent of FPMS enablement: HDMI and either panel layout consume the same secret-free status.
             'rescue_wifi' => app(\App\Services\RescueWifi::class)->status(),

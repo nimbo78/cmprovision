@@ -80,6 +80,7 @@ Choose the view in Settings or press **V** on the station keyboard.
 - **Automatic** tours the stand, including each switch map, then shows one device in detail for one rotation interval. The next tour shows a different device. A newly failed run opens its diagnostics immediately during automatic playback. Simultaneous failures are shown in turn. **Space** holds the current screen.
 
 Use **Time per slide** to set separate durations for the switch map, device cards and device diagnostics. Each accepts 5–60 seconds. The default is 12 seconds, and an upgrade carries the previous interval into all three fields. **←** and **→** select a device.
+Use **Show in Auto** to choose which slide types appear. Clear **Device card** and **Device diagnostics** for a map-only cycle. When diagnostics is cleared, new failures still appear in port status and the device list.
 **Space** pauses or resumes rotation. A local view choice lasts until the renderer stops. Settings defines the next start.
 
 ![HDMI device diagnostics after a verification failure, with the CM4 specifications, project, image and recommended check.](assets/guides/hdmi-device-diagnostics.png)

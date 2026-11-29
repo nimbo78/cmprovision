@@ -5,10 +5,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 import display_details as details
-from hdmi_rotation import PassportRotation, passports, rotation_seconds
+from hdmi_rotation import PassportRotation, auto_slide_types, passports, rotation_seconds, visible_tour_tick
 
 
 class CardDetailsTest(unittest.TestCase):
+    def test_auto_skips_disabled_tour_slots_and_can_rotate_just_diagnostics(self):
+        self.assertEqual(("map",), auto_slide_types({"hdmi_auto_slide_types": ["invalid", "map"]}))
+        self.assertEqual(("map", "device", "diagnostics"), auto_slide_types({}))
+        self.assertEqual([0, 1, 5, 6], [visible_tour_tick(t, 2, 0, 2, 3) for t in range(4)])
+        self.assertEqual([2, 3, 4, 7], [visible_tour_tick(t, 0, 3, 2, 3) for t in range(4)])
+        cards = [{"serial": "A"}, {"serial": "B"}]
+        diagnostics = PassportRotation()
+        self.assertEqual(0, diagnostics.take(cards, 0, 0, continuous=True))
+        self.assertEqual(1, diagnostics.take(cards, 0, 0, continuous=True))
+
     def test_rotation_values_apply_to_fixed_views_and_fall_back_to_legacy_interval(self):
         config = {"rotation": 7}
         snapshot = {"hdmi_slide_timings": {"map_rotation": 40, "diagnostics_rotation": 25}}

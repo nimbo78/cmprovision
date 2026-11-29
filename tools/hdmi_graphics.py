@@ -954,10 +954,10 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         p.label(value_x,cy,clean(details).replace(" / "," · "),17,width=x+w-value_x-21,scroll=True)
 
 
-def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False):
+def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False, show_device_card=True):
     x, y, w, bottom = 42, 237, p.w-84, p.h-80
     left = (w-16)*.616
-    m = cards[selected] if cards else None
+    m = cards[selected] if cards and show_device_card else None
     if stand.switches:
         active = stand.pages[page][0] if page is not None else None
         y = roster(p,stand,active,y,tick)
@@ -970,16 +970,17 @@ def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False)
             return
     available = bottom-y-15
     height = max(280,min(445,available*.65,available-175))
-    switch_panel(p,board,stand,page,m,x,y,left,height,map_fallback)
-    device_card(p,board,m,stand,selected,len(cards),x+left+16,y,w-left-16,height)
+    switch_panel(p,board,stand,page,m,x,y,left if show_device_card else w,height,map_fallback)
+    if show_device_card:
+        device_card(p,board,m,stand,selected,len(cards),x+left+16,y,w-left-16,height)
     table_y = y+height+15
     device_table(p,board,stand,cards,data.get("unknown") or [],selected,tick,x,table_y,w,bottom-table_y)
 
 
-def full_switch_map(p, board, data, stand, index, cards, selected, tick):
+def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_device_card=True):
     switch = stand.switches[index]
     copper, fiber = switch["blocks"][:-1], switch["blocks"][-1]
-    card = cards[selected] if cards else None
+    card = cards[selected] if cards and show_device_card else None
     owner = stand.owner(card)
     x, right, y = 42, p.w-42, 237
     if len(stand.switches)>1:
@@ -1040,7 +1041,7 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick):
         p.label(right-18,fiber_y+25,owner[1]+"  ·  "+clean(name),17,"fg","mono",right-sx-28,
                 align="right",hostname=True)
         p.label(right-18,fiber_y+49,phase(board,card),15,tone(card),"bold",right-sx-28,align="right")
-    else:
+    elif show_device_card:
         p.label(right-18,fiber_y+35,"No selected card on this switch",15,"muted",width=right-sx-28,align="right")
     if tiers == 1:
         table_y = bottom+12
@@ -1232,7 +1233,8 @@ def engineer(p, board, stand, m):
         p.paragraph(gx,step_y+132,value,(w-78)/2,2,16)
 
 
-def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_only=False):
+def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_only=False,
+           show_device_card=True):
     y, right = p.h-65, p.w-42
     p.rect(0,y,p.w,65)
     p.line(0,y,p.w,y)
@@ -1265,8 +1267,13 @@ def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_
         count = "%d switch%s offline" % (len(offline), "es" if len(offline)!=1 else "")
         p.chip(right-mode_width-67-p.measure(count,14,"bold"),y+19,count,"bad",14)
     state = "Paused" if paused else "Auto rotation"
-    current = "%s   ·   Card %d / %d   ·   %s" % (state, selected+1 if cards else 0, len(cards), VIEWS[actual])
-    keys = [("← →","Card")]
+    if actual == "empty":
+        current, keys = state, []
+    elif actual in ("desk", "map") and not show_device_card:
+        current, keys = state+"   ·   Switch map", []
+    else:
+        current = "%s   ·   Card %d / %d   ·   %s" % (state, selected+1 if cards else 0, len(cards), VIEWS[actual])
+        keys = [("← →","Card")]
     if actual in ("desk", "map"):
         switch_pages = switch_only or actual == "map"
         if len(stand.online if switch_pages else stand.pages) > 1:
@@ -1339,7 +1346,8 @@ def private_frame(p, access, setup, remaining):
 
 
 def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=False, palette="warm",
-                 now=None, switch_offset=0, access=None, setup=None, remaining=None, motion=None, monotonic=None):
+                 now=None, switch_offset=0, access=None, setup=None, remaining=None, motion=None, monotonic=None,
+                 show_device_card=True):
     """Render one RGB frame at the output backend's bounded working resolution."""
     data = data or {}
     now = time.time() if now is None else now
@@ -1356,7 +1364,7 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
         view = "engineer"
     if view == "tour":
         view = "auto"
-    if view != "auto" and view not in VIEWS:
+    if view not in ("auto", "empty") and view not in VIEWS:
         view = "desk"
     left = (p.w-100)*.616
     observed = list(data.get("recognized") or []) + list(data.get("unknown") or [])
@@ -1368,18 +1376,20 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
         flow(p,board,data,stand,cards,selected)
     elif view == "engineer":
         engineer(p,board,stand,m)
+    elif view == "empty":
+        engineer(p,board,stand,None)
     else:
         full = set()
         if view in ("auto", "map"):
             full = {i for i,sw in enumerate(stand.switches) if supports_full_map(sw)}
         whole = range(len(stand.switches)) if switch_only else full
-        page = stand.page(m,len(cards),tick,switch_offset,whole)
+        page = stand.page(m if show_device_card else None,len(cards),tick,switch_offset,whole)
         index = stand.pages[page][0] if page is not None else None
         if index in full:
             view = "map"
-            full_switch_map(p,board,data,stand,index,cards,selected,tick)
+            full_switch_map(p,board,data,stand,index,cards,selected,tick,show_device_card)
         else:
             view = "desk"
-            desk(p,board,data,stand,cards,selected,tick,page,map_fallback=switch_only)
-    footer(p,board,data,stand,cards,selected,tick,view,paused,switch_only)
+            desk(p,board,data,stand,cards,selected,tick,page,map_fallback=switch_only,show_device_card=show_device_card)
+    footer(p,board,data,stand,cards,selected,tick,view,paused,switch_only,show_device_card)
     return p.image

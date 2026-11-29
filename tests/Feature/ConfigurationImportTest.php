@@ -360,7 +360,7 @@ class ConfigurationImportTest extends TestCase
         \App\Support\FpmsPanelSettings::saveScreenTimeout(300);
         $this->mock(\App\Services\NetworkProfiles::class)->shouldReceive('ethernetDevices')->andReturn(['eth0']);
         $properties = array_fill_keys(\App\Services\NetworkProfiles::PROPERTIES, '');
-        $timings = $view === 'map' ? ['map_rotation' => 40, 'diagnostics_rotation' => 25] : [];
+        $slideSettings = $view === 'map' ? ['map_rotation' => 40, 'diagnostics_rotation' => 25, 'auto_slide_types' => ['map']] : [];
         $manifest = $this->manifest();
         $manifest['roots'] = ['network-1', 'settings-1'];
         $manifest['objects'] = [
@@ -371,7 +371,7 @@ class ConfigurationImportTest extends TestCase
             ]],
             ['ref' => 'settings-1', 'type' => 'settings', 'omitted_secrets' => [], 'data' => ['group' => 'display', 'values' => [
                 'fpms' => ['theme' => 'classic', 'ports_map' => 'whole', 'color_mode' => 'light'] + $timeout,
-                'wallboard' => ['mode' => 'auto', 'palette' => 'warm-light', 'view' => $view, 'rotation' => 15] + $timings,
+                'wallboard' => ['mode' => 'auto', 'palette' => 'warm-light', 'view' => $view, 'rotation' => 15] + $slideSettings,
                 'fpms_service' => ['enabled' => true, 'open_on_start' => true], 'hdmi_auto' => true,
             ]]],
         ];
@@ -384,7 +384,7 @@ class ConfigurationImportTest extends TestCase
         $this->assertTrue($result['followups']['network']);
         $this->assertTrue($result['followups']['display']['hdmi_auto']);
         $this->assertSame($view, $result['followups']['display']['wallboard']['view']);
-        $this->assertSame($timings, array_intersect_key($result['followups']['display']['wallboard'], $timings));
+        $this->assertSame($slideSettings, array_intersect_key($result['followups']['display']['wallboard'], $slideSettings));
         $this->assertSame('light', Setting::find('fpms_color_mode')->value);
         $this->assertSame($expected, Setting::find('fpms_screen_timeout')->value);
         $this->assertSame('eth0', $operation->fresh()->options['drafts']['network-1']['interface']['parent']);
