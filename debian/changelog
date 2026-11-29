@@ -1,3 +1,14 @@
+cmprovision4 (2.30.15) trixie; urgency=medium
+
+  * Show firmware, hardware health and PoE readings for the Huawei
+    S5735I-S8U4XN-V2 across the stand displays.
+  * Start rpiboot for USB Prep when USB boot is permitted, restore its
+    previous state on stop or expiry and show the mode on local displays.
+  * Set the HDMI dwell time and Auto visibility for each slide type.
+    Keep provisioning progress readable and show missing device icons.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sun, 29 Nov 2026 20:40:00 +0300
+
 cmprovision4 (2.30.14) trixie; urgency=medium
 
   * Add a browser terminal for local USB serial adapters, with per-user
