@@ -1,0 +1,42 @@
+[Unit]
+Description=cmprovision opt-in TCP access to USB consoles
+Wants=network-online.target modprobe@usbserial.service
+After=network-online.target modprobe@usbserial.service
+ConditionPathExists=/etc/default/cmprovision-serial-tcp.json
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/serial-web/serial_tcp.py
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=25s
+User=root
+SupplementaryGroups=dialout
+# Reuse the USB owner checks and pin each listener to the configured interface.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_NET_RAW
+RuntimeDirectory=cmprovision-console
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+TasksMax=32
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

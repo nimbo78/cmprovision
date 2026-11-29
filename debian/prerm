@@ -102,6 +102,11 @@ if [ "$1" = "upgrade" ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "2
     deb-systemd-helper purge cmprovision-serial-web.socket >/dev/null || true
 fi
 
+# Retire the opt-in network listener when the replacement package lacks it.
+if [ "$1" = "remove" ] || { [ "$1" = "upgrade" ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" le "2.30.16"; }; then
+    deb-systemd-invoke stop cmprovision-serial-tcp.service >/dev/null || true
+fi
+
 #DEBHELPER#
 
 exit 0

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @unittest.skipUnless(shutil.which("dpkg") and Path("/bin/sh").is_file(), "Debian package tools required")
 class SerialPackageTest(unittest.TestCase):
-    def test_only_a_downgrade_past_the_broker_stops_its_socket_and_service(self):
+    def test_downgrade_stops_console_units_missing_in_the_target_version(self):
         # Run the installed package's prerm without invoking helpers from the host station.
         script = (ROOT / "debian/prerm").read_text().replace(
             "/usr/lib/cmprovision/", '"$TEST_ROOT"/usr/lib/cmprovision/'
@@ -37,6 +37,8 @@ class SerialPackageTest(unittest.TestCase):
                 ("2.30.14~rc1", retired),
                 ("2.30.14", []),
                 ("2.30.15", []),
+                ("2.30.16", []),
+                ("2.30.17~dev1", []),
             )
             for version, expected in versions:
                 with self.subTest(version=version):
@@ -47,3 +49,19 @@ class SerialPackageTest(unittest.TestCase):
                     )
                     calls = [call for call in log.read_text().splitlines() if "serial-web" in call]
                     self.assertEqual(expected, calls)
+                    tcp_calls = [call for call in log.read_text().splitlines() if "serial-tcp" in call]
+                    tcp_expected = [] if version == "2.30.17~dev1" else [
+                        "deb-systemd-invoke stop cmprovision-serial-tcp.service",
+                    ]
+                    self.assertEqual(tcp_expected, tcp_calls)
+
+    def test_the_network_listener_requires_a_manual_activation(self):
+        unit = "cmprovision-serial-tcp.service"
+        rules = (ROOT / "debian/rules").read_text().splitlines()
+        installs = [line for line in rules if line.lstrip().startswith("dh_installsystemd")
+                    and unit in line.split()]
+        self.assertEqual(1, len(installs))
+        self.assertIn("--no-enable --no-start", installs[0])
+        self.assertIn(f"-X{unit}", "\n".join(rules))
+        service = (ROOT / "debian" / unit).read_text()
+        self.assertIn("ConditionPathExists=/etc/default/cmprovision-serial-tcp.json", service)

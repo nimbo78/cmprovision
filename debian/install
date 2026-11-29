@@ -31,6 +31,7 @@ debian/010_cmprovision etc/sudoers.d
 debian/cmprovision-usb-diagnostics.service lib/systemd/system
 debian/cmprovision-serial-web.socket lib/systemd/system
 debian/cmprovision-serial-web.service lib/systemd/system
+debian/cmprovision-serial-tcp.service lib/systemd/system
 debian/cmprovision-wallboard.service lib/systemd/system
 debian/cmprovision-wallboard-display.service lib/systemd/system
 debian/cmprovision-wallboard-data.service lib/systemd/system
