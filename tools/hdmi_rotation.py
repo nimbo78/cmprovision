@@ -1,11 +1,12 @@
 """Schedule one device passport after each map tour and foreground newly failed runs."""
 from collections import deque
-from display_details import entries
+from display_details import entries, record
 
 
-def passports(data):
+def passports(data, *, include_stations=False):
     """Observed endpoints remain separate from run counts and the production queue."""
     cards = entries(data.get("modules")) + entries(data.get("recognized")) + entries(data.get("unknown"))
+    stations = []
     occupied = {c.get("port_id") for c in cards if c.get("port_id")}
     for switch in entries(data.get("switches")):
         if switch.get("answering") is False:
@@ -16,6 +17,7 @@ def passports(data):
                 if not key or key in occupied or port.get("serials"):
                     continue
                 name = port.get("endpoint")
+                station_kind = None
                 down = port.get("state") == "free" or port.get("link_up") is False
                 if down:
                     if port.get("poe_state") != "delivering":
@@ -23,18 +25,59 @@ def passports(data):
                     name = None
                     kind = "PoE without link" if port.get("link_up") is False else "Powered port"
                 elif port.get("server") or port.get("station"):
-                    kind = "This station" if port.get("server") else "Other station"
+                    if not include_stations:
+                        continue
+                    local = bool(port.get("server"))
+                    station_kind = "local" if local else "peer"
+                    kind = "This station" if local else "Other station"
+                    name = name or (data.get("host") if local else record(port.get("station")).get("name"))
                 elif name:
                     kind = "Network neighbor"
                 else:
                     continue
-                cards.append(dict(port_id=key, port=f"{switch.get('name', '')} {port.get('name', '')}".strip(),
-                                  name=name or kind, state="port", phase=kind, detail=kind, registered=False))
-    return cards
+                card = dict(port_id=key, port=f"{switch.get('name', '')} {port.get('name', '')}".strip(),
+                            name=name or kind, state="port", phase=kind, detail=kind, registered=False)
+                if station_kind:
+                    card["station_kind"] = station_kind
+                    stations.append(card)
+                else:
+                    cards.append(card)
+    return cards + stations
 
 
 def identity(card):
     return card.get("serial") or (card.get("port_id") or card.get("port"), card.get("mac") or card.get("name"))
+
+
+AUTO_SLIDE_TYPES = ("map", "device", "diagnostics")
+
+
+def auto_slide_types(snapshot):
+    values = snapshot.get("hdmi_auto_slide_types")
+    return (tuple(kind for kind in AUTO_SLIDE_TYPES if kind in values) if isinstance(values, list) else ()) or AUTO_SLIDE_TYPES
+
+
+def visible_tour_tick(tick, device_slots, map_slots, cards, stops):
+    """Translate the filtered tour into the card/bank positions used by the renderer."""
+    if not device_slots and not map_slots:
+        return tick
+    lap, slot = divmod(tick, device_slots + map_slots)
+    phase = slot if slot < device_slots else cards + (slot - device_slots)
+    return lap * (cards + stops) + phase
+
+
+def rotation_seconds(config, snapshot, view, tick, card_count, map_stops):
+    if view == "engineer":
+        field = "diagnostics_rotation"
+    elif view == "map" or (
+        view in ("auto", "desk") and (not card_count or tick % (card_count + map_stops) >= card_count)
+    ):
+        field = "map_rotation"
+    else:
+        return config["rotation"]
+
+    seconds = record(snapshot.get("hdmi_slide_timings")).get(field)
+    return seconds if type(seconds) is int and 5 <= seconds <= 60 else config["rotation"]
 
 
 class PassportRotation:
@@ -53,13 +96,14 @@ class PassportRotation:
                 self.pending.append(event)
         self.failures = current
 
-    def take(self, cards, tick, tour_length, periodic=True):
+    def take(self, cards, tick, tour_length, periodic=True, *, continuous=False):
         keys = [identity(card) for card in cards]
         while self.pending:
             key, _ = self.pending.popleft()
             if key in keys:
                 return keys.index(key)
-        if not periodic or not keys or tick == 0 or tick % max(1, tour_length) or tick == self.last_tour:
+        tour_due = tick > 0 and tick % max(1, tour_length) == 0 and tick != self.last_tour
+        if not periodic or not keys or not (continuous or tour_due):
             return None
         self.last_tour = tick
         index = (keys.index(self.previous)+1) % len(keys) if self.previous in keys else 0

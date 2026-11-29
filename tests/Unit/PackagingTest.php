@@ -242,6 +242,23 @@ SH
         $this->assertStringEndsWith("\n", $sudoers);
     }
 
+    public function test_usb_prep_timer_uses_the_app_user_and_sudo_is_limited_to_rpiboot(): void
+    {
+        $install = $this->file('debian/install');
+        foreach (['service', 'timer'] as $suffix) {
+            $this->assertStringContainsString("debian/cmprovision-usb-prep.$suffix lib/systemd/system\n", $install);
+        }
+        $this->assertStringContainsString("debian/cmprovision-usb-prep.conf usr/lib/tmpfiles.d\n", $install);
+        $this->assertStringContainsString("debian/025_cmprovision-usb-prep etc/sudoers.d\n", $install);
+        $service = $this->file('debian/cmprovision-usb-prep.service');
+        $this->assertStringContainsString("User=www-data\n", $service);
+        $this->assertStringContainsString("ExecStart=/usr/bin/php /var/lib/cmprovision/artisan usb-prep:reconcile\n", $service);
+        $this->assertSame(
+            "www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-rpiboot.service, /bin/systemctl stop cmprovision-rpiboot.service\n",
+            $this->file('debian/025_cmprovision-usb-prep'),
+        );
+    }
+
     public function test_vlan_helper_is_root_owned_and_sudo_allows_only_its_named_commands()
     {
         $this->assertStringContainsString("\tinstall -D -m 755 tools/vlan-networks debian/cmprovision4/usr/lib/cmprovision/vlan-networks\n",

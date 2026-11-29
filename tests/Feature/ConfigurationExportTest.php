@@ -109,6 +109,9 @@ class ConfigurationExportTest extends TestCase
         Setting::create(['key' => 'usb_prep_until', 'value' => '9999999999']);
         Setting::create(['key' => 'configuration_transfer_password', 'value' => Crypt::encryptString('master-never-exported')]);
         Setting::create(['key' => 'fpms_color_mode', 'value' => 'light']);
+        Setting::create(['key' => \App\Services\Wallboard::SLIDE_TIMINGS_KEY,
+            'value' => '{"map_rotation":40,"diagnostics_rotation":25}']);
+        Setting::create(['key' => \App\Services\Wallboard::AUTO_SLIDE_TYPES_KEY, 'value' => '["map"]']);
         Setting::create(['key' => 'netbox_site', 'value' => 'Tel Aviv']);
         app(SavedAccounts::class)->save(null, 'Custom sensor', 'sensor', 'sensor-secret', false);
         app(ModuleMark::class)->set(str_repeat('ab', 32));
@@ -124,6 +127,9 @@ class ConfigurationExportTest extends TestCase
         $this->assertStringNotContainsString(Setting::find('reprovision_accounts')->value, $json);
         $display = collect($manifest['objects'])->first(fn ($object) => ($object['data']['group'] ?? '') === 'display');
         $this->assertSame('light', $display['data']['values']['fpms']['color_mode']);
+        $this->assertSame(40, $display['data']['values']['wallboard']['map_rotation']);
+        $this->assertSame(25, $display['data']['values']['wallboard']['diagnostics_rotation']);
+        $this->assertSame(['map'], $display['data']['values']['wallboard']['auto_slide_types']);
         $this->assertArrayHasKey('projects', app(TransferCatalog::class)->choices());
         $this->assertArrayHasKey('sensor_accounts', app(TransferCatalog::class)->choices()['groups']);
     }

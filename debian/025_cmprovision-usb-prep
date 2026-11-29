@@ -1,0 +1,1 @@
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-rpiboot.service, /bin/systemctl stop cmprovision-rpiboot.service

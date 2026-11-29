@@ -5,10 +5,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 import display_details as details
-from hdmi_rotation import PassportRotation, passports
+from hdmi_rotation import PassportRotation, auto_slide_types, passports, rotation_seconds, visible_tour_tick
 
 
 class CardDetailsTest(unittest.TestCase):
+    def test_auto_skips_disabled_tour_slots_and_can_rotate_just_diagnostics(self):
+        self.assertEqual(("map",), auto_slide_types({"hdmi_auto_slide_types": ["invalid", "map"]}))
+        self.assertEqual(("map", "device", "diagnostics"), auto_slide_types({}))
+        self.assertEqual([0, 1, 5, 6], [visible_tour_tick(t, 2, 0, 2, 3) for t in range(4)])
+        self.assertEqual([2, 3, 4, 7], [visible_tour_tick(t, 0, 3, 2, 3) for t in range(4)])
+        cards = [{"serial": "A"}, {"serial": "B"}]
+        diagnostics = PassportRotation()
+        self.assertEqual(0, diagnostics.take(cards, 0, 0, continuous=True))
+        self.assertEqual(1, diagnostics.take(cards, 0, 0, continuous=True))
+
+    def test_rotation_values_apply_to_fixed_views_and_fall_back_to_legacy_interval(self):
+        config = {"rotation": 7}
+        snapshot = {"hdmi_slide_timings": {"map_rotation": 40, "diagnostics_rotation": 25}}
+        self.assertEqual(40, rotation_seconds(config, snapshot, "map", 0, 3, 4))
+        self.assertEqual(7, rotation_seconds(config, snapshot, "flow", 5, 3, 4))
+        self.assertEqual(25, rotation_seconds(config, snapshot, "engineer", 0, 3, 4))
+        self.assertEqual(40, rotation_seconds(config, snapshot, "desk", 3, 3, 4))
+        self.assertEqual(7, rotation_seconds(config, {}, "map", 0, 0, 0))
+        snapshot["hdmi_slide_timings"]["map_rotation"] = True
+        self.assertEqual(7, rotation_seconds(config, snapshot, "map", 0, 0, 0))
+
     def test_hardware_and_run_are_reported_not_assumed(self):
         sensor = dict(name="node", image="sensor.img", project="Factory", phase="write",
                       speed=2621440, eta=65, os_state="pending", hardware={"sku": "CM4104032 (inferred)"})
@@ -72,6 +93,13 @@ class CardDetailsTest(unittest.TestCase):
         self.assertEqual("PoE without link", selected[1]["name"])
         self.assertFalse(details.has_run(selected[1]))
         self.assertEqual([{"serial":"A"}], data["modules"])
+
+    def test_connected_stations_are_not_device_slides(self):
+        ports = [dict(name="Gi0/1", port_id="p1", link_up=True, server=True, endpoint="local"),
+                 dict(name="Gi0/2", port_id="p2", link_up=True, station={"name": "peer"}, endpoint="peer"),
+                 dict(name="Gi0/3", port_id="p3", link_up=True, endpoint="access-point")]
+        data = {"switches": [dict(name="sw", blocks=[dict(ports=ports)])]}
+        self.assertEqual(["access-point"], [card["name"] for card in passports(data)])
 
     def test_simultaneous_failures_queue_once_and_a_disconnected_one_is_dropped(self):
         slides = PassportRotation()

@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Support\Facades\Process;
+use RuntimeException;
+
+/** Track only the rpiboot instance borrowed by USB Prep on this boot. */
+class UsbPrepBootService
+{
+    const UNIT = 'cmprovision-rpiboot.service';
+    private const RELEASED = 'released';
+
+    private function marker(): string
+    {
+        return config('cmprovision.usb_prep_runtime_dir', '/run/cmprovision-usb-prep').'/rpiboot';
+    }
+
+    public function owned(): bool
+    {
+        $saved = $this->savedState();
+
+        return $saved !== null && $saved !== self::RELEASED;
+    }
+
+    /** A board from the temporary USB server may still be booting after the lease ended. */
+    public function permitsProjectBoot(): bool
+    {
+        $saved = $this->savedState();
+        if ($saved === null) return true;
+        if ($saved !== self::RELEASED) return false;
+
+        try {
+            $state = $this->state();
+            return $state['LoadState'] === 'loaded' && $state['ActiveState'] === 'active';
+        } catch (RuntimeException) {
+            return false;
+        }
+    }
+
+    public function ensureRunning(): void
+    {
+        $state = $this->state();
+        if ($state['LoadState'] === 'masked') {
+            throw new RuntimeException('USB boot service is masked. Enable USB boot in the primary station role in Settings → Network.');
+        }
+        if ($state['ActiveState'] === 'active') {
+            return;
+        }
+        if (!in_array($state['ActiveState'], ['inactive', 'failed'], true)) {
+            throw new RuntimeException('USB boot service is changing state. Try again shortly.');
+        }
+
+        // Record ownership before starting the unit, so a killed web request can be reconciled.
+        if (!$this->owned()) $this->save($state['UnitFileState']);
+        $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'start', self::UNIT], 'start');
+        if ($this->state()['ActiveState'] !== 'active') {
+            throw new RuntimeException('USB boot service did not stay running. Check Settings → Status → Logs.');
+        }
+    }
+
+    public function restore(): void
+    {
+        $previous = $this->savedState();
+        if ($previous === null || $previous === self::RELEASED) return;
+
+        $state = $this->state();
+        // A later explicit change to the boot policy takes precedence over this lease.
+        if ($state['UnitFileState'] === $previous) {
+            $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'stop', self::UNIT], 'stop');
+        }
+        $this->save(self::RELEASED);
+    }
+
+    private function savedState(): ?string
+    {
+        if (!is_file($this->marker())) return null;
+        $state = @file_get_contents($this->marker());
+        if ($state === false) {
+            throw new RuntimeException('Could not read USB boot service state.');
+        }
+
+        return $state;
+    }
+
+    private function save(string $state): void
+    {
+        if (@file_put_contents($this->marker(), $state) === false) {
+            throw new RuntimeException('Could not record USB boot service state.');
+        }
+    }
+
+    private function state(): array
+    {
+        $output = $this->run(['/bin/systemctl', 'show', '--property=LoadState,UnitFileState,ActiveState', self::UNIT], 'read');
+        $state = parse_ini_string($output, false, INI_SCANNER_RAW);
+        if (!is_array($state) || !isset($state['LoadState'], $state['UnitFileState'], $state['ActiveState'])
+            || !in_array($state['LoadState'], ['loaded', 'masked'], true)) {
+            throw new RuntimeException('USB boot service is unavailable. Check Settings → Status.');
+        }
+
+        return $state;
+    }
+
+    private function run(array $command, string $action): string
+    {
+        $message = "Could not $action the USB boot service. Check Settings → Status → Logs.";
+        try {
+            $result = Process::timeout(8)->run($command);
+        } catch (ProcessTimedOutException $error) {
+            throw new RuntimeException($message, 0, $error);
+        }
+        if (!$result->successful()) {
+            throw new RuntimeException($message);
+        }
+
+        return $result->output();
+    }
+}

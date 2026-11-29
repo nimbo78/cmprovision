@@ -427,10 +427,12 @@ def supports_full_map(switch):
     return True
 
 
-def tour_stops(switches, size):
+def tour_stops(switches, size, *, full_maps=True):
     scale = min(size[0]/1536, size[1]/900)
     left = (size[0]/scale-100)*.616
     stand = PortMap(switches, [], max(1, int((left-30)/86)))
+    if not full_maps:
+        return len(stand.pages)
     whole = {i for i, sw in enumerate(stand.switches) if supports_full_map(sw)}
     return sum(i not in whole or j == 0 or stand.pages[j-1][0] != i for j, (i, _) in enumerate(stand.pages))
 
@@ -447,7 +449,8 @@ def phase(board, m):
 
 def phase_icon(m):
     return {"run":"shield" if m.get("phase") == "verify" else "run", "ok":"done", "recognized":"shield",
-            "fail":"warn", "stale":"warn"}.get(m.get("state"))
+            "fail":"warn", "stale":"warn", "port":"rj", "unrecognized":"warn",
+            "quiet":"time", "unknown":"chip"}.get(m.get("state"))
 
 
 def identity(board, m):
@@ -500,6 +503,12 @@ def header(p, board, data):
                 ("Failed",counts.get("failed",0),"bad"), ("Silent",counts.get("stale",0),"warn"))
     counter_start = right-6*84
     p.label(margin, 105, "Provisioning stand", 38, weight="bold")
+    if details.usb_prep_active(data, p.now):
+        x = margin + p.measure("Provisioning stand", 38, "bold") + 18
+        caption = "USB Prep"
+        w = p.measure(caption, 17, "bold") + 24
+        p.rect(x, 91, w, 28, "amber", radius=7)
+        p.label(x + 12, 105, caption, 17, "warn", "bold")
     p.label(margin, 146, "Project", 17, "muted")
     project = clean(data.get("project") or "None active")
     project_width = min(p.w*.28, max(90,p.measure(project,17,"bold")))
@@ -667,9 +676,16 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
         p.chip(chip_x, y+27, page_name, size=14, outlined=True)
     p.label(x+71, y+27, switch.get("name") or "Switch %d" % (index+1), 21, weight="mono", width=chip_x-x-84, hostname=True)
     switch_details(p, switch, x+71, y+51, w-91)
+    top = y+65
+    facts = dict(details.switch_rows(switch))
+    for keys in (("Software", "Patch", "PoE"), ("Temp", "CPU", "RAM", "PWR1", "PWR2")):
+        line = " · ".join(f"{label} {facts[label]}" for label in keys if label in facts)
+        if line:
+            p.label(x+21, top+9, line, 15, "fg", width=w-42, scroll=True)
+            top += 20
     legend_y = y+h-40
     if industrial_columns(switch):
-        industrial_panel(p, board, stand, index, groups, card, x+20, y+65, w-40, legend_y-y-72)
+        industrial_panel(p, board, stand, index, groups, card, x+20, top, w-40, legend_y-top-7)
     elif groups:
         columns = [math.ceil(len(b["ports"])/b["rows"]) for b in groups]
         inner = w-42
@@ -848,7 +864,7 @@ def metric(board, m):
 
 def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
-    p.icon_box("chip",x+20,y+13)
+    p.icon_box("shield" if m and m.get("state") == "recognized" else "chip",x+20,y+13)
     p.label(x+71,y+33,"Device card",24,weight="bold")
     p.label(x+w-20,y+33,"%d / %d" % (index+1 if m else 0, total),15,"muted",align="right")
     p.line(x,y+65,x+w,y+65)
@@ -938,10 +954,10 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         p.label(value_x,cy,clean(details).replace(" / "," · "),17,width=x+w-value_x-21,scroll=True)
 
 
-def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False):
+def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False, show_device_card=True):
     x, y, w, bottom = 42, 237, p.w-84, p.h-80
     left = (w-16)*.616
-    m = cards[selected] if cards else None
+    m = cards[selected] if cards and show_device_card else None
     if stand.switches:
         active = stand.pages[page][0] if page is not None else None
         y = roster(p,stand,active,y,tick)
@@ -954,16 +970,17 @@ def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False)
             return
     available = bottom-y-15
     height = max(280,min(445,available*.65,available-175))
-    switch_panel(p,board,stand,page,m,x,y,left,height,map_fallback)
-    device_card(p,board,m,stand,selected,len(cards),x+left+16,y,w-left-16,height)
+    switch_panel(p,board,stand,page,m,x,y,left if show_device_card else w,height,map_fallback)
+    if show_device_card:
+        device_card(p,board,m,stand,selected,len(cards),x+left+16,y,w-left-16,height)
     table_y = y+height+15
     device_table(p,board,stand,cards,data.get("unknown") or [],selected,tick,x,table_y,w,bottom-table_y)
 
 
-def full_switch_map(p, board, data, stand, index, cards, selected, tick):
+def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_device_card=True):
     switch = stand.switches[index]
     copper, fiber = switch["blocks"][:-1], switch["blocks"][-1]
-    card = cards[selected] if cards else None
+    card = cards[selected] if cards and show_device_card else None
     owner = stand.owner(card)
     x, right, y = 42, p.w-42, 237
     if len(stand.switches)>1:
@@ -1024,7 +1041,7 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick):
         p.label(right-18,fiber_y+25,owner[1]+"  ·  "+clean(name),17,"fg","mono",right-sx-28,
                 align="right",hostname=True)
         p.label(right-18,fiber_y+49,phase(board,card),15,tone(card),"bold",right-sx-28,align="right")
-    else:
+    elif show_device_card:
         p.label(right-18,fiber_y+35,"No selected card on this switch",15,"muted",width=right-sx-28,align="right")
     if tiers == 1:
         table_y = bottom+12
@@ -1083,19 +1100,30 @@ def engineer(p, board, stand, m):
         p.label(p.w/2,(y+bottom)/2,"Waiting for a connected module",23,"muted",align="center")
         return
     name = clean(m.get("name") or m.get("mac") or "Unknown device")
+    observed = m.get("state") in ("recognized", "unrecognized", "quiet", "port")
+    name_x = x
+    if not observed:
+        p.symbol("chip", x, y+7, 26, "fg")
+        name_x += 38
     title_width = min(p.measure(name,27,"mono"), w*.40)
-    p.label(x,y+20,name,27,"fg","mono",title_width+1,hostname=True)
-    stand.draw_location(p,m,x+title_width+14,y+21,w-title_width-215,17)
+    p.label(name_x,y+20,name,27,"fg","mono",title_width+1,hostname=True)
+    stand.draw_location(p,m,name_x+title_width+14,y+21,w-title_width-215-(name_x-x),17)
     p.chip(x+w-18-p.measure("Device diagnostics",15,"bold"),y+18,"Device diagnostics",size=15,outlined=True)
     cy = y+53
     port = stand.port_rows.get(stand.owner(m), {})
-    if m.get("state") in ("recognized", "unrecognized", "quiet", "port"):
+    if observed:
         p.rect(x,cy,w,bottom-cy,"surface","line",14)
         ours = m.get("state") == "recognized"
         title = "Our sensor" if ours else (m.get("phase") or "Network observation")
-        p.icon_box("shield" if ours else "port", x+25,cy+18)
+        station_kind = m.get("station_kind")
+        if station_kind:
+            p.mark(x+25,cy+18,39,peer=station_kind == "peer")
+        else:
+            p.icon_box("shield" if ours else "rj", x+25,cy+18)
         p.label(x+78,cy+40,title,28,"accent" if ours or port.get("server") else "fg","bold")
-        p.label(x+26,cy+86,m.get("detail") or "No device identified",21,width=w-52,scroll=True)
+        subtitle = m.get("detail") or "No device identified"
+        if subtitle != title:
+            p.label(x+26,cy+86,subtitle,21,width=w-52,scroll=True)
         split = w*.48
         fields = details.observed_rows(m,port)
         station = details.record(port.get("station")) if port.get("state") != "free" and port.get("link_up") is not False else {}
@@ -1103,10 +1131,13 @@ def engineer(p, board, stand, m):
         owner = stand.owner(m)
         switch = stand.switches[owner[0]] if owner else {}
         physical = [("Link", link_reading(port)[0]), ("PoE", power_reading(port)[0])] + details.physical_rows(port,switch)
-        for left, heading, values in ((x+26,"Device",fields),(x+split+26,"Port info",physical)):
-            p.label(left,cy+142,heading,21,"muted","bold")
+        columns = [(x+26,"Device",fields)] if fields else []
+        columns.append((x+26+split if fields else x+26,"Port info",physical))
+        offset = 42 if subtitle == title else 0
+        for left, heading, values in columns:
+            p.label(left,cy+142-offset,heading,21,"muted","bold")
             for i,(label,value) in enumerate(values[:7]):
-                yy = cy+187+i*37
+                yy = cy+187-offset+i*37
                 p.label(left,yy,label,16,"muted",width=142)
                 p.label(left+155,yy,value,18,width=split-193,scroll=True)
         return
@@ -1143,13 +1174,19 @@ def engineer(p, board, stand, m):
     p.label(dx,cy+30,"Provisioning phase" if local_run else "Diagnostic observation",17,"muted","bold")
     status = phase(board,m)
     p.label(dx,cy+79,status,48,tone(m),"bold",inner)
-    if phase_icon(m):
-        p.symbol(phase_icon(m),dx+inner-24,cy+18,23,tone(m))
-    p.label(dx,cy+129,identity(board,m),16,"muted","mono",inner,scroll=True)
+    symbol = phase_icon(m)
+    if symbol:
+        p.symbol(symbol,dx+inner-24,cy+18,23,tone(m))
+    progress = board.progress_text(m) if m.get("state") == "run" else None
+    identity_y = cy+129
+    if progress:
+        p.label(dx,cy+121,progress.replace(" / "," · "),17,tone(m),"bold",inner,scroll=True)
+        identity_y = cy+149
+    p.label(dx,identity_y,identity(board,m),16,"muted","mono",inner,scroll=True)
     diag = m.get("diagnostics") or {}
-    p.label(dx,cy+161,m.get("cause") or diag.get("title") or m.get("detail") or "No diagnostic snapshot yet.",
+    p.label(dx,identity_y+32,m.get("cause") or diag.get("title") or m.get("detail") or "No diagnostic snapshot yet.",
             19,width=inner,scroll=True)
-    status_y = cy+179
+    status_y = identity_y+50
     p.line(dx,status_y,dx+inner,status_y)
     facts = diag.get("facts") or {}
     facts_text = []
@@ -1165,9 +1202,6 @@ def engineer(p, board, stand, m):
     for i,(label,value) in enumerate(run_info):
         p.label(dx,status_y+52+i*26,label,15,"muted",width=86)
         p.label(dx+90,status_y+52+i*26,value,17,width=inner-93,scroll=True)
-    progress = board.progress_text(m) if m.get("state") == "run" else None
-    if progress:
-        p.label(dx,cy+104,progress.replace(" / "," · "),17,tone(m),"bold",inner,scroll=True)
     p.rect(x,step_y,w,bottom-step_y,"surface","line",14)
     p.label(x+23,step_y+24,"Reported steps" if local_run else "Diagnostic report",21,weight="bold")
     phases = (("preinstall","Preinstall"),("write","Write"),("verify","Verify"),
@@ -1199,7 +1233,8 @@ def engineer(p, board, stand, m):
         p.paragraph(gx,step_y+132,value,(w-78)/2,2,16)
 
 
-def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_only=False):
+def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_only=False,
+           show_device_card=True):
     y, right = p.h-65, p.w-42
     p.rect(0,y,p.w,65)
     p.line(0,y,p.w,y)
@@ -1232,8 +1267,13 @@ def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_
         count = "%d switch%s offline" % (len(offline), "es" if len(offline)!=1 else "")
         p.chip(right-mode_width-67-p.measure(count,14,"bold"),y+19,count,"bad",14)
     state = "Paused" if paused else "Auto rotation"
-    current = "%s   ·   Card %d / %d   ·   %s" % (state, selected+1 if cards else 0, len(cards), VIEWS[actual])
-    keys = [("← →","Card")]
+    if actual == "empty":
+        current, keys = state, []
+    elif actual in ("desk", "map") and not show_device_card:
+        current, keys = state+"   ·   Switch map", []
+    else:
+        current = "%s   ·   Card %d / %d   ·   %s" % (state, selected+1 if cards else 0, len(cards), VIEWS[actual])
+        keys = [("← →","Card")]
     if actual in ("desk", "map"):
         switch_pages = switch_only or actual == "map"
         if len(stand.online if switch_pages else stand.pages) > 1:
@@ -1306,7 +1346,8 @@ def private_frame(p, access, setup, remaining):
 
 
 def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=False, palette="warm",
-                 now=None, switch_offset=0, access=None, setup=None, remaining=None, motion=None, monotonic=None):
+                 now=None, switch_offset=0, access=None, setup=None, remaining=None, motion=None, monotonic=None,
+                 show_device_card=True):
     """Render one RGB frame at the output backend's bounded working resolution."""
     data = data or {}
     now = time.time() if now is None else now
@@ -1315,14 +1356,15 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
                 motion=None if private else motion, monotonic=monotonic, scene=(view, switch_offset), slide=tick)
     if private:
         return private_frame(p,access,setup,remaining)
-    cards = passports(data) if view == "engineer" else list(data.get("modules") or [])+list(data.get("recognized") or [])
+    cards = (passports(data, include_stations=paused) if view == "engineer"
+             else list(data.get("modules") or [])+list(data.get("recognized") or []))
     selected = selected%len(cards) if cards else 0
     m = cards[selected] if cards else None
     if view == "auto" and m and m.get("state") in ("fail","stale"):
         view = "engineer"
     if view == "tour":
         view = "auto"
-    if view != "auto" and view not in VIEWS:
+    if view not in ("auto", "empty") and view not in VIEWS:
         view = "desk"
     left = (p.w-100)*.616
     observed = list(data.get("recognized") or []) + list(data.get("unknown") or [])
@@ -1334,18 +1376,20 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
         flow(p,board,data,stand,cards,selected)
     elif view == "engineer":
         engineer(p,board,stand,m)
+    elif view == "empty":
+        engineer(p,board,stand,None)
     else:
         full = set()
         if view in ("auto", "map"):
             full = {i for i,sw in enumerate(stand.switches) if supports_full_map(sw)}
         whole = range(len(stand.switches)) if switch_only else full
-        page = stand.page(m,len(cards),tick,switch_offset,whole)
+        page = stand.page(m if show_device_card else None,len(cards),tick,switch_offset,whole)
         index = stand.pages[page][0] if page is not None else None
         if index in full:
             view = "map"
-            full_switch_map(p,board,data,stand,index,cards,selected,tick)
+            full_switch_map(p,board,data,stand,index,cards,selected,tick,show_device_card)
         else:
             view = "desk"
-            desk(p,board,data,stand,cards,selected,tick,page,map_fallback=switch_only)
-    footer(p,board,data,stand,cards,selected,tick,view,paused,switch_only)
+            desk(p,board,data,stand,cards,selected,tick,page,map_fallback=switch_only,show_device_card=show_device_card)
+    footer(p,board,data,stand,cards,selected,tick,view,paused,switch_only,show_device_card)
     return p.image

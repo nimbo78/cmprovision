@@ -278,7 +278,10 @@ exit 1
             $this->serial = $previous->serial;
         }
         /* The USB preparation (2.12): a board that boots over USB while it is on gets the bootloader and no image */
-        $prep = $req->query('bootmode') == 3 && app(UsbPrep::class)->active();
+        $usbBoot = $req->query('bootmode') == 3;
+        $prep = $usbBoot && app(UsbPrep::class)->active();
+        if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot())
+            return $this->failureScript($req, 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
         $known = $previous?->serial ?? $this->serial;
         if (!$prep && ($reason = ReprovisionIntent::guard($known, Project::getActive(), $req->query('mac'))))
             return $this->failureScript($req, $reason);

@@ -140,6 +140,7 @@ class Ports extends Component
         $modelHeading = $offline === null && ($part['panel']['layout'] ?? null) === 'industrial-columns' ? $part['panel']['model'] : null;
         return ['id' => $id, 'name' => $state['switch']->hostname(), 'modelHeading' => $modelHeading,
                 'line' => self::header($state, $now, $offline !== null, $modelHeading !== null), 'offline' => $offline,
+                'facts' => $offline === null && !$same ? ($snapshot['facts'] ?? []) : [],
                 'placeholder' => $placeholder, 'part' => $part, 'same' => (bool) $same,
                 'noMacTable' => $snapshot && $snapshot['mac_method'] === null && in_array(true, array_column($snapshot['ports'], 'up'), true)];
     }
@@ -159,7 +160,8 @@ class Ports extends Component
         $serial = isset($who['serial']) ? 'S/N '.$who['serial'] : null;
         if ($offline)
             return implode(' · ', array_filter([$name, $model, $serial]));
-        $watts = !empty($snapshot['poe']) ? array_sum(array_map(function ($p) { return $p['poe']['watts'] ?? 0; }, $snapshot['ports'])) : null;
+        $watts = !isset($snapshot['facts']['PoE']) && !empty($snapshot['poe'])
+            ? array_sum(array_map(function ($p) { return $p['poe']['watts'] ?? 0; }, $snapshot['ports'])) : null;
         return implode(' · ', array_filter([
             $name,
             $serial,

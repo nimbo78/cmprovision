@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Livewire\WallboardSettings;
 use App\Models\Cm;
+use App\Models\Setting;
 use App\Models\User;
 use App\Models\UsbDiagnosticReport;
 use App\Services\Switch\MacTable;
@@ -63,6 +64,20 @@ class WallboardTest extends TestCase
         $this->assertArrayNotHasKey('config', $snapshot['switches'][0]);
         $this->assertArrayNotHasKey('storage_diagnostics', $snapshot['modules'][0]);
         $this->assertSame('failed', $cm->fresh()->phase, 'a snapshot does not restart or alter a run');
+    }
+
+    public function test_usb_prep_deadline_is_shared_with_the_displays_even_when_fpms_is_disabled(): void
+    {
+        $this->stand();
+        $reader = app(WallboardSnapshot::class);
+        $this->assertNull($reader->current()['usb_prep_until']);
+
+        $until = now()->addMinutes(60)->getTimestamp();
+        Setting::updateOrCreate(['key' => 'usb_prep_until'], ['value' => (string) $until]);
+        $this->assertSame($until, $reader->current()['usb_prep_until']);
+
+        app(\App\Services\UsbPrep::class)->stop();
+        $this->assertSame(0, $reader->current()['usb_prep_until']);
     }
 
     public function test_each_switch_keeps_its_own_chassis_serial_after_a_poll_times_out()
@@ -503,24 +518,57 @@ class WallboardTest extends TestCase
     {
         Livewire::test(WallboardSettings::class)->call('save')->assertForbidden();
         $service = $this->mock(Wallboard::class);
-        $service->shouldReceive('settings')->andReturn(Wallboard::DEFAULTS);
+        $service->shouldReceive('settings')->andReturn(array_replace(Wallboard::DEFAULTS, ['rotation' => 18]));
         $service->shouldReceive('status')->andReturn(['state' => 'off', 'connected' => false]);
-        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'warm', 'view' => 'auto', 'rotation' => 12]);
+        $timings = ['map_rotation' => 40, 'diagnostics_rotation' => 25];
+        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'warm', 'view' => 'auto', 'rotation' => 8] + $timings);
         $component = Livewire::actingAs(User::factory()->create())->test(WallboardSettings::class)
+            ->assertSet('map_rotation', 18)->assertSet('diagnostics_rotation', 18)
+            ->assertSee('Time per slide')->assertSee('Device diagnostics')
             ->set('mode', 'shell')->call('save')->assertHasErrors('mode')
             ->set('mode', 'auto')->set('rotation', 0)->call('save')->assertHasErrors('rotation')
-            ->set('rotation', 12)->call('save')->assertHasNoErrors()->assertSee('Saved.');
+            ->set('rotation', 8)->set('map_rotation', 65)->call('save')->assertHasErrors('map_rotation')
+            ->set('map_rotation', 40)->set('diagnostics_rotation', 4)->call('save')->assertHasErrors('diagnostics_rotation')
+            ->set('diagnostics_rotation', 25)->call('save')->assertHasNoErrors()->assertSee('Saved.');
         foreach ([['warm', 'light', 'warm-light'], ['neutral', 'dark', 'neutral'], ['neutral', 'light', 'neutral-light'],
                   ['warm', 'auto', 'warm'], ['neutral', 'auto', 'neutral']] as [$style, $colorMode, $palette]) {
-            $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => $palette, 'view' => 'auto', 'rotation' => 12]);
+            $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => $palette, 'view' => 'auto', 'rotation' => 8] + $timings);
             $component->set('style', $style)->set('color_mode', $colorMode)->call('save')->assertHasNoErrors();
         }
         $this->assertSame('auto', \App\Models\Setting::find('hdmi_color_mode')->value);
         $this->assertTrue(app(WallboardSnapshot::class)->current()['hdmi_auto_mode']);
-        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'neutral', 'view' => 'map', 'rotation' => 12]);
+        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'neutral', 'view' => 'map', 'rotation' => 8] + $timings);
         $component->assertSee('Full switch map')->set('view', 'map')->call('save')->assertHasNoErrors();
         $component->set('view', 'invalid')->call('save')->assertHasErrors('view');
         $component->set('view', 'auto')->set('style', 'invalid')->call('save')->assertHasErrors('style');
         $component->set('style', 'warm')->set('color_mode', 'invalid')->call('save')->assertHasErrors('color_mode');
+        $component->assertSeeHtml('aria-label="Show Switch map in Auto"')
+            ->assertSet('auto_slide_types', Wallboard::AUTO_SLIDE_TYPES)
+            ->set('auto_slide_types', [])->call('save')->assertHasErrors('auto_slide_types')
+            ->set('auto_slide_types', ['invalid'])->call('save')->assertHasErrors('auto_slide_types.0');
+        $service->shouldReceive('save')->once()->with(['mode' => 'auto', 'palette' => 'warm', 'view' => 'auto', 'rotation' => 8]
+            + $timings + ['auto_slide_types' => ['map']]);
+        $component->set('color_mode', 'dark')->set('auto_slide_types', ['map'])->call('save')->assertHasNoErrors();
+    }
+
+    public function test_hdmi_timings_live_in_the_snapshot_and_keep_the_root_config_compatible(): void
+    {
+        $timings = ['map_rotation' => 40, 'diagnostics_rotation' => 25];
+        \Illuminate\Support\Facades\Process::fake(function (\Illuminate\Process\PendingProcess $process) {
+            $this->assertSame(['sudo', '-n', '/usr/lib/cmprovision/wallboard-control'], $process->command);
+            $this->assertSame(Wallboard::DEFAULTS, json_decode($process->input, true));
+
+            return \Illuminate\Support\Facades\Process::result();
+        });
+
+        $wallboard = app(Wallboard::class);
+        $wallboard->save(Wallboard::DEFAULTS + $timings + ['auto_slide_types' => ['map']]);
+        $this->assertSame($timings, array_intersect_key($wallboard->settings(), $timings));
+        $this->assertSame($timings, app(WallboardSnapshot::class)->current()['hdmi_slide_timings']);
+        $this->assertSame(['map'], app(WallboardSnapshot::class)->current()['hdmi_auto_slide_types']);
+
+        $wallboard->save(Wallboard::DEFAULTS);
+        $this->assertSame([], app(WallboardSnapshot::class)->current()['hdmi_slide_timings']);
+        $this->assertSame(Wallboard::AUTO_SLIDE_TYPES, app(WallboardSnapshot::class)->current()['hdmi_auto_slide_types']);
     }
 }

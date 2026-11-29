@@ -26,8 +26,12 @@ class UsbPrepPanel extends Component
 
     public function stop()
     {
-        app(UsbPrep::class)->stop();
-        $this->error = null;
+        try {
+            app(UsbPrep::class)->stop();
+            $this->error = null;
+        } catch (\RuntimeException $e) {
+            $this->error = $e->getMessage();
+        }
     }
 
     public function render()

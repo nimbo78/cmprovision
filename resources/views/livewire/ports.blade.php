@@ -82,6 +82,16 @@
                             <span class="ports-line">{{ $sw['line'] }}</span>
                             <span>{{ $sw['part']['composition'] ?? '' }}</span>
                         </div>
+                        @if ($sw['facts'])
+                            <dl class="flex flex-wrap gap-x-3 gap-y-1 mb-2 text-xs" aria-label="Switch telemetry">
+                                @foreach ($sw['facts'] as $label => $value)
+                                    <div class="inline-flex gap-1">
+                                        <dt class="text-fg-muted">{{ $label }}</dt>
+                                        <dd @class(['font-semibold', 'text-warn' => str_starts_with($label, 'PWR') && $value === 'No input'])>{{ $value }}</dd>
+                                    </div>
+                                @endforeach
+                            </dl>
+                        @endif
                         @if ($sw['placeholder'])
                             <p class="ports-empty">{{ $sw['placeholder'] }}</p>
                         @endif

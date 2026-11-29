@@ -474,8 +474,11 @@ def network_strip(c, data, y, limit=2):
 
 
 def header(c, data, now):
+    from display_details import usb_prep_active
+
     counts = data.get('counts', {})
     rescue = rescue_banner(data)
+    prep = '[USB Prep]' if usb_prep_active(data, now) else ''
     if c.cols >= 100:
         # Six columns by three rows are roughly square in a console font.
         # Keep the web mark's simple cm tile; the name is ordinary readable text.
@@ -485,6 +488,8 @@ def header(c, data, now):
         c.text(8, 1, 'cmprovision', 'fg')
         c.text(21, 1, 'PROVISIONING STAND', 'dim')
         x = max(48, c.cols - 36)
+        if prep:
+            c.text(42, 1, prep, 'warn')
         c.text(x, 0, safe(data.get('host')) + ' / HDMI', 'dim')
         count_line = ('LOCAL %02d  OURS %02d  DONE %02d' % (len(data.get('modules', [])), len(data.get('recognized', [])), counts.get('done', 0))) if data.get('recognized') else ('ON STAND %02d   DONE %02d' % (len(data.get('modules', [])), counts.get('done', 0)))
         c.text(x, 1, count_line, 'good')
@@ -496,7 +501,10 @@ def header(c, data, now):
         height = network_strip(c, data, 5) if c.rows >= 30 else 0
         c.line(5 + height)
         return 7 + height
-    c.text(0, 0, '[cm] cmprovision // ' + safe(data.get('host', 'HDMI')), 'accent')
+    host_width = c.cols - len(prep) - 1 if prep else c.cols
+    c.text(0, 0, '[cm] cmprovision // ' + safe(data.get('host', 'HDMI')), 'accent', host_width)
+    if prep:
+        c.text(c.cols - len(prep), 0, prep, 'warn')
     c.text(0, 1, 'PROJECT: ' + safe(data.get('project') or 'none active'), 'dim')
     local = ('LOCAL %d / OURS %d' % (len(data.get('modules', [])), len(data.get('recognized', [])))) if data.get('recognized') else ('ON STAND %d' % len(data.get('modules', [])))
     c.text(0, 2, local + ' / DONE %d / RUN %d / FAIL %d / STALE %d' %
@@ -575,6 +583,7 @@ INDUSTRIAL_MIN_WIDTH = 4 + INDUSTRIAL_GUTTER + 17 * 8 // 2
 
 
 def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_location, host):
+    from display_details import switch_rows
     from hdmi_port_info import link_reading, port_endpoint, power_reading
     span = 16 if width >= INDUSTRIAL_MIN_WIDTH else 8
     pages = 16 // span
@@ -582,7 +591,9 @@ def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_locatio
     available = width - 4 - INDUSTRIAL_GUTTER
     tile_width = 2 * available // (span + 1) - 1
     left = x + 2
-    c.marquee(left, y + 1, 'S/N ' + (safe(switch.get('serial')) or 'unknown'), width - 4, 'dim')
+    caption = ['S/N ' + (safe(switch.get('serial')) or 'unknown')]
+    caption.extend(f'{label} {safe(value)}' for label, value in switch_rows(switch))
+    c.marquee(left, y + 1, ' · '.join(caption), width - 4, 'dim')
 
     # Two offline summaries can leave just six rows above the navigation hint.
     fiber_link_row = height >= 10
@@ -757,7 +768,7 @@ def detail(c, x, y, width, module, now, height=15):
         c.marquee(x, y + 11 + offset, line, width, 'fg')
 
 
-def desk(c, data, module, now, tick, switch_offset=0):
+def desk(c, data, module, now, tick, switch_offset=0, show_device_card=True):
     from hdmi_port_info import industrial_columns
     y = header(c, data, now)
     switches = data.get('switches', [])
@@ -768,9 +779,10 @@ def desk(c, data, module, now, tick, switch_offset=0):
                    + max(0, len(s['blocks']) - 1) + 4 for s in switches if s.get('answering') is not False), default=0)
     width = max(30, min(c.cols - 42, max(round(c.cols * 0.60), natural)))
     height = min(17, max(11, c.rows - y - 10))
-    switch_keys = ports(c, 0, y, c.cols if c.cols < 100 else width, height, switches,
+    show_device_card = show_device_card and c.cols >= 100
+    switch_keys = ports(c, 0, y, width if show_device_card else c.cols, height, switches,
                         data.get('modules', []), tick + switch_offset, data.get('host'), observations)
-    if c.cols >= 100:
+    if show_device_card:
         c.box(width + 2, y, c.cols - width - 2, height, 'DEVICE CARD')
         detail(c, width + 4, y + 1, c.cols - width - 6, module, now, height=height - 2)
     table(c, y + height + 1, data.get('modules', []) + data.get('recognized', []), tick, data.get('unknown', []))
@@ -932,7 +944,8 @@ def next_view(view, graphical):
     return views[(views.index(view) + 1) % len(views)]
 
 
-def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=False, step=0, switch_offset=0):
+def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=False, step=0, switch_offset=0,
+          show_device_card=True):
     from hdmi_rotation import passports
     now = now or time.time()
     c = Canvas(max(1, cols), max(1, rows), step)
@@ -942,7 +955,7 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     modules = data.get('modules', [])
     switches = data.get('switches', [])
     online = [s for s in switches if s.get('answering') is not False]
-    cards = passports(data) if view == 'engineer' else modules + data.get('recognized', [])
+    cards = passports(data, include_stations=paused) if view == 'engineer' else modules + data.get('recognized', [])
     module = cards[selected % len(cards)] if cards else None
     if view == 'auto':
         view = 'engineer' if module and module['state'] in ('fail', 'stale') else 'desk'
@@ -951,8 +964,10 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     switch_keys = None
     if view in ('flow', 'engineer'):
         (flow if view == 'flow' else engineer)(c, data, module, now, tick)
+    elif view == 'empty':
+        engineer(c, data, None, now, tick)
     else:
-        switch_keys = desk(c, data, module, now, tick, switch_offset)
+        switch_keys = desk(c, data, module, now, tick, switch_offset, show_device_card)
     problems = [m for m in modules if m['state'] in ('fail', 'stale')]
     stale = now - data.get('generated_at', 0) > 10
     c.line(rows - 5)
@@ -969,9 +984,15 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     if rows < 30:
         # Short consoles keep their card height; the otherwise empty footer row holds scrolling links.
         network_strip(c, data, rows - 3, limit=1)
-    c.text(0, rows - 2, ('PAUSED' if paused else 'AUTO ROTATION') + ' / CARD %d/%d / %s' %
-           ((selected % len(cards)) + 1 if cards else 0, len(cards), view.upper()), 'dim')
-    keys = 'Alt+F1 console / Alt+F8 board / <- -> / Space pause / V view'
+    current = 'PAUSED' if paused else 'AUTO ROTATION'
+    keys = 'Alt+F1 console / Alt+F8 board'
+    if view == 'desk' and not show_device_card:
+        current += ' / SWITCH MAP'
+    elif view != 'empty':
+        current += ' / CARD %d/%d / %s' % ((selected % len(cards)) + 1 if cards else 0, len(cards), view.upper())
+        keys += ' / <- ->'
+    c.text(0, rows - 2, current, 'dim')
+    keys += ' / Space pause / V view'
     if switch_keys:
         if len(keys) + 3 + len(switch_keys) <= cols:
             keys += ' / ' + switch_keys
@@ -1293,7 +1314,8 @@ def paint_console(screen, canvas, ox, oy, inks):
 
 def display(screen):
     from hdmi_presentation import Presentation
-    from hdmi_rotation import PassportRotation, identity as card_key, passports
+    from hdmi_rotation import (AUTO_SLIDE_TYPES, PassportRotation, auto_slide_types, identity as card_key,
+                               passports, rotation_seconds, visible_tour_tick)
 
     curses.curs_set(0)
     screen.timeout(1000)
@@ -1308,10 +1330,11 @@ def display(screen):
     palette_name, inks = None, None
     next_poll = 0
     rotation = PassportRotation()
-    cards, profiles = [], []
+    cards, profiles, paused_profiles = [], [], []
     profile = last_geometry = None
     urgent_profile = False
-    stops = 0
+    previous_types = AUTO_SLIDE_TYPES
+    stops = desk_stops = 0
     try:
         while not STOP:
             monotonic, now = time.monotonic(), time.time()
@@ -1323,14 +1346,15 @@ def display(screen):
                 next_poll = monotonic + 0.25
             if update is not None:
                 manual_passports = (view_override or config['view']) == 'engineer'
-                pool = profiles if manual_passports else cards
+                pool = (paused_profiles if paused else profiles) if manual_passports else cards
                 previous = pool[selected % len(pool)] if pool else None
                 identity_key = card_key(previous) if previous else None
                 data = update
                 cards = data['modules'] + data.get('recognized', [])
-                profiles = passports(data)
+                paused_profiles = passports(data, include_stations=True)
+                profiles = [m for m in paused_profiles if not m.get('station_kind')]
                 rotation.observe(profiles)
-                pool = profiles if manual_passports else cards
+                pool = (paused_profiles if paused else profiles) if manual_passports else cards
                 selected = next((i for i, m in enumerate(pool) if card_key(m) == identity_key), 0)
             if poll:
                 access, setup = display_cards(data, now)
@@ -1339,28 +1363,45 @@ def display(screen):
             if update is not None or geometry != last_geometry:
                 switches = data.get('switches') or []
                 if not switches:
-                    stops = 1  # A stand without a configured switch has its own overview.
+                    stops = desk_stops = 1  # A stand without a configured switch has its own overview.
                 elif geometry:
                     from hdmi_graphics import tour_stops
                     stops = tour_stops(switches, geometry)
+                    desk_stops = tour_stops(switches, geometry, full_maps=False)
                 else:
-                    stops = sum(s.get('answering') is not False for s in switches)
+                    stops = desk_stops = sum(s.get('answering') is not False for s in switches)
                 last_geometry = geometry
-            if view != 'auto':
+            types = auto_slide_types(data)
+            if view == 'auto' and types != previous_types:
+                tick, switch_offset, last_rotation = 0, 0, monotonic
+                profile, urgent_profile, rotation.last_tour = None, False, 0
+            previous_types = types
+            if view != 'auto' or 'diagnostics' not in types:
                 profile = None
+            if 'diagnostics' not in types:
+                rotation.pending.clear()
+            device_slots = len(cards) if 'device' in types else 0
+            map_slots = stops if 'map' in types else 0
+            tour_size = device_slots + map_slots
             if access or setup:
                 last_rotation = monotonic
             elif not paused:
-                if monotonic-last_rotation >= config['rotation']:
+                slot_view = 'engineer' if profile is not None else view
+                if slot_view == 'auto':
+                    duration = rotation_seconds(config, data, slot_view, tick, device_slots, map_slots)
+                else:
+                    duration = rotation_seconds(config, data, slot_view, tick, len(cards),
+                                                desk_stops if slot_view == 'desk' else stops)
+                if monotonic-last_rotation >= duration:
                     if profile is None:
                         selected += 1
                         tick += 1
                         switch_offset = 0
                     profile = None
                     last_rotation = monotonic
-                if view == 'auto' and (profile is None or (rotation.pending and not urgent_profile)):
+                if view == 'auto' and 'diagnostics' in types and (profile is None or (rotation.pending and not urgent_profile)):
                     urgent_profile = bool(rotation.pending)
-                    index = rotation.take(profiles, tick, len(cards)+stops, periodic=profile is None)
+                    index = rotation.take(profiles, tick, tour_size, periodic=profile is None, continuous=not tour_size)
                     if index is not None:
                         profile = card_key(profiles[index])
                         last_rotation = monotonic
@@ -1368,11 +1409,16 @@ def display(screen):
             if profile_index is None:
                 profile = None
             shown_index = profile_index if profile is not None else selected
-            shown_view = 'engineer' if profile is not None else ('tour' if view == 'auto' else view)
+            shown_view = 'engineer' if profile is not None else view
+            shown_tick = tick
+            if shown_view == 'auto':
+                shown_view = 'tour' if tour_size or 'map' in types else 'empty'
+                shown_tick = visible_tour_tick(tick, device_slots, map_slots, len(cards), stops)
+            show_device_card = view != 'auto' or 'device' in types
             palette = resolved_palette(config['palette'], data)
-            showing = graphics.present(board, data, time.monotonic(), now, selected=shown_index, tick=tick,
+            showing = graphics.present(board, data, time.monotonic(), now, selected=shown_index, tick=shown_tick,
                                        paused=paused, view=shown_view, palette=palette, switch_offset=switch_offset,
-                                       access=access, setup=setup)
+                                       access=access, setup=setup, show_device_card=show_device_card)
             if showing:
                 if not graphical:
                     # A previous text-only access card must not reappear underneath the overlay.
@@ -1388,7 +1434,8 @@ def display(screen):
                     canvas = setup_canvas(setup, width, height)
                 else:
                     canvas = frame(data, width, height, shown_index, shown_view, now=now, tick=tick, paused=paused,
-                                   step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset)
+                                   step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset,
+                                   show_device_card=show_device_card)
                 screen.timeout(int(SCROLL_SECONDS * 1000) if canvas.scrolls else 1000)
                 if graphical or (palette, bool(access)) != palette_name:
                     inks = colors(palette, qr=bool(access))
@@ -1400,7 +1447,7 @@ def display(screen):
             key = screen.getch()
             if key in (curses.KEY_RIGHT, ord('n'), curses.KEY_LEFT, ord('b')):
                 delta = 1 if key in (curses.KEY_RIGHT, ord('n')) else -1
-                pool = profiles if view == 'engineer' else cards
+                pool = (paused_profiles if paused else profiles) if view == 'engineer' else cards
                 selected = (selected + delta) % max(1, len(pool))
                 profile = None
                 rotation.last_tour = 0

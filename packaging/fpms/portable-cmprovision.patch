@@ -10643,7 +10643,7 @@ new file mode 100644
 index 0000000..27c61ad
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,380 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10825,6 +10825,11 @@ index 0000000..27c61ad
 +            font=panel.small,
 +            width=97,
 +        )
++        from .display_details import usb_prep_active
++
++        if usb_prep_active(panel.data):
++            draw.rounded_rectangle((77, 3, 124, 19), radius=3, fill=COLORS["panel"])
++            draw.text((100, 11), "USB Prep", font=panel.tiny, fill=COLORS["warn"], anchor="mm")
 +        draw.line((3, 23, 124, 23), fill=COLORS["line"])
 +        if panel.problem:
 +            label(
@@ -11398,10 +11403,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..4675e9e
+index 0000000..28389e5
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1071 @@
+@@ -0,0 +1,1080 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11501,6 +11506,7 @@ index 0000000..4675e9e
 +    """The cm tile, the title, and at the right the dots of the pages, or the age of old data in yellow; on Errors the
 +    red count of modules that need a look."""
 +    from .cmprovision import PAGES
++    from .display_details import usb_prep_active
 +
 +    body, title_font = fonts.font("body"), fonts.font("title")
 +    d.rounded_rectangle((0, 0, 17, 13), radius=3, fill=P["accent"])
@@ -11508,7 +11514,9 @@ index 0000000..4675e9e
 +    right = 127
 +    # Overview tells the age in its yellow band instead of the project line
 +    age = panel.age_label() if panel.page != 0 or panel.detail else ""
-+    if age:
++    if usb_prep_active(panel.data):
++        right -= chip(img, d, right, 6.5, "USB Prep", "warn") + 3
++    elif age:
 +        right -= chip(img, d, right, 6.5, age, "warn") + 3
 +    else:
 +        for i in range(len(PAGES)):
@@ -12226,8 +12234,9 @@ index 0000000..4675e9e
 +
 +
 +def port_lines(panel, row, body, error):
-+    """The scrolling part of a port card: what is on it, its link and PoE."""
++    """The scrolling part of a port card: what is on it, its link, PoE, and switch telemetry."""
 +    from .cmprovision import objects, text
++    from .display_details import switch_rows
 +
 +    lines = []
 +    label = text(row.get("name"))
@@ -12247,6 +12256,11 @@ index 0000000..4675e9e
 +    facts = "  ".join(t for t in (link_speed(row.get("speed")), _watts(row.get("watts"))) if t)
 +    if facts:
 +        lines.append(("muted", body, facts))
++    switch_index = text(row.get("pin")).partition(":")[0]
++    switches = objects(panel.data.get("switches"), 64)
++    if switch_index.isdecimal() and int(switch_index) < len(switches):
++        for label, value in switch_rows(switches[int(switch_index)]):
++            lines.extend(("muted", body, line) for line in fonts.wrap(body, f"{label} {value}", 120))
 +    return lines
 +
 +
@@ -17476,10 +17490,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..c3c5be9
+index 0000000..b34a880
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,925 @@
+@@ -0,0 +1,935 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -17734,7 +17748,7 @@ index 0000000..c3c5be9
 +                if row and any(identity(d) == value for d in self.port_devices(row)):
 +                    self.history.append(self.position())
 +                    p.detail, p.scroll, self.offset, self.section = ("module", value), 0, 0, None
-+            elif kind in ("row", "device"):
++            elif kind in ("row", "device", "switch_info"):
 +                previous = self.position()
 +                if kind == "device":
 +                    p.page = 2
@@ -17751,7 +17765,7 @@ index 0000000..c3c5be9
 +                        else:
 +                            p.key("CENTER")
 +                        self.history.append(previous)
-+                        self.offset, self.section = 0, None
++                        self.offset, self.section = 0, "switch" if kind == "switch_info" else None
 +                        break
 +                else:
 +                    p.page = previous[0]
@@ -17767,6 +17781,8 @@ index 0000000..c3c5be9
 +            return
 +
 +    def frame(self, now=None):
++        from .display_details import usb_prep_active
++
 +        p = self.panel
 +        if p.page == 1 and p.detail is None and self.history and self.history[0][0] == 1:
 +            # A poll closed the card of a switch which stopped answering.
@@ -17808,8 +17824,11 @@ index 0000000..c3c5be9
 +            self.mark(680, 19, "System", 20, "fg")
 +            self.label(708, 21, "System", 17, "fg", 64, "bold")
 +            self.targets.append(((665, 7, 779, 52), ("key", "KEY3")))
++        age_x = 517
++        if usb_prep_active(p.data):
++            age_x = self.pill(500, 16, "USB Prep", "warn") + 10
 +        if p.age_label() and not modal:
-+            self.label(517, 23, p.age_label() + " old", 15, "warn", 139)
++            self.label(age_x, 23, p.age_label() + " old", 15, "warn", 656 - age_x)
 +        if rescue:
 +            self.rescue()
 +        elif setup:
@@ -18034,7 +18053,12 @@ index 0000000..c3c5be9
 +        self.label(20, 109, view["name"], 15, "muted", 192 if view["slots"] else 354, hostname=True)
 +        self.card((18, 137, 781, 336))
 +        if view["slots"]:
-+            self.label(224, 109, view["model"], 15, "fg", 266, "bold")
++            from .display_details import switch_rows
++
++            if switch_rows(switches[n]):
++                self.button((217, 105, 490, 132), view["model"] + " ›", ("switch_info", rows[view["first"]]["pin"]))
++            else:
++                self.label(224, 109, view["model"], 15, "fg", 266, "bold")
 +            self.label(28, 142, "10GE SFP+", 15, "muted", 175, "bold")
 +            self.label(28, 238, "GE RJ45 · PoE", 15, "muted", 175, "bold")
 +            for group, half_pitch, i in view["slots"]:

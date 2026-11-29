@@ -27,6 +27,20 @@ def facts(menu, pairs, top, empty, per_page=5):
 
 
 def port(menu, row, switch, link, power):
+    if menu.section == "switch" and switch.get("answering") is not False:
+        menu.title(switch.get("model") or switch.get("name"))
+        menu.label(24, 116, switch.get("name"), 16, "muted", 377, hostname=True)
+        chassis = switch.get("serial")
+        if chassis:
+            menu.label(418, 116, "S/N " + text(chassis), 16, "muted", 354, "mono")
+        menu.card((18, 147, 781, 402))
+        for index, (label, value) in enumerate(fields.switch_rows(switch)):
+            x = 36 + (index % 2) * 374
+            y = 160 + (index // 2) * 59
+            menu.label(x, y, label, 16, "muted", 340)
+            ink = "warn" if label.startswith("PWR") and value == "No input" else "fg"
+            menu.label(x, y + 22, value, 20, ink, 340, "bold")
+        return
     menu.title(row.get("portname") or row.get("name"))
     menu.label(24, 116, switch.get("name"), 16, "muted", 377, hostname=True)
     chassis = switch.get("serial")
@@ -35,6 +49,8 @@ def port(menu, row, switch, link, power):
     if switch.get("answering") is False:
         menu.label(35, 168, "Switch not responding", 22, "warn")
         return
+    if menu.section is None and fields.switch_rows(switch):
+        menu.button((618, 90, 781, 115), "Switch info", ("section", "switch"))
     connector = row.get("panel_connector")
     readings = [(34, connector or "Link", connector_icon(connector), link)]
     if power[0] is not None:
