@@ -36,6 +36,8 @@ On **Dashboard**, find **USB prep** and select **Start** (accessible name: **Sta
 
 **Expected:** **on** and **Connect a board over USB**. If Start is disabled, read its reason and add or select EEPROM firmware first.
 
+USB Prep starts a stopped USB boot service for the duration of the mode. **Stop** or an expired timer stops a service that USB Prep started. A service that was already running keeps running. Enable a masked USB boot service in the primary station role before you start USB Prep.
+
 ## 2. Connect and prepare the target
 
 > [!WARNING]

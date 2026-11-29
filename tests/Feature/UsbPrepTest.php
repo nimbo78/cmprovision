@@ -23,6 +23,7 @@ class UsbPrepTest extends TestCase
 {
     use RefreshDatabase;
     use \Tests\Support\SendsModuleReports;
+    use \Tests\Support\FakesUsbPrepBootService;
 
     const SERIAL = '10000000e611110c';
     const MAC = 'e4:5f:01:62:9f:d3';
@@ -36,6 +37,7 @@ class UsbPrepTest extends TestCase
         parent::setUp();
         $this->dir = sys_get_temp_dir() . '/cmprovision-prep-' . uniqid();
         mkdir($this->dir . '/default', 0755, true);
+        $this->fakeRpiboot($this->dir);
         config(['cmprovision.firmware_dir' => $this->dir]);
         file_put_contents($this->dir . '/default/pieeprom-2026-09-23.bin', ProjectActivationTest::eepromImage("[all]\nBOOT_UART=0\n"));
         file_put_contents($this->dir . '/default/pieeprom-2025-05-08.bin', ProjectActivationTest::eepromImage("[all]\nBOOT_UART=0\n"));
@@ -95,6 +97,126 @@ class UsbPrepTest extends TestCase
         $this->assertFalse($this->prep()->active());
         $this->prep()->touch();
         $this->assertFalse($this->prep()->active(), 'touching a stopped one does not start it');
+    }
+
+    public function test_an_already_running_usb_boot_service_is_left_running_on_stop_and_expiry(): void
+    {
+        $this->rpibootActive = 'active';
+        $this->prep()->start();
+        $this->prep()->stop();
+        $this->prep()->start();
+        $this->travel(60)->minutes();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+
+        $this->assertFalse($this->prep()->active());
+        $this->assertSame('active', $this->rpibootActive);
+        $this->assertSame([], $this->rpibootActions);
+    }
+
+    public function test_the_timer_keeps_an_extended_lease_and_restores_the_stopped_service_at_expiry(): void
+    {
+        $this->prep()->start();
+        $this->assertSame('active', $this->rpibootActive);
+        $this->travel(50)->minutes();
+        $this->prep()->touch();
+        $this->travel(10)->minutes();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame(['start'], $this->rpibootActions);
+
+        $this->travel(50)->minutes();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+        $this->assertSame('inactive', $this->rpibootActive);
+        $this->assertSame('released', file_get_contents($this->dir.'/rpiboot'));
+    }
+
+    public function test_stop_releases_the_service_and_timer_retries_a_failed_stop(): void
+    {
+        $this->prep()->start();
+        $this->rpibootFailure = 'stop';
+        try {
+            $this->prep()->stop();
+            $this->fail('The failed stop was not reported');
+        } catch (\RuntimeException $error) {
+            $this->assertStringContainsString('Could not stop', $error->getMessage());
+        }
+        $this->assertFalse($this->prep()->active());
+        $this->assertFileExists($this->dir.'/rpiboot');
+
+        $this->rpibootFailure = null;
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame(['start', 'stop', 'stop'], $this->rpibootActions);
+        $this->assertSame('inactive', $this->rpibootActive);
+        $this->assertSame('released', file_get_contents($this->dir.'/rpiboot'));
+    }
+
+    public function test_failed_start_clears_the_mode_and_ownership(): void
+    {
+        $this->rpibootFailure = 'start';
+        try {
+            $this->prep()->start();
+            $this->fail('The failed start was not reported');
+        } catch (\RuntimeException $error) {
+            $this->assertStringContainsString('Could not start', $error->getMessage());
+        }
+
+        $this->assertFalse($this->prep()->active());
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+        $this->assertSame('released', file_get_contents($this->dir.'/rpiboot'));
+    }
+
+    public function test_a_masked_service_preserves_the_mask_and_reports_why_it_cannot_start(): void
+    {
+        $this->rpibootLoad = $this->rpibootEnabled = 'masked';
+        try {
+            $this->prep()->start();
+            $this->fail('The mask was ignored');
+        } catch (\RuntimeException $error) {
+            $this->assertStringContainsString('USB boot service is masked', $error->getMessage());
+        }
+
+        $this->assertFalse($this->prep()->active());
+        $this->assertSame([], $this->rpibootActions);
+    }
+
+    public function test_a_saved_active_deadline_is_reconciled_after_a_station_reboot(): void
+    {
+        Setting::create(['key' => 'usb_prep_until', 'value' => (string) now()->addMinutes(20)->timestamp]);
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertTrue($this->prep()->active());
+        $this->assertSame('active', $this->rpibootActive);
+        $this->prep()->stop();
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+        $this->assertSame('inactive', $this->rpibootActive);
+    }
+
+    public function test_a_later_explicit_boot_policy_change_takes_precedence(): void
+    {
+        $this->prep()->start();
+        $this->rpibootEnabled = 'enabled';
+        $this->prep()->stop();
+
+        $this->assertSame(['start'], $this->rpibootActions);
+        $this->assertSame('active', $this->rpibootActive);
+        $this->assertSame('released', file_get_contents($this->dir.'/rpiboot'));
+    }
+
+    public function test_an_old_usb_boot_cannot_fall_through_to_a_project_when_the_temporary_service_expires(): void
+    {
+        $this->activeProject();
+        $this->prep()->start();
+        $this->travel(60)->minutes();
+
+        $this->get(self::USB)->assertSee('USB Prep ended');
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->get(self::USB)->assertSee('USB Prep ended');
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+
+        // An independent operator start makes ordinary USB provisioning available again.
+        $this->rpibootActive = 'active';
+        $this->get(self::USB)->assertOk()->assertDontSee('USB Prep ended');
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'image_filename' => 'wlanpi-os.img.gz']);
     }
 
     public function test_it_offers_the_newest_default_firmware_and_boots_from_the_network_first()

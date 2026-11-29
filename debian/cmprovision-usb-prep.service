@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the USB Prep deadline and its temporary USB boot service
+After=systemd-tmpfiles-setup.service cmprovision-network-recover.service cmprovision-updates-recover.service cmprovision-backups-recover.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/var/lib/cmprovision
+ExecStart=/usr/bin/php /var/lib/cmprovision/artisan usb-prep:reconcile
+TimeoutStartSec=55

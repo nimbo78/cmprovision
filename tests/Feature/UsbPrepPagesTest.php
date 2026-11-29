@@ -16,6 +16,7 @@ use Tests\TestCase;
 class UsbPrepPagesTest extends TestCase
 {
     use RefreshDatabase;
+    use \Tests\Support\FakesUsbPrepBootService;
 
     protected $dir;
 
@@ -24,6 +25,7 @@ class UsbPrepPagesTest extends TestCase
         parent::setUp();
         $this->dir = sys_get_temp_dir() . '/cmprovision-prep-pages-' . uniqid();
         mkdir($this->dir . '/default', 0755, true);
+        $this->fakeRpiboot($this->dir);
         config(['cmprovision.firmware_dir' => $this->dir]);
         file_put_contents($this->dir . '/default/pieeprom-2026-09-23.bin', ProjectActivationTest::eepromImage("[all]\nBOOT_UART=0\n"));
         @unlink(public_path('uploads/pieeprom-usbprep.bin'));
@@ -63,6 +65,7 @@ class UsbPrepPagesTest extends TestCase
 
         $panel->call('stop');
         $this->assertFalse(app(UsbPrep::class)->active());
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
         $this->assertButton('Start', 'Start USB prep', $panel->html());
         $panel->assertDontSee('Connect a board over USB');
     }

@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\Cm;
 use App\Models\Firmware;
 use App\Models\Setting;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 
 /**
@@ -19,6 +21,8 @@ class UsbPrep
 {
     const IDLE_MINUTES = 60;
     const IMAGE = 'uploads/pieeprom-usbprep.bin';
+
+    public function __construct(private UsbPrepBootService $boot) {}
 
     /* the fleet's headless settings, with the network first: a board with somebody's system on its eMMC goes to the stand
        too (0xf12: the network, then the eMMC, then again) */
@@ -49,23 +53,86 @@ class UsbPrep
     /** Turns it on (the image is made first: a mode that cannot serve is not on). */
     public function start(): void
     {
-        if ($problem = $this->problem()) {
-            throw new RuntimeException($problem);
-        }
-        $this->build();
-        $this->put('usb_prep_until', (string) now()->addMinutes(self::IDLE_MINUTES)->getTimestamp());
+        $this->change(function () {
+            if ($problem = $this->problem()) {
+                throw new RuntimeException($problem);
+            }
+            $this->build();
+            // The board may already be waiting in USB boot. Publish prep mode before serving it.
+            $this->extend();
+            $this->ensureBoot();
+        });
     }
 
     public function stop(): void
     {
-        $this->put('usb_prep_until', '0');
+        $this->change(function () {
+            $this->put('usb_prep_until', '0');
+            $this->boot->restore();
+        });
     }
 
     /** A board came: the hour starts again (a stopped mode stays stopped). */
     public function touch(): void
     {
-        if ($this->active()) {
-            $this->put('usb_prep_until', (string) now()->addMinutes(self::IDLE_MINUTES)->getTimestamp());
+        $this->locked(function () {
+            if ($this->active()) $this->extend();
+        });
+    }
+
+    public function reconcileRpiboot(): void
+    {
+        // Backups, updates and role changes can temporarily stop USB boot. Let them finish.
+        app(NetworkChangeGate::class)->start(function () {
+            if (!$this->active() && !$this->boot->owned()) return;
+
+            $this->locked(function () {
+                if ($this->active()) {
+                    $this->ensureBoot();
+                } else {
+                    $this->boot->restore();
+                }
+            });
+        });
+    }
+
+    private function ensureBoot(): void
+    {
+        try {
+            $this->boot->ensureRunning();
+        } catch (RuntimeException $error) {
+            $this->put('usb_prep_until', '0');
+            try {
+                $this->boot->restore();
+            } catch (RuntimeException $cleanup) {
+                report($cleanup);
+            }
+            throw $error;
+        }
+    }
+
+    private function extend(): void
+    {
+        $this->put('usb_prep_until', (string) now()->addMinutes(self::IDLE_MINUTES)->getTimestamp());
+    }
+
+    private function change(callable $action): void
+    {
+        $changed = app(NetworkChangeGate::class)->start(function () use ($action) {
+            $this->locked($action);
+            return true;
+        });
+        if ($changed !== true) {
+            throw new RuntimeException('The stand is busy with maintenance. Try again shortly.');
+        }
+    }
+
+    private function locked(callable $action): void
+    {
+        try {
+            Cache::lock('usb-prep', 90)->block(12, $action);
+        } catch (LockTimeoutException $error) {
+            throw new RuntimeException('USB Prep is changing. Try again shortly.', 0, $error);
         }
     }
 

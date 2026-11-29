@@ -50,6 +50,10 @@ debian/017_cmprovision-time etc/sudoers.d
 debian/cmprovision-stand-ntp.service lib/systemd/system
 debian/cmprovision-stand-ntp.timer lib/systemd/system
 debian/cmprovision-stand-ntp.conf usr/lib/tmpfiles.d
+debian/cmprovision-usb-prep.conf usr/lib/tmpfiles.d
+debian/cmprovision-usb-prep.service lib/systemd/system
+debian/cmprovision-usb-prep.timer lib/systemd/system
+debian/025_cmprovision-usb-prep etc/sudoers.d
 debian/022_cmprovision-storage etc/sudoers.d
 debian/023_cmprovision-access etc/sudoers.d
 debian/024_cmprovision-first-admin etc/sudoers.d

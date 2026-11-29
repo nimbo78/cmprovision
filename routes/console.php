@@ -17,3 +17,7 @@ use Illuminate\Support\Facades\Artisan;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('usb-prep:reconcile', function (\App\Services\UsbPrep $prep) {
+    $prep->reconcileRpiboot();
+})->purpose('Reconcile the USB Prep deadline with the temporary USB boot service');

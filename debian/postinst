@@ -220,6 +220,10 @@ EOF
         /usr/sbin/cmprovision-backup --prune || true
     fi
 
+    if [ -d /run/systemd/system ]; then
+        systemd-tmpfiles --create /usr/lib/tmpfiles.d/cmprovision-usb-prep.conf
+    fi
+
     # Read the dedicated diagnostic-device rule on the next hotplug; do not retrigger other USB devices.
     # Initialize metadata only; never run boot recovery in the middle of the updater's own dpkg process.
     /usr/bin/python3 -I /usr/lib/cmprovision/station-updates.py --initialize >/dev/null || echo "Update metadata could not be initialized; inspect the updater before applying updates."
