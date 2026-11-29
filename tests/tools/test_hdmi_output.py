@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -215,6 +215,34 @@ class HdmiOutputTest(unittest.TestCase):
         self.addCleanup(screen.close)
         self.assertFalse(self.hw.master)
         return screen
+
+    def test_resolution_uses_the_enabled_hdmi_route_and_current_mode(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'card1').touch()
+        for name, number, enabled in [('HDMI-A-1', 35, 'disabled'), ('HDMI-A-2', 44, 'enabled'),
+                                      ('DPI-1', 49, 'enabled')]:
+            connector = root / ('card1-' + name)
+            connector.mkdir()
+            (connector / 'status').write_text('connected\n')
+            (connector / 'enabled').write_text(enabled)
+            (connector / 'connector_id').write_text(str(number))
+            (connector / 'modes').write_text('3840x2160\n1920x1080\n1280x720\n')
+
+        drm = SimpleNamespace(
+            drmModeGetConnectorCurrent=Mock(return_value=ctypes.pointer(self.module._ConnectorMode(44, 43))),
+            drmModeGetEncoder=Mock(return_value=ctypes.pointer(self.module._EncoderMode(43, 0, 105))),
+            drmModeGetCrtc=Mock(return_value=ctypes.pointer(self.module._CrtcMode(105, 0, 0, 0, 1280, 720, 1))),
+            drmModeFreeConnector=Mock(), drmModeFreeEncoder=Mock(), drmModeFreeCrtc=Mock(),
+        )
+        with patch.object(ctypes, 'CDLL', return_value=drm):
+            self.assertEqual((1280, 720), self.module.hdmi_resolution(root, root))
+
+        for query, object_id in [(drm.drmModeGetConnectorCurrent, 44), (drm.drmModeGetEncoder, 43),
+                                 (drm.drmModeGetCrtc, 105)]:
+            query.assert_called_once()
+            self.assertEqual(object_id, query.call_args.args[1])
+        for free in (drm.drmModeFreeConnector, drm.drmModeFreeEncoder, drm.drmModeFreeCrtc):
+            free.assert_called_once()
 
     def test_only_hdmi_overlay_receives_a_full_color_frame_then_reveals_the_console(self):
         screen = self.open()
