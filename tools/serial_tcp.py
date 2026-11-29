@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
+import fcntl
 import importlib.util
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -14,6 +15,7 @@ import select
 import signal
 import socket
 import stat
+import struct
 import sys
 import termios
 import threading
@@ -22,11 +24,15 @@ import time
 
 CONFIG = Path("/etc/default/cmprovision-serial-tcp.json")
 STAND_INTERFACE = Path("/etc/default/cmprovision-stand-interface")
+RESCUE_STATUS = Path("/run/cmprovision/rescue-wifi.json")
 STAND_AND_RESCUE = (IPv4Network("172.20.0.0/16"), IPv4Network("192.168.240.0/24"))
 IFNAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}")
 BUFFER_LIMIT = 64 * 1024
 IDLE_SECONDS = 15 * 60
+EOF_QUIET_SECONDS = 2
+EOF_MAX_SECONDS = 30
 POLL_MILLISECONDS = 500
+NETWORK_CHECK_SECONDS = 2
 LOG = logging.getLogger("cmprovision-serial-tcp")
 
 # Isolated Python only loads the same root-installed USB inventory and lease as the web broker.
@@ -127,15 +133,33 @@ def stand_interface():
     return interface
 
 
+def rescue_status():
+    try:
+        state = json.loads(read_root_text(RESCUE_STATUS, 65536))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict) or state.get("schema") != 1:
+        raise ValueError("Invalid rescue access point status.")
+    return state
+
+
 def check_management(config):
     if config.interface == stand_interface():
         raise ValueError("The provisioning interface cannot host TCP consoles.")
-
-
-def check_address(config):
     interfaces = json.loads(cli.command(["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", config.interface]))
-    if not any(addr.get("local") == config.address for iface in interfaces for addr in iface.get("addr_info", [])):
+    addresses = {IPv4Address(addr["local"]) for iface in interfaces for addr in iface.get("addr_info", [])}
+    if IPv4Address(config.address) not in addresses:
         raise ValueError("The bind address is not assigned to the management interface.")
+    rescue = rescue_status()
+    if rescue.get("active") and rescue.get("device") == config.interface:
+        raise ValueError("The rescue access point interface cannot host TCP consoles.")
+    blocked = STAND_AND_RESCUE
+    if rescue.get("address"):
+        blocked += (IPv4Network(f"{rescue['address']}/24", strict=False),)
+    if any(address in network for address in addresses for network in blocked):
+        raise ValueError("The interface also carries a provisioning or rescue network.")
+    if any(IPv4Address(client) in network for client in config.clients for network in blocked):
+        raise ValueError("The client allowlist overlaps a provisioning or rescue network.")
 
 
 def open_listener(config, endpoint):
@@ -163,24 +187,38 @@ def open_console(endpoint):
         yield fd
 
 
+def serial_drained(fd):
+    try:
+        pending = fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4))
+    except OSError:
+        return False
+    return struct.unpack("i", pending)[0] == 0
+
+
 def bridge(client, serial, stop):
     client.setblocking(False)
     network = client.fileno()
     to_serial, to_network = bytearray(), bytearray()
     outgoing = {network: to_network, serial: to_serial}
     received = {network: to_serial, serial: to_network}
-    reading_client = True
+    client_eof = None
+    client_writable = True
     last_io = time.monotonic()
-    while not stop.is_set() and time.monotonic() - last_io < IDLE_SECONDS:
-        if not reading_client and not to_serial:
+    while not stop.is_set():
+        now = time.monotonic()
+        if now - last_io >= IDLE_SECONDS:
             return
+        if client_eof is not None:
+            if now - client_eof >= EOF_MAX_SECONDS:
+                return
+            if not to_serial and not to_network and now - last_io >= EOF_QUIET_SECONDS and serial_drained(serial):
+                return
         poll = select.poll()
-        if reading_client:
-            network_events = (select.POLLIN if len(to_serial) < BUFFER_LIMIT else 0)
-            network_events |= select.POLLOUT if to_network else 0
-            if network_events:
-                poll.register(network, network_events)
-        serial_events = select.POLLIN if reading_client and len(to_network) < BUFFER_LIMIT else 0
+        network_events = select.POLLIN if client_eof is None and len(to_serial) < BUFFER_LIMIT else 0
+        network_events |= select.POLLOUT if to_network and client_writable else 0
+        if network_events:
+            poll.register(network, network_events)
+        serial_events = select.POLLIN if client_writable and len(to_network) < BUFFER_LIMIT else 0
         serial_events |= select.POLLOUT if to_serial else 0
         poll.register(serial, serial_events)
 
@@ -188,6 +226,7 @@ def bridge(client, serial, stop):
             if events & (select.POLLERR | select.POLLNVAL) or fd == serial and events & select.POLLHUP:
                 return
             if fd == network and events & select.POLLHUP:
+                client_writable = False
                 to_network.clear()
             if events & select.POLLOUT and outgoing[fd]:
                 try:
@@ -200,7 +239,7 @@ def bridge(client, serial, stop):
             if events & (select.POLLIN | select.POLLHUP):
                 queue = received[fd]
                 room = BUFFER_LIMIT - len(queue)
-                if not room or not reading_client:
+                if not room or fd == network and client_eof is not None:
                     continue
                 try:
                     chunk = os.read(fd, min(room, 8192))
@@ -210,8 +249,7 @@ def bridge(client, serial, stop):
                     queue.extend(chunk)
                     last_io = time.monotonic()
                 elif fd == network:
-                    reading_client = False
-                    to_network.clear()
+                    client_eof = last_io = time.monotonic()
                 else:
                     return
 
@@ -237,22 +275,31 @@ def serve(config, stop):
         with ExitStack() as stack:
             listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
             LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
+            next_network_check = time.monotonic() + NETWORK_CHECK_SECONDS
             while not stop.is_set():
                 ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
-                check_management(config)
+                now = time.monotonic()
+                if now >= next_network_check:
+                    check_management(config)
+                    next_network_check = now + NETWORK_CHECK_SECONDS
                 for listener in ready:
                     try:
                         client, (peer, _) = listener.accept()
-                    except BlockingIOError:
+                    except (BlockingIOError, ConnectionAbortedError):
                         continue
                     endpoint = listeners[listener]
                     previous = sessions.get(endpoint)
                     if peer not in config.clients or stop.is_set() or (previous and previous.is_alive()):
                         client.close()
                         continue
-                    thread = threading.Thread(target=serve_client, args=(client, peer, endpoint, stop))
+                    try:
+                        check_management(config)
+                        thread = threading.Thread(target=serve_client, args=(client, peer, endpoint, stop))
+                        thread.start()
+                    except (OSError, ValueError, RuntimeError, cli.Unavailable):
+                        client.close()
+                        raise
                     sessions[endpoint] = thread
-                    thread.start()
     finally:
         stop.set()
         for thread in sessions.values():
@@ -266,9 +313,8 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         config = parse_config(json.loads(read_root_text(CONFIG, 65536)))
-        check_management(config)
-        check_address(config)
         if args.check:
+            check_management(config)
             print(f"{len(config.ports)} TCP consoles configured on {config.address} via {config.interface}")
             return 0
 

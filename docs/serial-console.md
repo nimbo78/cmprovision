@@ -76,7 +76,7 @@ An administrator can map each cable to a distinct TCP port. Use a trusted manage
 3. Run `sudo cmprovision-console-tcp --check`, then `sudo systemctl enable --now cmprovision-serial-tcp.service`.
 4. In PuTTY choose **Raw** and enter the station address and TCP port. With Ncat, run `ncat -C 192.0.2.20 7701`.
 
-Each cable accepts one operator at a time across TCP, the web terminal and the CLI. A connection closes if the PC is outside the allowlist or the cable is occupied, absent or reserved. After a USB unplug, reconnect the cable and open a new TCP connection. Idle sessions close after 15 minutes. The service uses the configured speed and framing for that cable.
+Each cable accepts one operator at a time across TCP, the web terminal and the CLI. A connection closes if the PC is outside the allowlist or the cable is occupied, absent or reserved. After a USB unplug, reconnect the cable and open a new TCP connection. Idle sessions close after 15 minutes. A client that closes its input can still read the console response for up to 30 seconds. The service uses the configured speed and framing for that cable.
 
 Restart the service after editing the configuration. Inspect connection events with `journalctl -u cmprovision-serial-tcp.service`. To turn it off and close the network ports, run `sudo systemctl disable --now cmprovision-serial-tcp.service`.
 

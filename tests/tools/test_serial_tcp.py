@@ -1,6 +1,7 @@
 """Exercise the transport with real Linux pseudo-terminals and TCP sockets."""
 from contextlib import contextmanager, ExitStack
 import importlib.util
+import json
 import os
 from pathlib import Path
 import select
@@ -59,6 +60,22 @@ class ConfigurationTest(unittest.TestCase):
         with patch.object(tcp, "stand_interface", return_value="eth0.62"), self.assertRaises(ValueError):
             tcp.check_management(config)
 
+    def test_rejects_a_stand_alias_and_either_form_of_rescue_access(self):
+        config = tcp.parse_config(self.document)
+        for extra, rescue in [
+            ("172.20.0.2", {}),
+            ("10.77.242.20", {"address": "10.77.242.1", "active": False}),
+            (None, {"address": "10.77.242.1", "active": True, "device": config.interface}),
+        ]:
+            addresses = [config.address] + ([extra] if extra else [])
+            ip_result = json.dumps([{"addr_info": [{"local": addr} for addr in addresses]}])
+            with (self.subTest(extra=extra, rescue=rescue),
+                  patch.object(tcp, "stand_interface", return_value="eth0"),
+                  patch.object(tcp, "rescue_status", return_value=rescue),
+                  patch.object(tcp.cli, "command", return_value=ip_result),
+                  self.assertRaises(ValueError)):
+                tcp.check_management(config)
+
 
 class RelayTest(unittest.TestCase):
     def test_tcp_respects_the_same_operator_reservation_as_the_web_broker(self):
@@ -114,7 +131,9 @@ class RelayTest(unittest.TestCase):
             listeners, pairs = self.sockets_and_ptys(stack)
             first, second = tuple(listeners)
             stop = threading.Event()
+            changed_network = threading.Event()
             opened = []
+            errors = []
             finished = threading.Event()
 
             @contextmanager
@@ -128,9 +147,20 @@ class RelayTest(unittest.TestCase):
 
             config = tcp.Config("lo", "127.0.0.1", frozenset({"127.0.0.2"}), (first, second))
             stack.enter_context(patch.object(tcp, "open_listener", side_effect=lambda cfg, port: listeners[port]))
-            stack.enter_context(patch.object(tcp, "check_management"))
+
+            def verify_network(_config):
+                if changed_network.is_set():
+                    raise ValueError("management interface changed")
+
+            def run():
+                try:
+                    tcp.serve(config, stop)
+                except ValueError as error:
+                    errors.append(str(error))
+
+            stack.enter_context(patch.object(tcp, "check_management", side_effect=verify_network))
             stack.enter_context(patch.object(tcp, "open_console", side_effect=line))
-            thread = threading.Thread(target=tcp.serve, args=(config, stop), daemon=True)
+            thread = threading.Thread(target=run, daemon=True)
             thread.start()
             try:
                 denied = self.tcp_client(first, "127.0.0.1")
@@ -150,7 +180,9 @@ class RelayTest(unittest.TestCase):
                 a.sendall(b"tail")
                 a.shutdown(socket.SHUT_WR)
                 self.expect_bytes(pairs[first][0], b"tail")
-                self.assertTrue(finished.wait(3))
+                os.write(pairs[first][0], b"reply after FIN")
+                self.expect_bytes(a.fileno(), b"reply after FIN")
+                self.assertTrue(finished.wait(4))
                 self.assertEqual(b"", a.recv(1))
                 a.close()
                 fresh = self.tcp_client(first)
@@ -165,7 +197,10 @@ class RelayTest(unittest.TestCase):
                 payload = bytes(range(256)) * 512
                 fresh.sendall(payload)
                 self.expect_bytes(pairs[first][0], payload)
+                changed_network.set()
+                self.assertEqual(b"", fresh.recv(1))
             finally:
                 stop.set()
                 thread.join(4)
                 self.assertFalse(thread.is_alive())
+            self.assertEqual(["management interface changed"], errors)
