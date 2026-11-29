@@ -202,6 +202,40 @@ class RendererLoopTest(unittest.TestCase):
         self.assertEqual(slide[:3], [('tour', 0), ('tour', 1), ('tour', 2)])
         self.assertEqual(slide[3:7], [('engineer', 0), ('engineer', 1), ('engineer', 1), ('engineer', 1)])
         self.assertEqual(slide[7][0], 'tour')
+
+    def test_station_card_is_accessible_with_paused_diagnostics_only(self):
+        screen, unit, reader = Mock(), Mock(), Mock()
+        unit.present.return_value = True
+        unit.output.size, unit.motion.delay.return_value = (1600, 900), 0.25
+        reader.poll.return_value = dict(version=1, generated_at=1000, counts={}, host="provisioner",
+            modules=[dict(serial="sensor", state="ok")],
+            switches=[dict(name="sw", blocks=[dict(ports=[
+                dict(name="Gi0/8", port_id="station", endpoint="provisioner", server=True, link_up=True)
+            ])])])
+        keys = iter([wallboard.curses.KEY_RIGHT, ord(' '), wallboard.curses.KEY_RIGHT, ord(' ')])
+        now = [0]
+
+        def getch():
+            now[0] += 1
+            key = next(keys, None)
+            if key is None:
+                wallboard.STOP = True
+                return -1
+            return key
+
+        screen.getch.side_effect = getch
+        with patch.object(wallboard, 'STOP', False), patch.dict(sys.modules, {wallboard.__name__: wallboard}), \
+             patch.object(wallboard.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(wallboard.curses, 'curs_set'), patch.object(wallboard, 'Reader', return_value=reader), \
+             patch.object(wallboard, 'read_config', return_value=dict(wallboard.DEFAULTS, view='engineer')), \
+             patch.object(wallboard, 'display_cards', return_value=(None, None)), \
+             patch.object(presentation.Presentation, 'for_console', return_value=unit):
+            wallboard.display(screen)
+
+        self.assertEqual([(call.kwargs['paused'], call.kwargs['selected']) for call in unit.present.call_args_list],
+                         [(False, 0), (False, 0), (True, 0), (True, 1), (False, 0)])
+
+
 class TerminalOwnershipTest(unittest.TestCase):
     def test_display_user_has_drm_access_only_in_the_sandboxed_service(self):
         unit = (TOOLS.parent / 'debian/cmprovision-wallboard-display.service').read_text()

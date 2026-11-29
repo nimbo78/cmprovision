@@ -953,7 +953,7 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     modules = data.get('modules', [])
     switches = data.get('switches', [])
     online = [s for s in switches if s.get('answering') is not False]
-    cards = passports(data) if view == 'engineer' else modules + data.get('recognized', [])
+    cards = passports(data, include_stations=paused) if view == 'engineer' else modules + data.get('recognized', [])
     module = cards[selected % len(cards)] if cards else None
     if view == 'auto':
         view = 'engineer' if module and module['state'] in ('fail', 'stale') else 'desk'
@@ -1319,7 +1319,7 @@ def display(screen):
     palette_name, inks = None, None
     next_poll = 0
     rotation = PassportRotation()
-    cards, profiles = [], []
+    cards, profiles, paused_profiles = [], [], []
     profile = last_geometry = None
     urgent_profile = False
     stops = 0
@@ -1334,14 +1334,15 @@ def display(screen):
                 next_poll = monotonic + 0.25
             if update is not None:
                 manual_passports = (view_override or config['view']) == 'engineer'
-                pool = profiles if manual_passports else cards
+                pool = (paused_profiles if paused else profiles) if manual_passports else cards
                 previous = pool[selected % len(pool)] if pool else None
                 identity_key = card_key(previous) if previous else None
                 data = update
                 cards = data['modules'] + data.get('recognized', [])
-                profiles = passports(data)
+                paused_profiles = passports(data, include_stations=True)
+                profiles = [m for m in paused_profiles if not m.get('station_kind')]
                 rotation.observe(profiles)
-                pool = profiles if manual_passports else cards
+                pool = (paused_profiles if paused else profiles) if manual_passports else cards
                 selected = next((i for i, m in enumerate(pool) if card_key(m) == identity_key), 0)
             if poll:
                 access, setup = display_cards(data, now)
@@ -1411,7 +1412,7 @@ def display(screen):
             key = screen.getch()
             if key in (curses.KEY_RIGHT, ord('n'), curses.KEY_LEFT, ord('b')):
                 delta = 1 if key in (curses.KEY_RIGHT, ord('n')) else -1
-                pool = profiles if view == 'engineer' else cards
+                pool = (paused_profiles if paused else profiles) if view == 'engineer' else cards
                 selected = (selected + delta) % max(1, len(pool))
                 profile = None
                 rotation.last_tour = 0

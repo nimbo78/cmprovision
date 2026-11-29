@@ -447,7 +447,8 @@ def phase(board, m):
 
 def phase_icon(m):
     return {"run":"shield" if m.get("phase") == "verify" else "run", "ok":"done", "recognized":"shield",
-            "fail":"warn", "stale":"warn"}.get(m.get("state"))
+            "fail":"warn", "stale":"warn", "port":"rj", "unrecognized":"warn",
+            "quiet":"time", "unknown":"chip"}.get(m.get("state"))
 
 
 def identity(board, m):
@@ -861,7 +862,7 @@ def metric(board, m):
 
 def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
-    p.icon_box("chip",x+20,y+13)
+    p.icon_box("shield" if m and m.get("state") == "recognized" else "chip",x+20,y+13)
     p.label(x+71,y+33,"Device card",24,weight="bold")
     p.label(x+w-20,y+33,"%d / %d" % (index+1 if m else 0, total),15,"muted",align="right")
     p.line(x,y+65,x+w,y+65)
@@ -1096,19 +1097,30 @@ def engineer(p, board, stand, m):
         p.label(p.w/2,(y+bottom)/2,"Waiting for a connected module",23,"muted",align="center")
         return
     name = clean(m.get("name") or m.get("mac") or "Unknown device")
+    observed = m.get("state") in ("recognized", "unrecognized", "quiet", "port")
+    name_x = x
+    if not observed:
+        p.symbol("chip", x, y+7, 26, "fg")
+        name_x += 38
     title_width = min(p.measure(name,27,"mono"), w*.40)
-    p.label(x,y+20,name,27,"fg","mono",title_width+1,hostname=True)
-    stand.draw_location(p,m,x+title_width+14,y+21,w-title_width-215,17)
+    p.label(name_x,y+20,name,27,"fg","mono",title_width+1,hostname=True)
+    stand.draw_location(p,m,name_x+title_width+14,y+21,w-title_width-215-(name_x-x),17)
     p.chip(x+w-18-p.measure("Device diagnostics",15,"bold"),y+18,"Device diagnostics",size=15,outlined=True)
     cy = y+53
     port = stand.port_rows.get(stand.owner(m), {})
-    if m.get("state") in ("recognized", "unrecognized", "quiet", "port"):
+    if observed:
         p.rect(x,cy,w,bottom-cy,"surface","line",14)
         ours = m.get("state") == "recognized"
         title = "Our sensor" if ours else (m.get("phase") or "Network observation")
-        p.icon_box("shield" if ours else "port", x+25,cy+18)
+        station_kind = m.get("station_kind")
+        if station_kind:
+            p.mark(x+25,cy+18,39,peer=station_kind == "peer")
+        else:
+            p.icon_box("shield" if ours else "rj", x+25,cy+18)
         p.label(x+78,cy+40,title,28,"accent" if ours or port.get("server") else "fg","bold")
-        p.label(x+26,cy+86,m.get("detail") or "No device identified",21,width=w-52,scroll=True)
+        subtitle = m.get("detail") or "No device identified"
+        if subtitle != title:
+            p.label(x+26,cy+86,subtitle,21,width=w-52,scroll=True)
         split = w*.48
         fields = details.observed_rows(m,port)
         station = details.record(port.get("station")) if port.get("state") != "free" and port.get("link_up") is not False else {}
@@ -1116,10 +1128,13 @@ def engineer(p, board, stand, m):
         owner = stand.owner(m)
         switch = stand.switches[owner[0]] if owner else {}
         physical = [("Link", link_reading(port)[0]), ("PoE", power_reading(port)[0])] + details.physical_rows(port,switch)
-        for left, heading, values in ((x+26,"Device",fields),(x+split+26,"Port info",physical)):
-            p.label(left,cy+142,heading,21,"muted","bold")
+        columns = [(x+26,"Device",fields)] if fields else []
+        columns.append((x+26+split if fields else x+26,"Port info",physical))
+        offset = 42 if subtitle == title else 0
+        for left, heading, values in columns:
+            p.label(left,cy+142-offset,heading,21,"muted","bold")
             for i,(label,value) in enumerate(values[:7]):
-                yy = cy+187+i*37
+                yy = cy+187-offset+i*37
                 p.label(left,yy,label,16,"muted",width=142)
                 p.label(left+155,yy,value,18,width=split-193,scroll=True)
         return
@@ -1156,13 +1171,19 @@ def engineer(p, board, stand, m):
     p.label(dx,cy+30,"Provisioning phase" if local_run else "Diagnostic observation",17,"muted","bold")
     status = phase(board,m)
     p.label(dx,cy+79,status,48,tone(m),"bold",inner)
-    if phase_icon(m):
-        p.symbol(phase_icon(m),dx+inner-24,cy+18,23,tone(m))
-    p.label(dx,cy+129,identity(board,m),16,"muted","mono",inner,scroll=True)
+    symbol = phase_icon(m)
+    if symbol:
+        p.symbol(symbol,dx+inner-24,cy+18,23,tone(m))
+    progress = board.progress_text(m) if m.get("state") == "run" else None
+    identity_y = cy+129
+    if progress:
+        p.label(dx,cy+121,progress.replace(" / "," · "),17,tone(m),"bold",inner,scroll=True)
+        identity_y = cy+149
+    p.label(dx,identity_y,identity(board,m),16,"muted","mono",inner,scroll=True)
     diag = m.get("diagnostics") or {}
-    p.label(dx,cy+161,m.get("cause") or diag.get("title") or m.get("detail") or "No diagnostic snapshot yet.",
+    p.label(dx,identity_y+32,m.get("cause") or diag.get("title") or m.get("detail") or "No diagnostic snapshot yet.",
             19,width=inner,scroll=True)
-    status_y = cy+179
+    status_y = identity_y+50
     p.line(dx,status_y,dx+inner,status_y)
     facts = diag.get("facts") or {}
     facts_text = []
@@ -1178,9 +1199,6 @@ def engineer(p, board, stand, m):
     for i,(label,value) in enumerate(run_info):
         p.label(dx,status_y+52+i*26,label,15,"muted",width=86)
         p.label(dx+90,status_y+52+i*26,value,17,width=inner-93,scroll=True)
-    progress = board.progress_text(m) if m.get("state") == "run" else None
-    if progress:
-        p.label(dx,cy+104,progress.replace(" / "," · "),17,tone(m),"bold",inner,scroll=True)
     p.rect(x,step_y,w,bottom-step_y,"surface","line",14)
     p.label(x+23,step_y+24,"Reported steps" if local_run else "Diagnostic report",21,weight="bold")
     phases = (("preinstall","Preinstall"),("write","Write"),("verify","Verify"),
@@ -1328,7 +1346,8 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
                 motion=None if private else motion, monotonic=monotonic, scene=(view, switch_offset), slide=tick)
     if private:
         return private_frame(p,access,setup,remaining)
-    cards = passports(data) if view == "engineer" else list(data.get("modules") or [])+list(data.get("recognized") or [])
+    cards = (passports(data, include_stations=paused) if view == "engineer"
+             else list(data.get("modules") or [])+list(data.get("recognized") or []))
     selected = selected%len(cards) if cards else 0
     m = cards[selected] if cards else None
     if view == "auto" and m and m.get("state") in ("fail","stale"):

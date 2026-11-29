@@ -640,6 +640,56 @@ class GraphicsTest(unittest.TestCase):
         labels = "\n".join(text for text, _ in self.draw(data)[1])
         self.assertIn("No report", labels)
 
+    def test_running_diagnostics_separate_the_ink_of_the_phase_progress_and_serial(self):
+        original = self.graphics.Painter.paint_label
+
+        for size in ((1024, 576), (1280, 720), (1600, 900), (1920, 1080)):
+            for phase, caption in (("write", "Writing"), ("verify", "Verifying")):
+                with self.subTest(size=size, phase=phase):
+                    data = example()
+                    data["modules"][0].update(phase=phase, serial="10000000demo")
+                    ink = {}
+
+                    def capture(painter, xy, value, px, weight, color, anchor):
+                        _, top, _, bottom = self.graphics.face(px, weight).getbbox(value, anchor=anchor)
+                        ink[value] = (xy[1] + top, xy[1] + bottom)
+                        return original(painter, xy, value, px, weight, color, anchor)
+
+                    with patch.object(self.graphics.Painter, "paint_label", capture):
+                        self.draw(data, size=size, view="engineer", palette="warm-light")
+
+                    title = ink[caption]
+                    progress = next(ink[line] for line in ink if line.startswith("63% ·"))
+                    serial = next(ink[line] for line in ink if "S/N 10000000demo" in line)
+                    self.assertGreaterEqual(progress[0] - title[1], 3)
+                    self.assertGreaterEqual(serial[0] - progress[1], 3)
+
+    def test_diagnostics_use_real_device_icons_and_show_station_brand_on_demand(self):
+        data = example()
+        data["modules"] = []
+        data["recognized"] = []
+        ports = data["switches"][1]["blocks"][0]["ports"]
+        ports[2].update(port_id="local", endpoint=data["host"])
+        ports[3].update(port_id="peer", endpoint="wlanpi-peer")
+        data["unknown"] = [dict(state="unrecognized", name="Network device", port="assembly-west Gi0/5")]
+
+        with patch.object(self.graphics.Painter, "symbol", autospec=True,
+                          side_effect=self.graphics.Painter.symbol) as symbols:
+            self.draw(data, view="engineer")
+        self.assertTrue(any(args[1] == "rj" and args[3] > 290 and self.graphics.icon(args[1], 23).getbbox()
+                            for args, _ in symbols.call_args_list))
+
+        for index, peer in ((1, False), (2, True)):
+            with self.subTest(peer=peer):
+                captions = [label for label, _ in self.draw(data, view="engineer", selected=index)[1]]
+                self.assertNotIn("Other station" if peer else "This station", captions)
+                with patch.object(self.graphics.Painter, "mark", autospec=True,
+                                  side_effect=self.graphics.Painter.mark) as marks:
+                    _, items = self.draw(data, view="engineer", selected=index, paused=True)
+                self.assertIn("Other station" if peer else "This station", [label for label, _ in items])
+                self.assertTrue(any(args[2] > 260 and kwargs.get("peer") is peer
+                                    for args, kwargs in marks.call_args_list))
+
     def test_flow_follows_selected_card_and_makes_room_for_six_on_ultrawide(self):
         data = example()
         m = data["modules"][0]
