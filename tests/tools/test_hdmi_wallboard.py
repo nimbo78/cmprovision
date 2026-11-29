@@ -325,7 +325,7 @@ class WatcherTest(unittest.TestCase):
                 self.assertTrue(poll.called)
                 self.assertTrue(all(call.args == (False,) for call in poll.call_args_list))
 
-    def drive(self, readings, start_ok=(), ticks=12, mode='auto'):
+    def drive(self, readings, start_ok=(), ticks=12, mode='auto', console_resolution='1920x1080', states=None):
         """Run the watcher for some ticks of a fake clock; returns (systemctl calls, console-switch flag seen at each start)."""
         calls, seen, active, clock = [], [], [False], [0.0]
         results = iter(start_ok)
@@ -348,12 +348,14 @@ class WatcherTest(unittest.TestCase):
                 return active[0]
 
             def sleep(seconds):
+                if states is not None:
+                    states.append(json.loads((run / 'status.json').read_text()))
                 clock[0] += seconds
                 if clock[0] >= ticks * 2:
                     w.STOP = True
 
             with patch.object(w, 'RUNTIME', run), patch.object(w, 'read_config', return_value=dict(w.DEFAULTS, mode=mode)), \
-                    patch.object(w, 'configure_console', return_value={'resolution': '1920x1080'}), \
+                    patch.object(w, 'configure_console', return_value={'resolution': console_resolution}), \
                     patch.object(w, 'hdmi_connected', side_effect=lambda: next(it, readings[-1])), \
                     patch.object(w, 'systemctl', side_effect=systemctl), patch.object(w.time, 'sleep', side_effect=sleep), \
                     patch.object(w.time, 'monotonic', side_effect=lambda: clock[0]):
@@ -361,6 +363,12 @@ class WatcherTest(unittest.TestCase):
                 w.watch()
                 w.STOP = False
         return calls, seen
+
+    def test_hdmi_status_uses_the_active_hdmi_mode_with_a_dpi_panel(self):
+        states = []
+        with patch.object(w, 'hdmi_resolution', side_effect=[(1920, 1080), (1280, 720), None]):
+            self.drive([True], ticks=3, console_resolution='480x800', states=states)
+        self.assertEqual(['1920x1080', '1280x720', None], [state.get('resolution') for state in states])
 
     def test_a_flapping_connector_starts_nothing_and_a_steady_one_starts_once(self):
         calls, _ = self.drive([False, True, False, True, False, True, False])

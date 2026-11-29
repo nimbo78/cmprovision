@@ -25,6 +25,8 @@ import tempfile
 import textwrap
 import time
 
+from hdmi_output import hdmi_resolution
+
 CONFIG = Path('/etc/default/cmprovision-wallboard.json')
 RUNTIME = Path('/run/cmprovision-wallboard')
 UNIT = 'cmprovision-wallboard-display.service'
@@ -158,8 +160,9 @@ def watch():
             state = dict(state='displaying' if active else ('error' if desired else ('off' if config['mode'] == 'off' else 'waiting for HDMI')),
                          connected=connected, mode=config['mode'])
             if active and desired:
-                layout = configure_console(framebuffer_size())
-                state['resolution'] = layout['resolution']
+                configure_console(framebuffer_size())
+                if connected and (pixels := hdmi_resolution()):
+                    state['resolution'] = '%dx%d' % pixels
             if state != last_state:
                 atomic_json(RUNTIME / 'status.json', state)
                 print('HDMI wallboard: ' + state['state'], flush=True)

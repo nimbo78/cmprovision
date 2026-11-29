@@ -13,6 +13,68 @@ DRM_SYS = Path('/sys/class/drm')
 ACTIVE_VT = Path('/sys/class/tty/tty0/active')
 
 
+# Prefixes of the libdrm mode-setting structs in xf86drmMode.h. The unused
+# trailing fields stay in the libdrm allocation, which its paired function frees.
+class _ConnectorMode(ctypes.Structure):
+    _fields_ = [('connector_id', ctypes.c_uint32), ('encoder_id', ctypes.c_uint32)]
+
+
+class _EncoderMode(ctypes.Structure):
+    _fields_ = [('encoder_id', ctypes.c_uint32), ('encoder_type', ctypes.c_uint32), ('crtc_id', ctypes.c_uint32)]
+
+
+class _CrtcMode(ctypes.Structure):
+    _fields_ = [('crtc_id', ctypes.c_uint32), ('buffer_id', ctypes.c_uint32),
+                ('x', ctypes.c_uint32), ('y', ctypes.c_uint32),
+                ('width', ctypes.c_uint32), ('height', ctypes.c_uint32), ('mode_valid', ctypes.c_int)]
+
+
+def _read_mode(get, free, record, fd, object_id):
+    pointer = ctypes.POINTER(record)
+    get.argtypes = [ctypes.c_int, ctypes.c_uint32]
+    get.restype = pointer
+    free.argtypes = [pointer]
+    free.restype = None
+    value = get(fd, object_id)
+    if not value:
+        return None
+    try:
+        return record.from_buffer_copy(value.contents)
+    finally:
+        free(value)
+
+
+def hdmi_resolution(root=DRM_SYS, devices=Path('/dev/dri')):
+    """Read the current HDMI scanout dimensions without probing or setting a mode."""
+    try:
+        drm = ctypes.CDLL('libdrm.so.2')
+    except OSError:
+        return None
+    for connector in sorted(root.glob('card[0-9]*-HDMI-A-*')):
+        try:
+            if (connector / 'status').read_text().strip() != 'connected':
+                continue
+            if (connector / 'enabled').read_text().strip() != 'enabled':
+                continue
+            connector_id = int((connector / 'connector_id').read_text())
+            with (devices / connector.name.split('-', 1)[0]).open('rb', buffering=0) as card:
+                fd = card.fileno()
+                route = _read_mode(drm.drmModeGetConnectorCurrent, drm.drmModeFreeConnector,
+                                   _ConnectorMode, fd, connector_id)
+                if route is None or not route.encoder_id:
+                    continue
+                encoder = _read_mode(drm.drmModeGetEncoder, drm.drmModeFreeEncoder,
+                                     _EncoderMode, fd, route.encoder_id)
+                if encoder is None or not encoder.crtc_id:
+                    continue
+                mode = _read_mode(drm.drmModeGetCrtc, drm.drmModeFreeCrtc, _CrtcMode, fd, encoder.crtc_id)
+                if mode is not None and mode.mode_valid and mode.width and mode.height:
+                    return mode.width, mode.height
+        except (OSError, ValueError):
+            continue  # a connector can disappear while reading its route
+    return None
+
+
 def _require_wallboard_vt():
     if ACTIVE_VT.read_text().strip() != 'tty8':
         raise OSError(errno.EAGAIN, 'The wallboard VT is inactive')
