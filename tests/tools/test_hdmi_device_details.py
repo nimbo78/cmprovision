@@ -5,10 +5,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 import display_details as details
-from hdmi_rotation import PassportRotation, passports
+from hdmi_rotation import PassportRotation, passports, rotation_seconds
 
 
 class CardDetailsTest(unittest.TestCase):
+    def test_rotation_values_apply_to_fixed_views_and_fall_back_to_legacy_interval(self):
+        config = {"rotation": 7}
+        snapshot = {"hdmi_slide_timings": {"map_rotation": 40, "diagnostics_rotation": 25}}
+        self.assertEqual(40, rotation_seconds(config, snapshot, "map", 0, 3, 4))
+        self.assertEqual(7, rotation_seconds(config, snapshot, "flow", 5, 3, 4))
+        self.assertEqual(25, rotation_seconds(config, snapshot, "engineer", 0, 3, 4))
+        self.assertEqual(40, rotation_seconds(config, snapshot, "desk", 3, 3, 4))
+        self.assertEqual(7, rotation_seconds(config, {}, "map", 0, 0, 0))
+        snapshot["hdmi_slide_timings"]["map_rotation"] = True
+        self.assertEqual(7, rotation_seconds(config, snapshot, "map", 0, 0, 0))
+
     def test_hardware_and_run_are_reported_not_assumed(self):
         sensor = dict(name="node", image="sensor.img", project="Factory", phase="write",
                       speed=2621440, eta=65, os_state="pending", hardware={"sku": "CM4104032 (inferred)"})

@@ -49,6 +49,20 @@ def identity(card):
     return card.get("serial") or (card.get("port_id") or card.get("port"), card.get("mac") or card.get("name"))
 
 
+def rotation_seconds(config, snapshot, view, tick, card_count, map_stops):
+    if view == "engineer":
+        field = "diagnostics_rotation"
+    elif view == "map" or (
+        view in ("auto", "desk") and (not card_count or tick % (card_count + map_stops) >= card_count)
+    ):
+        field = "map_rotation"
+    else:
+        return config["rotation"]
+
+    seconds = record(snapshot.get("hdmi_slide_timings")).get(field)
+    return seconds if type(seconds) is int and 5 <= seconds <= 60 else config["rotation"]
+
+
 class PassportRotation:
     def __init__(self):
         self.failures = set()

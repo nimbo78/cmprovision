@@ -427,10 +427,12 @@ def supports_full_map(switch):
     return True
 
 
-def tour_stops(switches, size):
+def tour_stops(switches, size, *, full_maps=True):
     scale = min(size[0]/1536, size[1]/900)
     left = (size[0]/scale-100)*.616
     stand = PortMap(switches, [], max(1, int((left-30)/86)))
+    if not full_maps:
+        return len(stand.pages)
     whole = {i for i, sw in enumerate(stand.switches) if supports_full_map(sw)}
     return sum(i not in whole or j == 0 or stand.pages[j-1][0] != i for j, (i, _) in enumerate(stand.pages))
 

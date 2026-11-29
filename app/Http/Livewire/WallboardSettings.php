@@ -11,11 +11,13 @@ use Livewire\Component;
 class WallboardSettings extends Component
 {
     public $mode = 'off', $style = 'warm', $color_mode = 'dark', $view = 'auto', $rotation = 12, $notice = null;
+    public $map_rotation = 12, $diagnostics_rotation = 12;
 
     public function mount(Wallboard $wallboard)
     {
         $settings = $wallboard->settings();
         foreach (['mode', 'view', 'rotation'] as $key) $this->$key = $settings[$key];
+        foreach (Wallboard::SLIDE_TIMINGS as $key) $this->$key = $settings[$key] ?? $this->rotation;
         $palette = $settings['palette'];
         $this->style = str_starts_with($palette, 'neutral') ? 'neutral' : 'warm';
         $this->color_mode = Setting::find('hdmi_color_mode')?->value === 'auto' ? 'auto' : (str_ends_with($palette, '-light') ? 'light' : 'dark');
@@ -26,9 +28,11 @@ class WallboardSettings extends Component
         abort_unless(Auth::check(), 403);
         $valid = $this->validate(['mode' => 'required|in:off,auto,on', 'style' => 'required|in:warm,neutral',
             'color_mode' => 'required|in:light,dark,auto', 'view' => ['required', Rule::in(array_keys(Wallboard::VIEWS))],
-            'rotation' => 'required|integer|min:5|max:60']);
+            'rotation' => 'required|integer|between:5,60', 'map_rotation' => 'required|integer|between:5,60',
+            'diagnostics_rotation' => 'required|integer|between:5,60']);
         $palette = $valid['style'].($valid['color_mode'] === 'light' ? '-light' : '');
         $settings = ['mode' => $valid['mode'], 'palette' => $palette, 'view' => $valid['view'], 'rotation' => (int) $valid['rotation']];
+        foreach (Wallboard::SLIDE_TIMINGS as $key) $settings[$key] = (int) $valid[$key];
         try {
             $wallboard->save($settings);
             Setting::updateOrCreate(['key' => 'hdmi_color_mode'], ['value' => $valid['color_mode'] === 'auto' ? 'auto' : 'manual']);

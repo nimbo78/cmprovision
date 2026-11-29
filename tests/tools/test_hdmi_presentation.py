@@ -235,6 +235,37 @@ class RendererLoopTest(unittest.TestCase):
         self.assertEqual([(call.kwargs['paused'], call.kwargs['selected']) for call in unit.present.call_args_list],
                          [(False, 0), (False, 0), (True, 0), (True, 1), (False, 0)])
 
+    def test_auto_keeps_the_switch_map_longer_than_the_device_and_diagnostics(self):
+        screen, unit, reader = Mock(), Mock(), Mock()
+        unit.present.return_value = True
+        unit.output.size, unit.motion.delay.return_value = (1600, 900), 0.25
+        reader.poll.return_value = dict(version=1, generated_at=1000, counts={},
+            modules=[dict(serial="sensor", state="ok")], switches=[dict(name="sw", blocks=[])],
+            hdmi_slide_timings=dict(map_rotation=24, diagnostics_rotation=11))
+        now = [0]
+        moments = iter([6.5, 7, 30.5, 31, 41.5, 42])
+
+        def getch():
+            moment = next(moments, None)
+            if moment is None:
+                wallboard.STOP = True
+            else:
+                now[0] = moment
+            return -1
+
+        screen.getch.side_effect = getch
+        with patch.object(wallboard, 'STOP', False), patch.dict(sys.modules, {wallboard.__name__: wallboard}), \
+             patch.object(wallboard.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(wallboard.curses, 'curs_set'), patch.object(wallboard, 'Reader', return_value=reader), \
+             patch.object(wallboard, 'read_config', return_value=dict(wallboard.DEFAULTS, rotation=7)), \
+             patch.object(wallboard, 'display_cards', return_value=(None, None)), \
+             patch.object(presentation.Presentation, 'for_console', return_value=unit):
+            wallboard.display(screen)
+
+        self.assertEqual([(call.kwargs['view'], call.kwargs['tick']) for call in unit.present.call_args_list],
+                         [('tour', 0), ('tour', 0), ('tour', 1), ('tour', 1),
+                          ('engineer', 2), ('engineer', 2), ('tour', 2)])
+
 
 class TerminalOwnershipTest(unittest.TestCase):
     def test_display_user_has_drm_access_only_in_the_sandboxed_service(self):

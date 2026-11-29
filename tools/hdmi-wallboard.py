@@ -1304,7 +1304,7 @@ def paint_console(screen, canvas, ox, oy, inks):
 
 def display(screen):
     from hdmi_presentation import Presentation
-    from hdmi_rotation import PassportRotation, identity as card_key, passports
+    from hdmi_rotation import PassportRotation, identity as card_key, passports, rotation_seconds
 
     curses.curs_set(0)
     screen.timeout(1000)
@@ -1322,7 +1322,7 @@ def display(screen):
     cards, profiles, paused_profiles = [], [], []
     profile = last_geometry = None
     urgent_profile = False
-    stops = 0
+    stops = desk_stops = 0
     try:
         while not STOP:
             monotonic, now = time.monotonic(), time.time()
@@ -1351,19 +1351,23 @@ def display(screen):
             if update is not None or geometry != last_geometry:
                 switches = data.get('switches') or []
                 if not switches:
-                    stops = 1  # A stand without a configured switch has its own overview.
+                    stops = desk_stops = 1  # A stand without a configured switch has its own overview.
                 elif geometry:
                     from hdmi_graphics import tour_stops
                     stops = tour_stops(switches, geometry)
+                    desk_stops = tour_stops(switches, geometry, full_maps=False)
                 else:
-                    stops = sum(s.get('answering') is not False for s in switches)
+                    stops = desk_stops = sum(s.get('answering') is not False for s in switches)
                 last_geometry = geometry
             if view != 'auto':
                 profile = None
             if access or setup:
                 last_rotation = monotonic
             elif not paused:
-                if monotonic-last_rotation >= config['rotation']:
+                slot_view = 'engineer' if profile is not None else view
+                duration = rotation_seconds(config, data, slot_view, tick, len(cards),
+                                            desk_stops if slot_view == 'desk' else stops)
+                if monotonic-last_rotation >= duration:
                     if profile is None:
                         selected += 1
                         tick += 1

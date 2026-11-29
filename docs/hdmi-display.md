@@ -79,7 +79,7 @@ Choose the view in Settings or press **V** on the station keyboard.
 - **Large device card and diagnostics** shows the hardware, project and image used for this run, saved diagnostic source and age, evidence and next step. The arrow keys also select verified sensors, discovered neighbors and ports delivering PoE without carrier. The port card beside the smaller maps includes link speed and PoE.
 - **Automatic** tours the stand, including each switch map, then shows one device in detail for one rotation interval. The next tour shows a different device. A newly failed run opens its diagnostics immediately during automatic playback. Simultaneous failures are shown in turn. **Space** holds the current screen.
 
-Cards advance every 12 seconds by default, adjustable from 5 to 60 seconds. **←** and **→** select a device.
+Use **Time per slide** to set separate durations for the switch map, device cards and device diagnostics. Each accepts 5–60 seconds. The default is 12 seconds, and an upgrade carries the previous interval into all three fields. **←** and **→** select a device.
 **Space** pauses or resumes rotation. A local view choice lasts until the renderer stops. Settings defines the next start.
 
 ![HDMI device diagnostics after a verification failure, with the CM4 specifications, project, image and recommended check.](assets/guides/hdmi-device-diagnostics.png)

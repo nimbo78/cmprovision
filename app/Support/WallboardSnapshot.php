@@ -9,6 +9,7 @@ use App\Models\UsbDiagnosticReport;
 use App\Services\OuiVendors;
 use App\Services\Switch\Stand;
 use App\Services\UsbPrep;
+use App\Services\Wallboard;
 
 /* Local display only. No HTTP route, credentials, raw logs or commands to modules. The Ports page and this
    reader share the same switch cache and classification; a disconnected historical module is not on the stand. */
@@ -122,6 +123,7 @@ class WallboardSnapshot
             // Both local displays use the same station-wide sunrise calculation as the web UI.
             'display_auto_mode' => DisplaySunMode::auto(now()->toDateTimeImmutable(), SunPlace::forZone(config('app.display_timezone'))),
             'hdmi_auto_mode' => Setting::find('hdmi_color_mode')?->value === 'auto',
+            'hdmi_slide_timings' => Wallboard::slideTimings(),
             'usb_prep_until' => app(UsbPrep::class)->until(),
             // Independent of FPMS enablement: HDMI and either panel layout consume the same secret-free status.
             'rescue_wifi' => app(\App\Services\RescueWifi::class)->status(),

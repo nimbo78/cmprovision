@@ -38,12 +38,19 @@
             @error('color_mode') <p class="text-sm text-neg" role="alert">{{ $message }}</p> @enderror
             <p class="text-sm text-fg-muted mt-2">Auto uses the station time zone; without a sunrise or sunset, it uses Dark.</p>
         </div>
-        <div>
-            <label for="wallboard-rotation" class="block text-sm text-fg mb-2">Seconds per device card (5–60)</label>
-            <input id="wallboard-rotation" type="number" min="5" max="60" wire:model="rotation" class="cmp-field w-full">
-            @error('rotation') <p class="text-sm text-neg" role="alert">{{ $message }}</p> @enderror
         </div>
-        </div>
+        <fieldset>
+            <legend class="text-sm font-bold text-fg mb-2">Time per slide (5–60 seconds)</legend>
+            <div class="grid gap-4 md:grid-cols-3">
+                @foreach (['map_rotation' => 'Switch map', 'rotation' => 'Device card', 'diagnostics_rotation' => 'Device diagnostics'] as $field => $label)
+                    <div>
+                        <label for="wallboard-{{ $field }}" class="block text-sm text-fg mb-2">{{ $label }}</label>
+                        <input id="wallboard-{{ $field }}" type="number" min="5" max="60" wire:model="{{ $field }}" class="cmp-field w-full" required>
+                        @error($field) <p class="text-sm text-neg" role="alert">{{ $message }}</p> @enderror
+                    </div>
+                @endforeach
+            </div>
+        </fieldset>
         <button type="submit" class="cmp-btn" wire:loading.attr="disabled">Save display settings</button>
         @if($notice) <p class="text-sm text-pos" role="status">{{ $notice }}</p> @endif
     </form>
