@@ -10040,10 +10040,10 @@ index 0000000..e9b4c99
 +"""Optional integrations. Importing this package never opens hardware."""
 diff --git a/fpms/integrations/cmprovision.py b/fpms/integrations/cmprovision.py
 new file mode 100644
-index 0000000..f139a60
+index 0000000..8189acc
 --- /dev/null
 +++ b/fpms/integrations/cmprovision.py
-@@ -0,0 +1,594 @@
+@@ -0,0 +1,593 @@
 +"""Read-only cmprovision front panel, shared by Lite and the WLAN Pi menu.
 +
 +No WLAN Pi state, subprocesses, database access or device control. Pillow is
@@ -10070,7 +10070,6 @@ index 0000000..f139a60
 +HEARTBEAT = Path("/run/fpms/cmprovision.json")
 +LIMIT = 2097152
 +INDUSTRIAL_PITCHES = ((0, 2, 4, 6, 9, 11, 13, 15), (4, 8, 12, 15))
-+PORT_MEDIA = {"copper": "RJ45", "sfp": "SFP", "combo": "RJ45/SFP"}
 +
 +
 +def hardware_lines(row):
@@ -10532,6 +10531,7 @@ index 0000000..f139a60
 +
 +    def port_map(self):
 +        """Build the joystick rows and the drawing indexes together. An offline switch occupies one row."""
++        from .display_details import port_connector
 +        rows, views = [], []
 +        for s_index, switch in enumerate(objects(self.data.get("switches"), 64)):
 +            if len(rows) >= 512:
@@ -10540,7 +10540,7 @@ index 0000000..f139a60
 +            name = text(switch.get("name")) or host or "Switch"
 +            key = host or f"{s_index}:{name}"
 +            view = dict(name=name, model=text(switch.get("model")), serial=text(switch.get("serial")),
-+                        host=host, key=key, answering=switch.get("answering") is not False,
++                        host=host, key=key, switch=switch, answering=switch.get("answering") is not False,
 +                        first=len(rows), columns=[], slots=[])
 +            views.append(view)
 +            if not view["answering"]:
@@ -10551,15 +10551,14 @@ index 0000000..f139a60
 +                for group, block in enumerate(objects(switch.get("blocks"), 32)):
 +                    start = len(rows)
 +                    label = text(block.get("label"))
-+                    bank = label if verified and label in ("RJ45", "SFP", "SFP+") else ""
++                    bank = label if verified else None
 +                    for port in objects(block.get("ports"), 256)[:512-start]:
 +                        portname = text(port.get("name"))
 +                        y = port.get("panel_y")
 +                        if industrial and bank in ("RJ45", "SFP+") and type(y) is int and 0 <= y <= 15:
 +                            view["slots"].append((0 if bank == "RJ45" else 1, y, len(rows)))
 +                        info = port.get("info")
-+                        reported = text(info.get("media")) if isinstance(info, dict) else ""
-+                        connector = bank or PORT_MEDIA.get(reported, "")
++                        connector = port_connector(port, bank)
 +                        row = dict(port, name=name + " " + portname, switch_key=key, panel_connector=connector,
 +                                   portname=portname, pin=f"{s_index}:{portname}")
 +                        if connector in ("SFP", "SFP+"):
@@ -10640,10 +10639,10 @@ index 0000000..f139a60
 +                COLORS.update(old)
 diff --git a/fpms/integrations/cmprovision_classic.py b/fpms/integrations/cmprovision_classic.py
 new file mode 100644
-index 0000000..27c61ad
+index 0000000..276123b
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,382 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10726,7 +10725,9 @@ index 0000000..27c61ad
 +    if compact_switch(image, draw, panel, view, rows, 36, colors):
 +        return
 +    name, bank, banks, answering, cells = map_cells(panel)
-+    label(4, 36, name + (f"  {bank + 1}/{banks}" if banks > 1 else ""), "text", panel.small, 120)
++    from .display_details import draw_indicator, switch_poll
++    draw_indicator(draw, 5, 40, 3, switch_poll(view["switch"]), colors)
++    label(13, 36, name + (f"  {bank + 1}/{banks}" if banks > 1 else ""), "text", panel.small, 112)
 +    for x, y, index in cells:
 +        row = rows[index] if index < len(rows) else {}
 +        fill, outline, ink = map_style(row)
@@ -11403,10 +11404,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..28389e5
+index 0000000..de648e4
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1080 @@
+@@ -0,0 +1,1089 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11798,7 +11799,9 @@ index 0000000..28389e5
 +    pages = f"{bank + 1}/{banks}" if banks > 1 else ""
 +    tag, tag_colour = pages, "fg"
 +    right = 126 - (body.width(tag) + 4 if tag else 0)
-+    body.draw(img, 2, yb, fonts.fit(body, view["name"], right - 2), P["muted"])
++    from .display_details import draw_indicator, switch_poll
++    draw_indicator(d, 5, yb + 4, 3, switch_poll(view["switch"]), P)
++    body.draw(img, 12, yb, fonts.fit(body, view["name"], right - 12), P["fg"])
 +    if tag:
 +        body.draw(img, 126 - body.width(tag), yb, tag, P[tag_colour])
 +    if pages:
@@ -11840,10 +11843,16 @@ index 0000000..28389e5
 +        return True
 +    if not view["slots"]:
 +        return False
-+    model = fonts.fit(tiny, view["model"], 122)
-+    x = tiny.draw(img, 2, top, model, colors["fg"]) + 3
-+    if x < 116:
-+        tiny.draw(img, x, top, fonts.fit(tiny, view["name"], 126 - x), colors["muted"])
++    from .display_details import draw_indicator, switch_poll, switch_supplies
++    switch = view["switch"]
++    draw_indicator(draw, 4, top + 3, 3, switch_poll(switch), colors)
++    tiny.draw(img, 12, top, fonts.fit(tiny, view["name"], 114), colors["fg"])
++    if view["model"]:
++        tiny.draw(img, 2, top + 76, fonts.fit(tiny, view["model"], 124), colors["muted"])
++    for i, (label, state) in enumerate(switch_supplies(switch)[:2]):
++        x = 69 + 30 * i
++        draw_indicator(draw, x, top + 12, 3, state, colors)
++        tiny.draw(img, x + 5, top + 9, label, colors["muted"])
 +    tiny.draw(img, 2, top + 9, "10GE SFP+", colors["muted"])
 +    tiny.draw(img, 2, top + 36, "GE RJ45", colors["muted"])
 +    for group, pos, i in view["slots"]:
@@ -12236,7 +12245,7 @@ index 0000000..28389e5
 +def port_lines(panel, row, body, error):
 +    """The scrolling part of a port card: what is on it, its link, PoE, and switch telemetry."""
 +    from .cmprovision import objects, text
-+    from .display_details import switch_rows
++    from .display_details import switch_identity, switch_rows
 +
 +    lines = []
 +    label = text(row.get("name"))
@@ -12259,7 +12268,8 @@ index 0000000..28389e5
 +    switch_index = text(row.get("pin")).partition(":")[0]
 +    switches = objects(panel.data.get("switches"), 64)
 +    if switch_index.isdecimal() and int(switch_index) < len(switches):
-+        for label, value in switch_rows(switches[int(switch_index)]):
++        switch = switches[int(switch_index)]
++        for label, value in switch_identity(switch) + switch_rows(switch):
 +            lines.extend(("muted", body, line) for line in fonts.wrap(body, f"{label} {value}", 120))
 +    return lines
 +
@@ -14692,10 +14702,10 @@ index 0000000..e3e2077
 +    assert result.returncode == 0, result.stderr
 diff --git a/tests/test_cmprovision_v2.py b/tests/test_cmprovision_v2.py
 new file mode 100644
-index 0000000..9e8935f
+index 0000000..1498207
 --- /dev/null
 +++ b/tests/test_cmprovision_v2.py
-@@ -0,0 +1,1897 @@
+@@ -0,0 +1,1921 @@
 +"""The second look of the cmprovision panel: buttons, the leave prompt, the age of the data, themes and every screen.
 +
 +The demo stand is the one of the mockups (docs/superpowers/specs/2026-10-30-fpms-panel-v2/mock3.py): one 2960-CX of 12
@@ -15926,7 +15936,7 @@ index 0000000..9e8935f
 +def industrial_switch():
 +    def bank(prefix, label, ys, start):
 +        return dict(label=label, rows=len(ys), ports=[
-+            dict(name=f"{prefix}1/0/{n}", number=n, panel_y=y, port_id=f"4:{start+n}",
++            dict(name=f"{prefix}1/0/{n}", number=n, panel_y=y, panel_x=12+11*(n-1) if label == "SFP+" else 3*y, port_id=f"4:{start+n}",
 +                 state="free", serials=[], link_up=False) for n, y in enumerate(ys, 1)])
 +    return dict(name="rack-hw", model="S5735I-S8U4XN-V2", verified_layout=True,
 +                layout="industrial-columns", answering=True, blocks=[
@@ -15942,10 +15952,11 @@ index 0000000..9e8935f
 +    switch["blocks"][0]["ports"][-1].update(server=True, link_up=True, speed=1000, watts=4.2)
 +    switch["blocks"][1]["ports"][0].update(watts=9.7, poe_state="delivering")
 +    snap.update(panel={"theme": theme, "color_mode": color_mode}, switches=[switch])
++    switch["power_inputs"] = {"PWR1": "No input", "PWR2": "On"}
 +    p = panel_with(tmp_path, snap)
 +    p.page = 1
 +    pic, ink, centered = drawn(p)
-+    assert {"GE RJ45", "10GE SFP+", "S5735I-S8U4XN-V2", "GE1/0/1", "Down", "cm"} <= set(strings(ink))
++    assert {"rack-hw", "PWR1", "PWR2", "GE RJ45", "10GE SFP+", "S5735I-S8U4XN-V2", "GE1/0/1", "Down", "cm"} <= set(strings(ink))
 +    numbers = [(box, text) for box, _, text in centered if text.isdecimal()]
 +    assert len(numbers) == 12
 +    upper, lower = sorted({b[1] for b, _ in numbers})
@@ -16015,7 +16026,7 @@ index 0000000..9e8935f
 +        return mark(x, y, symbol, *args, **kw)
 +
 +    def record_caption(draw, x, y, symbol, caption, *args, **kw):
-+        if symbol in ("Ports", "sfp"):
++        if symbol in ("Ports", "sfp", "sfp+"):
 +            links.append((x, y, symbol, caption))
 +        if symbol == "bolt":
 +            bolts.append((x, y))
@@ -16047,7 +16058,7 @@ index 0000000..9e8935f
 +        assert all(a[2] < b[0] for a, b in zip(sockets, sockets[1:]))
 +    centers = [(left + right) // 2 for left, _, right, _ in copper + cages]
 +    pitch = centers[1] - centers[0]
-+    for x, half_pitches in zip(centers, (0, 2, 4, 6, 9, 11, 13, 15, 4, 8, 12, 15)):
++    for x, half_pitches in zip(centers, (0, 2, 4, 6, 9, 11, 13, 15, 4, 23/3, 34/3, 15)):
 +        assert abs(2 * (x - centers[0]) - half_pitches * pitch) <= 2
 +    legend_y = next(y for _, y, word in positions if word == "Link")
 +    offline_y = next(y for _, y, word in positions if word == "Offline")
@@ -16058,19 +16069,21 @@ index 0000000..9e8935f
 +        assert min(width, height) >= 44 and max(width, height) <= 1.5 * min(width, height)
 +        mid_x = (left + right) // 2
 +        assert menu.image.getpixel((mid_x, top)) != menu.image.getpixel((mid_x, top - 2))
-+    assert {"S5735I-S8U4XN-V2", "GE RJ45 · PoE", "10GE SFP+"} <= set(labels)
-+    for sockets, connector, symbol, active in (
-+        (copper, "RJ45", "Ports", {3: "Up · 100M", 8: "Up · 1G"}),
-+        (cages, "SFP+", "sfp", {4: "Up · 10G"}),
++    assert "S5735I-S8U4XN-V2" in labels
++    assert {"GE RJ45 · PoE", "10GE SFP+"}.isdisjoint(labels)
++    for sockets, prefix, symbol, active in (
++        (copper, "GE", "Ports", {3: "Up · 100M", 8: "Up · 1G"}),
++        (cages, "10GE", "sfp+", {4: "Up · 10G"}),
 +    ):
 +        for n, (left, top, right, bottom) in enumerate(sockets, 1):
-+            assert any(left <= x <= right and top <= y <= bottom and word == f"{connector} {n}"
++            assert any(left <= x <= right and top <= y <= bottom and word == f"{prefix}{n}"
 +                       for x, y, word in positions)
 +            reading = active.get(n, "Down")
 +            assert any(left <= x <= right and top <= y <= bottom and icon == symbol and word == reading
 +                       for x, y, icon, word in links)
-+    assert touch.icon("sfp", 14).tobytes() != touch.icon("Ports", 14).tobytes()
-+    assert touch.icon("sfp", 14).getbbox()
++    symbols = [touch.icon(name, 14) for name in ("Ports", "sfp", "sfp+")]
++    assert all(symbol.getbbox() for symbol in symbols)
++    assert len({symbol.tobytes() for symbol in symbols}) == 3
 +    assert "0:10GE1/0/1" not in {row["pin"] for row in menu.connected_ports(p.rows())}
 +    assert labels.count("wlanpi-da2") == 2   # the header and the endpoint on GE8
 +    assert "rack-core" in labels
@@ -16147,7 +16160,35 @@ index 0000000..9e8935f
 +    assert {"Cisco IP Phone", "AABB"} <= tile_labels(port["name"])
 +
 +
-+def test_hyperpixel_generic_socket_labels_require_known_media_and_space(tmp_path, monkeypatch):
++def test_hyperpixel_keeps_the_full_port_number_beside_a_sensor_mac(tmp_path, monkeypatch):
++    import fpms.integrations.cmprovision_touch as touch
++
++    snap = demo_snapshot()
++    switch = industrial_switch()
++    snap.update(switches=[switch], modules=[])
++    for bank in switch["blocks"]:
++        port = bank["ports"][0]
++        serial = "device-" + port["name"]
++        port.update(state="module", link_up=True, serials=[serial], endpoint="sensor")
++        snap["modules"].append(dict(serial=serial, hostname="sensor", mac="00:11:22:33:7f:63", state="ok"))
++    panel = panel_with(tmp_path, snap)
++    panel.page = 1
++    menu, labels = touch.TouchMenu(panel), []
++    def record(x, y, value, size=20, color="fg", width=730, weight="regular", **kwargs):
++        face = touch.font(size, weight)
++        painted = touch.fit(value, face, width)
++        labels.append((x, y, painted, x + face.getlength(painted)))
++    monkeypatch.setattr(menu, "label", record)
++    menu.frame()
++    tiles = {pin: box for box, (kind, pin) in menu.targets if kind == "row"}
++    for interface, number in (("GE1/0/1", "GE1"), ("10GE1/0/1", "10GE1")):
++        left, top, right, _ = tiles["0:" + interface]
++        header = {value: (x, end) for x, y, value, end in labels if left < x < right and top <= y < top + 18}
++        assert header[number][1] + 2 <= header["7F63"][0]
++        assert header["7F63"][1] <= right
++
++
++def test_hyperpixel_printed_numbers_are_independent_of_connector_and_width(tmp_path, monkeypatch):
 +    import fpms.integrations.cmprovision_touch as touch
 +    from fpms.integrations.cmprovision_touch import TouchMenu
 +
@@ -16173,17 +16214,12 @@ index 0000000..9e8935f
 +                for (left, top, _, _), (kind, _) in menu.targets if kind == "row"]
 +
 +    # A legacy or estimated bank caption and a fast interface name do not identify the connector.
-+    initial = headings()
-+    left, _, right, _ = next(box for box, target in menu.targets if target == ("row", "0:Te0/3"))
-+    combo = "RJ45/SFP 3"
-+    # The packaged Nunito and Pillow's fallback have different advances in the same tile.
-+    if touch.font(15, "bold").getlength(combo) + 10 > right - left + 1:
-+        combo = "3"
-+    assert initial == ["SFP 1", "RJ45 2", combo, "4", "5"]
++    assert headings() == ["1", "2", "3", "4", "5"]
 +    assert link_icons == ["sfp", "Ports", "link", "link", "link"]
 +    switch = p.data["switches"][0]
 +    switch["verified_layout"] = True
-+    assert headings() == [f"SFP+ {n}" for n in range(1, 6)]
++    assert headings() == ["1", "2", "3", "4", "5"]
++    assert link_icons == ["sfp+"] * 5
 +    del switch["verified_layout"]
 +    switch["blocks"][0]["ports"].extend(dict(name=f"Te0/{i}", number=i, info={"media": "combo"})
 +                                        for i in range(6, 15))
@@ -16206,7 +16242,7 @@ index 0000000..9e8935f
 +    assert not p.map_view()[0]["slots"]
 +    tiles = {key: box for box, (kind, key) in menu.targets if kind == "row"}
 +    assert len(tiles) == 12
-+    for interface, heading in (("GE1/0/1", "RJ45 1"), ("10GE1/0/1", "SFP+ 1")):
++    for interface, heading in (("GE1/0/1", "GE1"), ("10GE1/0/1", "10GE1")):
 +        left, top, right, bottom = tiles["0:" + interface]
 +        assert (left + 5, top + 6, heading) in seen
 +        menu.tap((left + right) // 2, (top + bottom) // 2)
@@ -16249,7 +16285,7 @@ index 0000000..9e8935f
 +
 +    menu.frame()
 +    known = profile != "unverified"
-+    for port, connector, icon, link in ((cage, "SFP+", "sfp", "Down"), (copper, "RJ45", "Ports", "Up · 1G")):
++    for port, connector, icon, link in ((cage, "SFP+", "sfp+", "Down"), (copper, "RJ45", "Ports", "Up · 1G")):
 +        tap(("row", "0:" + port["name"]))
 +        assert port["name"] in captions and link in captions
 +        if not known:
@@ -16271,7 +16307,7 @@ index 0000000..9e8935f
 +
 +
 +@pytest.mark.parametrize("bank,media,watts,expected,icon,poe", [
-+    ("SFP+", "copper", 9.7, "SFP+", "sfp", False),
++    ("SFP+", "copper", 9.7, "SFP+", "sfp+", False),
 +    ("UPLINK", "sfp", 9.7, "SFP", "sfp", False),
 +    ("UPLINK", "copper", 4.2, "RJ45", "Ports", True),
 +    ("UPLINK", "combo", 4.2, "RJ45/SFP", "link", True),
@@ -16312,9 +16348,7 @@ index 0000000..9e8935f
 +    menu.frame()
 +    assert not p.map_view()[0]["slots"]
 +    x, y, _, _ = next(box for box, target in menu.targets if target == ("row", "0:10GE1/0/1"))
-+    typed = (expected + " 1").strip()
-+    displayed = typed if touch.font(15, "bold").getlength(typed) <= 80 else "1"
-+    assert (x + 5, y + 6, displayed) in labels
++    assert (x + 5, y + 6, "10GE1") in labels
 +    assert (icon, "Down") in captions and any(symbol == "bolt" for symbol, _ in captions) is poe
 +    summary = tap(("row", "0:10GE1/0/1"))
 +    assert (expected or "Link") in summary and "Down" in summary and (34, 162, icon) in marks
@@ -17490,10 +17524,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..b34a880
+index 0000000..399d89e
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,949 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -17509,6 +17543,7 @@ index 0000000..b34a880
 +from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, text
 +from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, timeout_label
 +from .cmprovision_touch_style import DARK, LIGHT, brand, centered, connector_icon, fit, font, icon, icon_caption, wrap
++from .display_details import faceplate_port_label
 +from .display_marquee import Marquee
 +
 +
@@ -18008,7 +18043,8 @@ index 0000000..b34a880
 +        connected = self.connected_ports(rows)
 +        switches = objects(p.data.get("switches"), 64)
 +        offline = [s for s in switches if s.get("answering") is False]
-+        self.label(19, 76, "Ports", 30, width=330, weight="bold")
++        if self.port_mode == "list" or len(offline) == len(switches):
++            self.label(19, 76, "Ports", 30, width=330, weight="bold")
 +        if offline:
 +            all_offline = len(offline) == len(switches)
 +            self.offline_switches(offline, all_offline)
@@ -18050,22 +18086,29 @@ index 0000000..b34a880
 +            return
 +        n, view, columns, bank = banks[self.offset]
 +        self.map_anchor = (view["key"], bank, n)
-+        self.label(20, 109, view["name"], 15, "muted", 192 if view["slots"] else 354, hostname=True)
++        from .display_details import draw_indicator, landscape_pitch, switch_poll, switch_supplies
++        switch = view["switch"]
++        draw_indicator(self.draw, 26, 88, 5, switch_poll(switch), self.c)
++        self.label(42, 75, view["name"], 25, "fg", 306, "bold", hostname=True)
++        model = view["model"]
++        if model or switch.get("host") or switch.get("facts"):
++            self.label(20, 110, model or "Switch info", 15, "muted", 304, hostname=True)
++            if view["first"] < view["end"]:
++                cx = 24 + min(304, round(font(15).getlength(model or "Switch info")))
++                self.mark(cx, 109, "next", 16)
++                self.targets.append(((18, 67, 343, 132), ("switch_info", rows[view["first"]]["pin"])))
++        self.draw.line((20, 134, 779, 134), fill=self.c["line"])
 +        self.card((18, 137, 781, 336))
 +        if view["slots"]:
-+            from .display_details import switch_rows
-+
-+            if switch_rows(switches[n]):
-+                self.button((217, 105, 490, 132), view["model"] + " ›", ("switch_info", rows[view["first"]]["pin"]))
-+            else:
-+                self.label(224, 109, view["model"], 15, "fg", 266, "bold")
-+            self.label(28, 142, "10GE SFP+", 15, "muted", 175, "bold")
-+            self.label(28, 238, "GE RJ45 · PoE", 15, "muted", 175, "bold")
-+            for group, half_pitch, i in view["slots"]:
++            for i, (label, state) in enumerate(switch_supplies(switch)[:2]):
++                lx = 34 + 77 * i
++                draw_indicator(self.draw, lx, 187, 5, state, self.c)
++                self.label(lx + 11, 180, label, 14, "muted", 55, "bold")
++            for group, _, i in view["slots"]:
 +                # Both rows share the same pitch so the first cage lines up with GE3.
-+                x = 28 + half_pitch * 44
++                x = 28 + round(landscape_pitch(rows[i]) * 44)
 +                y = 254 if group == 0 else 158
-+                self.map_tile(rows[i], (x, y, x + 83, y + 77), industrial=True)
++                self.map_tile(rows[i], (x, y, x + 83, y + 77), view["model"], industrial=True)
 +        else:
 +            self.switch_tiles(rows, columns, switches[n])
 +        y = 341 if offline else 358
@@ -18127,10 +18170,10 @@ index 0000000..b34a880
 +                    continue
 +                row = rows[index]
 +                y = 167 + side * 83
-+                self.map_tile(row, (x, y, x + cell - 1, y + 77))
++                self.map_tile(row, (x, y, x + cell - 1, y + 77), switch.get("model"))
 +            x += cell + gap
 +
-+    def map_tile(self, row, box, *, industrial=False):
++    def map_tile(self, row, box, model, *, industrial=False):
 +        x, y, right, bottom = box
 +        width = right - x + 1
 +        connector = row.get("panel_connector")
@@ -18145,28 +18188,33 @@ index 0000000..b34a880
 +        if edge == "line" and power_ink == "good":
 +            edge = "warn"
 +        bg = "tint" if local else "surface" if row.get("link_up") is True and not peer else "raised"
-+        self.draw.rounded_rectangle(box, 8, fill=self.c[bg], outline=self.c[edge])
++        optical = connector in ("SFP", "SFP+")
++        idle = row.get("idle") is True
++        face_bottom = bottom - 9 if optical else bottom
++        self.draw.rounded_rectangle((x, y, right, face_bottom), 2 if optical else 8, fill=self.c["bg" if idle else bg], outline=self.c[edge])
++        if optical:
++            bar_width = min(32, round(width * .65))
++            left = x + (width - bar_width) // 2
++            self.draw.rectangle((left, face_bottom - 6, left + bar_width - 1, face_bottom - 4), fill=self.c["muted"])
 +        self.targets.append((box, ("row", row.get("pin") or row.get("name"))))
 +        device_name, _, ink, device = self.port_identity(row)
 +        # A present but empty endpoint means the publisher could not establish a port-local identity.
 +        endpoint = text(row["endpoint"]) if "endpoint" in row else (device_name if device or local or peer else "")
 +        tail = text(device.get("mac")).replace(":", "")[-4:].upper() if width >= 72 and device and endpoint else ""
-+        title_width = width - (32 if local or peer else 44 if tail else 10)
-+        name = text(row.get("number")) or text(row.get("portname")).rsplit("/", 1)[-1]
-+        typed_name = f"{connector} {name}"
-+        size, weight = 17, "mono"
-+        if connector and font(15, "bold").getlength(typed_name) <= title_width:
-+            name, size, weight = typed_name, 15, "bold"
-+        else:
-+            title_width = width - 9
-+        self.label(x + 5, y + 6, name, size, "accent" if local else "fg", title_width, weight)
-+        if local or peer:
-+            self.logo(right - 23, y + 2, 22, peer)
-+        elif tail:
-+            title_end = x + 5 + font(size, weight).getlength(name)
-+            if width >= 80 and title_end + 2 <= right - 51 and device.get("state") in ("ok", "recognized"):
-+                self.mark(right - 51, y + 9, "shield" if device.get("state") == "recognized" else "check", 12, ink)
-+            self.label(right - 36, y + 9, tail, 12, ink, 35, "mono")
++        name = faceplate_port_label(row, model)
++        logo_size = (16 if width < 60 else 22) if local or peer else 0
++        tail_width = round(font(12, "mono").getlength(tail)) + 1 if tail else 0
++        badge_x = right - 3 - (logo_size or tail_width)
++        size = 17 if font(17, "mono").getlength(name) <= badge_x - x - 7 else 14
++        title_end = x + 5 + font(size, "mono").getlength(name)
++        title_width = badge_x - x - 7 if logo_size else width - 9
++        self.label(x + 5, y + 6, name, size, "accent" if local else "muted" if idle else "fg", title_width, "mono")
++        if logo_size:
++            self.logo(badge_x, y + 2, logo_size, peer)
++        elif tail and title_end + 2 <= badge_x:
++            if title_end + 2 <= badge_x - 14 and device.get("state") in ("ok", "recognized"):
++                self.mark(badge_x - 14, y + 9, "shield" if device.get("state") == "recognized" else "check", 12, ink)
++            self.label(badge_x, y + 9, tail, 12, ink, tail_width, "mono")
 +        link, link_detail, link_ink = port_link(row)
 +        if industrial and row.get("link_up") is True:
 +            link = link_detail
@@ -19428,10 +19476,10 @@ index 0000000..86e04f3
 +    assert screen.front is None and not screen.buffers
 diff --git a/fpms/integrations/cmprovision_touch_style.py b/fpms/integrations/cmprovision_touch_style.py
 new file mode 100644
-index 0000000..8b6a704
+index 0000000..97a11e6
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch_style.py
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,289 @@
 +"""Drawing primitives for the 800 × 480 cmprovision touch panel."""
 +
 +from functools import lru_cache
@@ -19440,6 +19488,7 @@ index 0000000..8b6a704
 +from PIL import Image, ImageColor, ImageDraw, ImageFont
 +
 +from .cmprovision import text
++from .display_details import draw_connector
 +
 +
 +LIGHT = dict(
@@ -19566,7 +19615,7 @@ index 0000000..8b6a704
 +
 +
 +def connector_icon(connector):
-+    return {"RJ45": "Ports", "SFP": "sfp", "SFP+": "sfp"}.get(connector, "link")
++    return {"RJ45": "Ports", "SFP": "sfp", "SFP+": "sfp+"}.get(connector, "link")
 +
 +
 +@lru_cache(maxsize=72)
@@ -19589,14 +19638,8 @@ index 0000000..8b6a704
 +    if name == "Overview":
 +        for x, y in ((3, 3), (13, 3), (3, 13), (13, 13)):
 +            box(x, y, 7, 7)
-+    elif name == "Ports":
-+        line((3, 4), (21, 4), (21, 15), (16, 15), (16, 20), (8, 20), (8, 15), (3, 15), (3, 4))
-+        for x in (7, 10, 13, 16):
-+            line((x, 5), (x, 9))
-+    elif name == "sfp":
-+        box(2, 6, 20, 11)
-+        line((5, 13), (19, 13))
-+        line((6, 20), (18, 20))
++    elif name in ("Ports", "sfp", "sfp+"):
++        draw_connector(line, "rj" if name == "Ports" else name)
 +    elif name == "link":
 +        line((10, 7), (14, 3), (18, 3), (21, 6), (21, 10), (17, 14))
 +        line((14, 17), (10, 21), (6, 21), (3, 18), (3, 14), (7, 10))

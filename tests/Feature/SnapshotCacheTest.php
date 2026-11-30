@@ -36,11 +36,11 @@ class SnapshotCacheTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_a_second_look_within_five_seconds_does_not_poll()
+    public function test_a_second_look_within_ten_seconds_does_not_poll()
     {
         Carbon::setTestNow('2026-10-12 10:00:00');
         $this->cache()->current();
-        Carbon::setTestNow('2026-10-12 10:00:04');
+        Carbon::setTestNow('2026-10-12 10:00:09');
         $state = $this->cache()->current();
 
         $this->assertSame(1, $this->polls);
@@ -48,11 +48,24 @@ class SnapshotCacheTest extends TestCase
         $this->assertNull($state['error']);
     }
 
-    public function test_after_five_seconds_it_polls_again()
+    public function test_a_freshness_request_cannot_poll_before_ten_seconds(): void
+    {
+        Carbon::setTestNow('2026-10-12 10:00:00.800');
+        $this->cache()->current();
+        Carbon::setTestNow('2026-10-12 10:00:10.100');
+        $state = $this->cache()->current(Carbon::now()->getTimestamp());
+        $this->assertSame(1, $this->polls);
+        $this->assertTrue($state['deferred']);
+        Carbon::setTestNow('2026-10-12 10:00:10.800');
+        $this->assertArrayNotHasKey('deferred', $this->cache()->current(Carbon::now()->getTimestamp()));
+        $this->assertSame(2, $this->polls);
+    }
+
+    public function test_after_ten_seconds_it_polls_again()
     {
         Carbon::setTestNow('2026-10-12 10:00:00');
         $this->cache()->current();
-        Carbon::setTestNow('2026-10-12 10:00:05');
+        Carbon::setTestNow('2026-10-12 10:00:10');
         $this->cache()->current();
 
         $this->assertSame(2, $this->polls);
@@ -60,13 +73,13 @@ class SnapshotCacheTest extends TestCase
 
     public function test_a_slow_switch_is_asked_twice_its_poll_time_apart()
     {
-        $this->duration = 4.0;
+        $this->duration = 6.0;
         Carbon::setTestNow('2026-10-12 10:00:00');
         $this->cache()->current();
-        Carbon::setTestNow('2026-10-12 10:00:07');
+        Carbon::setTestNow('2026-10-12 10:00:11');
         $this->cache()->current();
-        $this->assertSame(1, $this->polls, 'fresh for 8 s');
-        Carbon::setTestNow('2026-10-12 10:00:08');
+        $this->assertSame(1, $this->polls, 'fresh for 12 s');
+        Carbon::setTestNow('2026-10-12 10:00:12');
         $this->cache()->current();
         $this->assertSame(2, $this->polls);
     }
@@ -77,23 +90,23 @@ class SnapshotCacheTest extends TestCase
         Carbon::setTestNow('2026-10-12 10:00:00');
         $this->cache()->current();
         $this->silent = true;
-        Carbon::setTestNow('2026-10-12 10:00:05');
+        Carbon::setTestNow('2026-10-12 10:00:10');
         $state = $this->cache()->current();
         $this->assertNotNull($state['snapshot']);
-        $this->assertSame(['message' => 'No response from 192.0.2.10', 'since' => Carbon::parse('2026-10-12 10:00:05')->getTimestamp()], $state['error']);
+        $this->assertSame(['message' => 'No response from 192.0.2.10', 'since' => Carbon::parse('2026-10-12 10:00:10')->getTimestamp()], $state['error']);
 
-        Carbon::setTestNow('2026-10-12 10:00:07');
+        Carbon::setTestNow('2026-10-12 10:00:11');
         $this->cache()->current();
         $this->assertSame(2, $this->polls, 'a silent switch is not asked more often either');
 
-        Carbon::setTestNow('2026-10-12 10:00:10');
+        Carbon::setTestNow('2026-10-12 10:00:20');
         $state = $this->cache()->current();
-        $this->assertSame(Carbon::parse('2026-10-12 10:00:05')->getTimestamp(), $state['error']['since'], 'since the first failure');
+        $this->assertSame(Carbon::parse('2026-10-12 10:00:10')->getTimestamp(), $state['error']['since'], 'since the first failure');
 
         $this->silent = false;
-        Carbon::setTestNow('2026-10-12 10:00:34');
+        Carbon::setTestNow('2026-10-12 10:00:39');
         $this->assertNotNull($this->cache()->current()['error'], 'asked again only 30 s after the failure');
-        Carbon::setTestNow('2026-10-12 10:00:35');
+        Carbon::setTestNow('2026-10-12 10:00:40');
         $this->assertNull($this->cache()->current()['error']);
 
         Log::shouldHaveReceived('warning')->once();
@@ -155,15 +168,18 @@ class SnapshotCacheTest extends TestCase
         $this->cache()->current();
         Carbon::setTestNow('2026-10-14 10:00:02');
         $this->cache()->current();
-        $this->assertSame(1, $this->polls, 'fresh for five seconds');
-        $this->cache()->current(Carbon::now()->getTimestamp() - 1);
+        $since = Carbon::now()->getTimestamp() - 1;
+        $this->assertTrue($this->cache()->current($since)['deferred']);
+        $this->assertSame(1, $this->polls, 'the request waits for the next polling window');
+        Carbon::setTestNow('2026-10-14 10:00:10');
+        $this->assertArrayNotHasKey('deferred', $this->cache()->current($since));
         $this->assertSame(2, $this->polls, 'a module that came after the snapshot needs a newer one');
 
         $this->silent = true;
-        Carbon::setTestNow('2026-10-14 10:00:10');
+        Carbon::setTestNow('2026-10-14 10:00:20');
         $this->cache()->current();
         $this->assertSame(3, $this->polls);
-        Carbon::setTestNow('2026-10-14 10:00:12');
+        Carbon::setTestNow('2026-10-14 10:00:22');
         $this->cache()->current(Carbon::now()->getTimestamp());
         $this->assertSame(3, $this->polls, 'a silent switch keeps its pause even for a module');
     }

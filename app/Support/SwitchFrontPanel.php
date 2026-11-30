@@ -79,7 +79,7 @@ class SwitchFrontPanel
             // Front view, in half-row pitches from GE1. The copper bank has a gap after GE4.
             return ['model' => $model, 'layout' => 'industrial-columns', 'blocks' => [
                 self::bank($banks['GE'], range(1, 8), 8, false, 'copper', 'RJ45', panelY: [0, 2, 4, 6, 9, 11, 13, 15]),
-                self::bank($banks['10GE'], range(1, 4), 4, true, 'sfp', 'SFP+', panelY: [4, 8, 12, 15]),
+                self::bank($banks['10GE'], range(1, 4), 4, true, 'sfp', 'SFP+', panelY: [4, 8, 12, 15], panelX: [12, 23, 34, 45]),
             ]];
         }
         if (preg_match('/^(?:ROUTEROS )?CRS309(?:-1G-8S\+(?:IN)?)?$/', $model))
@@ -123,15 +123,18 @@ class SwitchFrontPanel
         return count($ports) === $count && !array_diff(range(1, $count), array_keys($ports));
     }
 
-    protected static function bank(array $ports, array $numbers, int $rows, bool $uplinks, string $media, string $label, ?array $printed = null, ?array $panelY = null): array
+    protected static function bank(array $ports, array $numbers, int $rows, bool $uplinks, string $media, string $label, ?array $printed = null, ?array $panelY = null, ?array $panelX = null): array
     {
         $tiles = [];
         foreach ($numbers as $i => $number)
         {
             $tile = $ports[$number];
             $tile['panel_number'] = $printed[$i] ?? $number;
-            if ($panelY !== null)
-                $tile['panel_y'] = $panelY[$i];
+            $tile['connector'] = $media === 'sfp' ? $label : 'RJ45';
+            if ($panelY !== null) {
+                $tile['panel_y'] = $panelY[$i]; // Half-pitches for compact displays.
+                $tile['panel_x'] = $panelX[$i] ?? 3 * $panelY[$i]; // Sixth-pitches align SFP+ 1–4 evenly over GE3–GE8.
+            }
             $tiles[] = $tile;
         }
         return ['rows' => $rows, 'uplinks' => $uplinks, 'media' => $media, 'label' => $label, 'tiles' => $tiles];

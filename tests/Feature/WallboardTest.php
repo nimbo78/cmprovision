@@ -66,6 +66,28 @@ class WallboardTest extends TestCase
         $this->assertSame('failed', $cm->fresh()->phase, 'a snapshot does not restart or alter a run');
     }
 
+    public function test_watched_snapshot_is_published_with_the_last_switch_reading_while_a_new_poll_is_due(): void
+    {
+        $this->stand();
+        $publisher = app(\App\Console\Commands\Wallboard::class);
+        $snapshots = app(WallboardSnapshot::class);
+        $initial = $publisher->sample($snapshots);
+        $polls = count($this->fake->walks);
+
+        $this->travel(20)->seconds();
+        $current = $publisher->sample($snapshots, true);
+
+        $this->assertGreaterThan($initial['generated_at'], $current['generated_at']);
+        $this->assertSame($initial['switches'][0]['checked_at'], $current['switches'][0]['checked_at']);
+        $this->assertCount($polls, $this->fake->walks);
+        $this->assertSame($initial['modules'][0]['port_id'], $current['modules'][0]['port_id']);
+
+        \App\Services\Switch\Stand::refreshSnapshots(WallboardSnapshot::WALLBOARD_SECONDS);
+        $refreshed = $publisher->sample($snapshots, true);
+        $this->assertGreaterThan($current['switches'][0]['checked_at'], $refreshed['switches'][0]['checked_at']);
+        $this->assertGreaterThan($polls, count($this->fake->walks));
+    }
+
     public function test_usb_prep_deadline_is_shared_with_the_displays_even_when_fpms_is_disabled(): void
     {
         $this->stand();
@@ -78,6 +100,43 @@ class WallboardTest extends TestCase
 
         app(\App\Services\UsbPrep::class)->stop();
         $this->assertSame(0, $reader->current()['usb_prep_until']);
+    }
+
+    public function test_switch_inventory_stays_cached_while_link_changes_and_refreshes_after_outage(): void
+    {
+        $this->stand();
+        $table =& $this->fake->tables[''];
+        $table[SwitchSnapshot::OID_ENT_CLASS.'.1'] = 3;
+        $table[SwitchSnapshot::OID_ENT_SERIAL.'.1'] = 'FIRST';
+        $table[SwitchSnapshot::OID_SYSUPTIME.'.0'] = 100000;
+        $this->freezeTime();
+        $reader = app(WallboardSnapshot::class);
+        $this->assertSame('FIRST', $reader->current()['switches'][0]['serial']);
+        $initial = count(array_filter($this->fake->walks, fn ($walk) => $walk[0] === SwitchSnapshot::OID_ENT_CLASS));
+        $table[SwitchSnapshot::OID_ENT_SERIAL.'.1'] = 'SECOND';
+        $table[SwitchSnapshot::OID_IFOPERSTATUS.'.8'] = 2;
+
+        $this->travel(20)->seconds();
+        $switch = $reader->current()['switches'][0];
+        $this->assertSame('FIRST', $switch['serial']);
+        $ports = array_column(array_merge(...array_column($switch['blocks'], 'ports')), null, 'name');
+        $this->assertFalse($ports['GE0/0/3']['link_up']);
+        $this->assertCount($initial, array_filter($this->fake->walks, fn ($walk) => $walk[0] === SwitchSnapshot::OID_ENT_CLASS));
+
+        $this->travel(1780)->seconds();
+        $this->assertSame('SECOND', $reader->current()['switches'][0]['serial']);
+        $this->fake->timeout = true;
+        $this->travel(20)->seconds();
+        $this->assertFalse($reader->current()['switches'][0]['answering']);
+        $this->fake->timeout = false;
+        $table[SwitchSnapshot::OID_ENT_SERIAL.'.1'] = 'RECOVERED';
+        $this->travel(31)->seconds();
+        $this->assertSame('RECOVERED', $reader->current()['switches'][0]['serial']);
+
+        $table[SwitchSnapshot::OID_SYSUPTIME.'.0'] = 30;
+        $table[SwitchSnapshot::OID_ENT_SERIAL.'.1'] = 'AFTER-REBOOT';
+        $this->travel(15)->seconds();
+        $this->assertSame('AFTER-REBOOT', $reader->current()['switches'][0]['serial']);
     }
 
     public function test_each_switch_keeps_its_own_chassis_serial_after_a_poll_times_out()
@@ -98,6 +157,21 @@ class WallboardTest extends TestCase
         $this->assertSame('192.0.2.11', $switches['sw02']['host'] ?? null);
         $this->assertNotEmpty($switches['sw02']['blocks'], 'The cached ports remain available for diagnostics.');
         $this->assertTrue($switches['sw01']['answering']);
+    }
+
+    public function test_poll_indicator_tracks_switch_readings_independently_of_wallboard_refreshes()
+    {
+        $this->stand();
+        $reader = app(WallboardSnapshot::class);
+        $this->assertSame('waiting', $reader->current(cacheOnly: true)['switches'][0]['poll']);
+        $this->assertSame('ok', $reader->current()['switches'][0]['poll']);
+        $this->travel(60)->seconds();
+        $this->assertSame('late', $reader->current(cacheOnly: true)['switches'][0]['poll']);
+        $this->fake->timeout = true;
+        $offline = $reader->current()['switches'][0];
+        $this->assertSame('offline', $offline['poll']);
+        $this->assertArrayNotHasKey('power_inputs', $offline);
+        $this->assertArrayNotHasKey('facts', $offline);
     }
 
     public function test_an_unreachable_switch_without_a_snapshot_stays_listed_beside_the_live_switch()

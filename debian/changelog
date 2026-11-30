@@ -1,3 +1,14 @@
+cmprovision4 (2.30.17) trixie; urgency=medium
+
+  * Share switch polls across the stand with a ten-second minimum interval.
+    Reuse inventory for thirty minutes while port and PoE readings stay live.
+  * Publish HDMI snapshots independently of SNMP and use the same freshness
+    signal for the status dot and the stale-data warning.
+  * Align the four Huawei S5735I SFP+ cages over GE3 through GE8. Keep port
+    numbers consistent on HDMI and HyperPixel and group switch health in Ports.
+
+ -- cmprovision contributors <cmprovision@localhost>  Mon, 30 Nov 2026 17:00:00 +0300
+
 cmprovision4 (2.30.16) trixie; urgency=medium
 
   * Report the active HDMI output resolution in Settings when a HyperPixel

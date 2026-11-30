@@ -24,8 +24,10 @@ class Stand
         row of the same switch, which is in the map instead]], 'map'] (a
         snapshot is null until its switch has answered once, the map until one of them has; checked_at: when the switch
         was last asked), or null without a switch. $notOlderThan and $wait go to SnapshotCache::current(); $extra:
-        modules the database does not hold yet (one at its start) */
-    public static function current(?int $notOlderThan = null, ?float $wait = null, iterable $extra = [], ?int $maxAge = null): ?array
+        modules the database does not hold yet (one at its start). A cache-only reader builds the same map
+        while a separate process refreshes the raw switch readings. */
+    public static function current(?int $notOlderThan = null, ?float $wait = null, iterable $extra = [],
+                                   ?int $maxAge = null, bool $cacheOnly = false): ?array
     {
         $switches = EthernetSwitch::orderBy('id')->get();
         if ($switches->isEmpty())
@@ -34,13 +36,13 @@ class Stand
         foreach ($switches as $switch)
         {
             $config = $switch->config();
-            $state = (new SnapshotCache($config['host'], function () use ($config) {
-                return SwitchSnapshot::forConfig($config)->take();
-            }))->current($notOlderThan, $wait ?? SnapshotCache::LOCK_WAIT, $maxAge);
+            $cache = self::snapshotCache($config);
+            $state = $cacheOnly ? $cache->last() : $cache->current($notOlderThan, $wait ?? SnapshotCache::LOCK_WAIT, $maxAge);
             if ($state['snapshot'] && !$state['error'])
                 self::remember($switch, $state['snapshot']);
             $states[$switch->id] = ['switch' => $switch, 'config' => $switch->config(), 'snapshot' => $state['snapshot'],
-                                    'error' => $state['error'], 'checked_at' => $state['checked_at'], 'busy' => $state['busy'] ?? false];
+                                    'error' => $state['error'], 'checked_at' => $state['checked_at'], 'busy' => $state['busy'] ?? false,
+                                    'deferred' => $state['deferred'] ?? false];
         }
 
         // one switch under two addresses (its IP and its name, say) answers with one base MAC: the later row stays out
@@ -70,6 +72,17 @@ class Stand
                 if (self::answering($state) && isset($map['switches'][$id]))
                     self::rememberLinks($state, $map['switches'][$id]['links']);
         return ['switches' => $states, 'map' => $map];
+    }
+
+    public static function refreshSnapshots(int $maxAge): void
+    {
+        foreach (EthernetSwitch::orderBy('id')->get() as $switch)
+            self::snapshotCache($switch->config())->current(null, 0, $maxAge);
+    }
+
+    private static function snapshotCache(array $config): SnapshotCache
+    {
+        return new SnapshotCache($config['host'], fn (?array &$inventory) => SwitchSnapshot::forConfig($config)->take($inventory));
     }
 
     /** The switch answered its last poll */

@@ -13,6 +13,8 @@ use Illuminate\Support\Carbon;
  */
 class SwitchSnapshot
 {
+    private const INVENTORY_SECONDS = 1800;
+
     const OID_SYSDESCR = '.1.3.6.1.2.1.1.1';
     const OID_SYSNAME = '.1.3.6.1.2.1.1.5';
     const OID_SYSUPTIME = '.1.3.6.1.2.1.1.3';             // hundredths of a second
@@ -69,22 +71,23 @@ class SwitchSnapshot
      *  'discovery' => ['lldp' => bool, 'cdp' => ?bool] (whether the switch answers LLDP and CDP at all)].
      * Throws SnmpError when the switch does not answer or lists no interfaces or no Ethernet ports.
      */
-    public function take(): array
+    public function take(?array &$inventory = null): array
     {
         $started = microtime(true);
         $this->lastError = null;
-        $c = ['type' => $this->column(self::OID_IFTYPE)];
-        if (!$c['type'])
-            throw new SnmpError($this->lastError ?: 'The switch lists no interfaces (IF-MIB ifType)');
+        $oper = $this->column(self::OID_IFOPERSTATUS);
+        $uptime = (int) $this->value(self::OID_SYSUPTIME.'.0');
+        $now = Carbon::now()->getTimestamp();
+        $refresh = $inventory === null || $now - $inventory['at'] >= self::INVENTORY_SECONDS
+            || ($uptime > 0 && $uptime < $inventory['uptime'])
+            || array_diff_key($oper, $inventory['oper_indexes'] ?? []);
+        $c = $refresh ? $this->inventoryColumns() : $inventory['columns'];
         $ethernet = array_filter($c['type'], function ($type) { return in_array((int) $type, self::ETHERNET_TYPES, true); });
-        $c['name'] = $this->column(self::OID_IFNAME);
-        // ifDescr and ifSpeed only stand in for what an old agent without ifXTable lacks
-        $c['descr'] = $this->lacks($ethernet, $c['name']) ? $this->column(self::OID_IFDESCR) : [];
-        foreach (['alias' => self::OID_IFALIAS, 'connector' => self::OID_IFCONNECTOR, 'oper' => self::OID_IFOPERSTATUS,
-                  'high' => self::OID_IFHIGHSPEED, 'changed' => self::OID_IFLASTCHANGE] as $key => $oid)
+        $columns = $c;   // Keep the live columns out of the inventory.
+        $c['oper'] = $oper;
+        foreach (['high' => self::OID_IFHIGHSPEED, 'changed' => self::OID_IFLASTCHANGE] as $key => $oid)
             $c[$key] = $this->column($oid);
         $c['speed'] = $this->lacks($ethernet, $c['high'], true) ? $this->column(self::OID_IFSPEED) : [];
-        $uptime = $c['changed'] ? (int) (array_values($this->column(self::OID_SYSUPTIME))[0] ?? 0) : 0;
         // some agents say "no connector" for every interface: then the flag tells nothing
         $connectors = in_array(1, array_map('intval', $c['connector']), true);
 
@@ -142,9 +145,23 @@ class SwitchSnapshot
             if (isset($ports[$ifIndex]) && $ports[$ifIndex]['up'] && !($ports[$ifIndex]['changed'] !== null && $ports[$ifIndex]['changed'] < $age))
                 $ports[$ifIndex]['neighbors'] = $list;
 
-        $classes = $this->column(self::OID_ENT_CLASS);
-        $identity = $this->identity($classes);
-        $media = $this->media($ports, $classes);
+        $parents = null;
+        if ($refresh)
+        {
+            $classes = $this->column(self::OID_ENT_CLASS);
+            $identity = $this->identity($classes);
+            $inventory = ['at' => $now, 'columns' => $columns, 'identity' => $identity,
+                'own_macs' => $this->ownMacs($identity['mac']), 'media' => $this->media($ports, $classes, $parents),
+                'software' => $identity['model'] === HuaweiSwitchTelemetry::MODEL
+                    ? (new HuaweiSwitchTelemetry($this->snmp))->software($identity['main_board']) : []];
+        }
+        $inventory['uptime'] = $uptime;
+        $inventory['oper_indexes'] = array_fill_keys(array_keys($oper), true);
+        $identity = $inventory['identity'];
+        $media = $inventory['media'];
+        // A pluggable optic can appear or disappear without changing the connector inventory.
+        if ($parents === null && array_filter(array_column($media, 'cage')))
+            $parents = array_map('intval', $this->column(self::OID_ENT_CONTAINED_IN));
         foreach (array_keys($ports) as $ifIndex)
         {
             $connector = null;
@@ -156,18 +173,20 @@ class SwitchSnapshot
                 elseif (preg_match('/^10GE1\/0\/[1-4]$/iD', $name))
                     $connector = 'sfp';
             }
-            $ports[$ifIndex] += $media[$ifIndex] ?? ['media' => $connector, 'transceiver' => null];
+            $cage = $media[$ifIndex]['cage'] ?? null;
+            $ports[$ifIndex] += ['media' => isset($media[$ifIndex]) ? $media[$ifIndex]['media'] : $connector,
+                'transceiver' => $cage === null ? null : in_array($cage, $parents ?? [], true)];
         }
 
-        $facts = $identity['model'] === HuaweiSwitchTelemetry::MODEL
-            ? (new HuaweiSwitchTelemetry($this->snmp))->read($identity['main_board'])
-            : [];
+        $facts = $inventory['software'];
+        if ($identity['model'] === HuaweiSwitchTelemetry::MODEL)
+            $facts += (new HuaweiSwitchTelemetry($this->snmp))->read($identity['main_board']);
 
         return [
             'id' => $this->id,
             'model' => $identity['model'],
             'identity' => ['revision' => $identity['revision'], 'serial' => $identity['serial'], 'name' => $identity['name'], 'mac' => $identity['mac']],
-            'own_macs' => $this->ownMacs($identity['mac']),
+            'own_macs' => $inventory['own_macs'],
             'taken_at' => Carbon::now()->getTimestamp(),
             'duration' => round(microtime(true) - $started, 3),
             'mac_method' => $table['method'],
@@ -175,6 +194,18 @@ class SwitchSnapshot
             'discovery' => $seen['discovery'],
             'ports' => $ports,
         ] + ($facts ? ['facts' => $facts] : []);
+    }
+
+    private function inventoryColumns(): array
+    {
+        $type = $this->column(self::OID_IFTYPE);
+        if (!$type)
+            throw new SnmpError($this->lastError ?: 'The switch lists no interfaces (IF-MIB ifType)');
+        $name = $this->column(self::OID_IFNAME);
+        $ethernet = array_filter($type, fn ($value) => in_array((int) $value, self::ETHERNET_TYPES, true));
+        return ['type' => $type, 'name' => $name,
+            'descr' => $this->lacks($ethernet, $name) ? $this->column(self::OID_IFDESCR) : [],
+            'alias' => $this->column(self::OID_IFALIAS), 'connector' => $this->column(self::OID_IFCONNECTOR)];
     }
 
     /* The addresses the switch itself answers from: base MAC, its interfaces' (SVI and ports) and the ARP entry of its
@@ -325,11 +356,11 @@ class SwitchSnapshot
         return $board;
     }
 
-    /* [ifIndex => ['media' => copper|sfp|combo, 'transceiver' => bool|null]] as Cisco lists its connectors in ENTITY-MIB:
+    /* [ifIndex => ['media' => copper|sfp|combo, 'cage' => entity id|null]] as Cisco lists its connectors in ENTITY-MIB:
        an SFP cage is a container named after its port ("GigabitEthernet0/11 Container"), a combo port has its RJ45
        port entity beside such a container, and whatever sits in a container is a transceiver. Only a switch that names
        some cage this way tells copper from cages; for any other the connectors stay unknown ([]) */
-    protected function media(array $ports, array $classes): array
+    protected function media(array $ports, array $classes, ?array &$parents): array
     {
         if (!in_array(5, array_map('intval', $classes), true))
             return [];
@@ -356,11 +387,11 @@ class SwitchSnapshot
             $own = $stands[$ifIndex] ?? [];
             if ($cage === null)
             {
-                $media[$ifIndex] = ['media' => $own ? 'copper' : null, 'transceiver' => null];
+                $media[$ifIndex] = ['media' => $own ? 'copper' : null, 'cage' => null];
                 continue;
             }
             $outside = array_filter($own, function ($entity) use ($parents, $cage) { return ($parents[$entity] ?? 0) !== $cage; });
-            $media[$ifIndex] = ['media' => $outside ? 'combo' : 'sfp', 'transceiver' => in_array($cage, $parents, true)];
+            $media[$ifIndex] = ['media' => $outside ? 'combo' : 'sfp', 'cage' => $cage];
         }
         return $media;
     }

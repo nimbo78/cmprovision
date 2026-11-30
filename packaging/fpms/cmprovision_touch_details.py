@@ -28,18 +28,29 @@ def facts(menu, pairs, top, empty, per_page=5):
 
 def port(menu, row, switch, link, power):
     if menu.section == "switch" and switch.get("answering") is not False:
-        menu.title(switch.get("model") or switch.get("name"))
-        menu.label(24, 116, switch.get("name"), 16, "muted", 377, hostname=True)
-        chassis = switch.get("serial")
-        if chassis:
-            menu.label(418, 116, "S/N " + text(chassis), 16, "muted", 354, "mono")
+        fields.draw_indicator(menu.draw, 29, 90, 5, fields.switch_poll(switch), menu.c)
+        menu.label(46, 77, switch.get("name") or switch.get("host"), 28, width=705, weight="bold", hostname=True)
+        identifiers = "   ·   ".join(value if key == "Model" else f"{key} {value}"
+                                     for key, value in fields.switch_identity(switch))
+        menu.label(24, 117, identifiers, 16, "muted", 748, hostname=True)
         menu.card((18, 147, 781, 402))
-        for index, (label, value) in enumerate(fields.switch_rows(switch)):
-            x = 36 + (index % 2) * 374
-            y = 160 + (index // 2) * 59
-            menu.label(x, y, label, 16, "muted", 340)
-            ink = "warn" if label.startswith("PWR") and value == "No input" else "fg"
-            menu.label(x, y + 22, value, 20, ink, 340, "bold")
+        readings = dict(fields.switch_rows(switch))
+        y = 165
+        for group in (("Software", "Patch"), ("CPU", "RAM", "Temp", "PoE")):
+            labels = [key for key in group if key in readings]
+            for i, label in enumerate(labels):
+                width = 728 // len(labels)
+                x = 36 + i*width
+                menu.label(x, y, label, 16, "muted", width-12)
+                menu.label(x, y+26, readings[label], 21, "fg", width-12, "bold", hostname=True)
+            if labels:
+                y += 75
+        for i, (label, state) in enumerate(fields.switch_supplies(switch)):
+            x = 42 + i*86
+            fields.draw_indicator(menu.draw, x, y+12, 5, state, menu.c)
+            menu.label(x+13, y+5, label, 15, "muted", 62, "bold")
+        if not readings and not fields.switch_supplies(switch):
+            menu.label(36, y, "No switch telemetry reported", 18, "muted", 715)
         return
     menu.title(row.get("portname") or row.get("name"))
     menu.label(24, 116, switch.get("name"), 16, "muted", 377, hostname=True)
@@ -49,7 +60,7 @@ def port(menu, row, switch, link, power):
     if switch.get("answering") is False:
         menu.label(35, 168, "Switch not responding", 22, "warn")
         return
-    if menu.section is None and fields.switch_rows(switch):
+    if menu.section is None and (fields.switch_identity(switch) or fields.switch_rows(switch) or fields.switch_supplies(switch)):
         menu.button((618, 90, 781, 115), "Switch info", ("section", "switch"))
     connector = row.get("panel_connector")
     readings = [(34, connector or "Link", connector_icon(connector), link)]
