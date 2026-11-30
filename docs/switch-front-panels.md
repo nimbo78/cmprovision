@@ -21,7 +21,7 @@ restores the panel and its contribution to the counts automatically.
 | Cisco WS-C2960CX-8PC-L / WS-C2960CX-8TC-L | Two banks of four RJ45 ports; odd numbers above even numbers | RJ45 9 and 10, then SFP slots 1 and 2, in one row aligned with the lower RJ45 row |
 | Cisco C9200L-24P/24T-4G/4X | Two banks of twelve RJ45 ports; odd numbers above even numbers | Four SFP (4G) or SFP+ (4X) slots in one lower row |
 | Cisco C9200L-48P/48T-4G/4X | Four banks of twelve RJ45 ports; odd numbers above even numbers | Four SFP (4G) or SFP+ (4X) slots in one lower row |
-| Huawei CloudEngine S5735I-S8U4XN-V2 | Bottom row, eight 1G RJ45 ports numbered left to right with a gap between GE4 and GE5 | Top row, four 10G SFP+ cages numbered left to right. Cage 1 aligns with GE3 and cage 4 with GE8 |
+| Huawei CloudEngine S5735I-S8U4XN-V2 | Bottom row, eight 1G RJ45 ports numbered left to right with a gap between GE4 and GE5 | Top row, four equally spaced 10G SFP+ cages. Cage 1 aligns with GE3 and cage 4 with GE8 |
 | MikroTik CRS309-1G-8S+IN | Eight SFP+ slots in one row, followed by `ether1` on the right | All nine interfaces are switched; `ether1` accepts PoE power input and does not supply PoE |
 
 On the 2960CX, the case calls the SFP slots **1** and **2**, while IOS calls those interfaces **Gi0/11** and **Gi0/12**.
