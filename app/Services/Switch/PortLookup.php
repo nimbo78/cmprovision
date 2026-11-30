@@ -36,6 +36,10 @@ class PortLookup
     {
         $mac = strtolower($mac);
         $none = ['switch' => null, 'port' => null, 'board' => null, 'warning' => null];
+        foreach ($stand['switches'] as $state)
+            if ($state['deferred'] ?? false)
+                return ['warning' => 'Switch port unknown: waiting for a fresh switch reading'] + $none;
+
         $silent = [];
         foreach ($stand['switches'] as $state)
             if (!Stand::answering($state))

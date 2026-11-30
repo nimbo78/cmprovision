@@ -17,11 +17,10 @@ class WallboardSnapshot
 {
     const WALLBOARD_SECONDS = 15;
 
-    public function current(): array
+    public function current(bool $cacheOnly = false): array
     {
-        // A display may be a little behind: it takes the Ports cache up to WALLBOARD_SECONDS old and asks a switch itself
-        // only when that has run out, instead of every few seconds around the clock (the web UI's own polls refresh it too).
-        $stand = Stand::current(null, 0, [], self::WALLBOARD_SECONDS);
+        // Live displays consume the Ports cache. One-shot callers can still refresh it when a reading is due.
+        $stand = Stand::current(wait: 0, maxAge: self::WALLBOARD_SECONDS, cacheOnly: $cacheOnly);
         $batch = BatchSummary::forDashboard();
         $map = $stand['map'] ?? null;
         $host = gethostname();
@@ -64,21 +63,18 @@ class WallboardSnapshot
                         'mark' => $tile['mark'], 'filter' => $tile['filter'], 'serials' => $serials, 'server' => $tile['server'],
                         // another cmprovision station on the port: its name, address, whether it is the stand's provisioner
                         'station' => $tile['station'] ?? null, 'endpoint' => $this->endpoint($tile, $host),
-                        'link_up' => $tile['link_up'], 'speed' => $tile['speed'],
+                        'idle' => StandMap::idlePort($tile), 'link_up' => $tile['link_up'], 'speed' => $tile['speed'],
                         'port_id' => $tile['key'], 'info' => $this->portInfo($tile),
                         'poe_state' => $tile['poe']['state'] ?? null, 'watts' => $tile['poe']['watts'] ?? null]
-                        + array_intersect_key($tile, ['panel_y' => true]);
+                        + array_intersect_key($tile, ['panel_y' => true, 'panel_x' => true]);
                 }
                 $blocks[] = ['rows' => $block['rows'], 'label' => $block['label'] ?? ($block['uplinks'] ? 'UPLINK' : 'PORTS'),
                     'ports' => $ports];
             }
-            $switches[] = ['name' => $state['switch']->hostname(), 'host' => $state['config']['host'],
-                'model' => $switch['panel']['model'] ?? ($state['snapshot']['model'] ?? ''),
-                'serial' => $state['snapshot']['identity']['serial'] ?? null,
+            $switches[] = SwitchCard::fromState($state, $switch['panel'] ?? null, now()->getTimestamp()) + [
                 'verified_layout' => isset($switch['panel']), 'answering' => $answering,
                 'checked_at' => $state['checked_at'], 'silent_since' => $state['error']['since'] ?? null, 'blocks' => $blocks]
-                + array_intersect_key($switch['panel'] ?? [], ['layout' => true])
-                + ($answering ? array_intersect_key($state['snapshot'] ?? [], ['facts' => true]) : []);
+                + array_intersect_key($switch['panel'] ?? [], ['layout' => true]);
         }
 
         // No map: no switch configured, or none has answered yet. The modules that are on the bench still count.
@@ -162,7 +158,8 @@ class WallboardSnapshot
             $neighbors[] = array_map(static fn ($value) => mb_substr($value, 0, 128), $public);
         }
         return array_filter(['alias' => mb_substr((string) $tile['alias'], 0, 128), 'changed' => $tile['changed'],
-            'media' => $tile['reported_media'] ?? null, 'transceiver' => $tile['transceiver'] ?? null,
+            'media' => $tile['reported_media'] ?? null, 'connector' => $tile['connector'] ?? null,
+            'transceiver' => $tile['transceiver'] ?? null,
             'poe_class' => $tile['poe']['class'] ?? null, 'mac_count' => $tile['mac_count'],
             'macs' => array_slice($tile['macs'], 0, 8), 'neighbors' => $neighbors,
             'neighbor_count' => count($tile['neighbors'])],

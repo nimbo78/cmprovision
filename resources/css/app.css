@@ -353,8 +353,25 @@ body { background: var(--page); color: var(--text); }
 }
 .ports-serial { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .ports-chassis { --tile: 50px; background: #2b2f36; border-radius: 8px; padding: 10px 12px 12px; display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; }
-.ports-model { width: 100%; display: flex; justify-content: space-between; gap: 12px; color: #c9ced6; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.ports-model .ports-line { text-transform: none; letter-spacing: normal; font-size: 12px; }
+.ports-switch-info { display: grid; gap: .3rem; margin-bottom: .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--panel-line); font-size: .875rem; line-height: 1.4; }
+.ports-switch-title, .ports-indicator, .ports-supplies { display: flex; align-items: center; }
+.ports-switch-title { gap: .45rem; }
+.ports-switch-title h3 { font-size: 1.125rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.ports-switch-meta, .ports-switch-readings { display: flex; flex-wrap: wrap; gap: .15rem 1rem; color: var(--muted); }
+.ports-switch-meta span { min-width: 0; overflow-wrap: anywhere; }
+.ports-switch-readings div { display: inline-flex; align-items: baseline; gap: .3rem; }
+.ports-switch-readings dd { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ports-supplies { width: 100%; gap: 1rem; margin-bottom: -.6rem; color: #c9ced6; font-size: .75rem; font-weight: 700; }
+.ports-indicator { position: relative; min-height: 24px; gap: .35rem; cursor: help; }
+.ports-indicator:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ports-indicator:is(:hover, :focus)::after { content: attr(aria-label); position: absolute; z-index: 2; top: 100%; left: 0; width: max-content; max-width: min(16rem, 65vw); padding: .3rem .55rem; border: 1px solid var(--panel-line); border-radius: 4px; color: var(--text); background: var(--pop); box-shadow: var(--pop-shadow); font-size: .8rem; font-weight: 600; }
+.ports-led { display: inline-grid; place-items: center; flex: none; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
+.ports-led:is([data-state="ok"], [data-state="On"]) { color: var(--pos-bar); background: currentColor; }
+.ports-led:is([data-state="late"], [data-state="No input"], [data-state="Sleep"]) { color: var(--warn-bar); }
+.ports-led[data-state="Sleep"] { background: linear-gradient(to top, currentColor 50%, transparent 50%); }
+.ports-led[data-state="offline"] { color: var(--neg-bar); align-self: center; }
+.ports-led:is([data-state="waiting"], [data-state="Unknown"]) { border: 0; }
+.ports-led:is([data-state="waiting"], [data-state="Unknown"])::before { content: '?'; font: bold 11px/1 sans-serif; }
 .ports-empty { width: 100%; margin: 0; color: #c9ced6; font-size: 13px; }
 .ports-layout-label { width: 100%; color: #c9ced6; font-size: 11px; }
 /* Verified panels never wrap their banks: scrolling preserves the physical port positions on a phone. */
@@ -364,22 +381,15 @@ body { background: var(--page); color: var(--text); }
 .ports-panel-scroll:focus-visible { outline: 2px solid #c9ced6; outline-offset: 2px; }
 .ports-panel { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 18px; width: max-content; }
 .ports-switch-industrial { width: min(100%, 38rem); }
-.ports-switch-industrial .ports-model { flex-direction: column; gap: 4px; }
-.ports-panel-model { color: white; font-size: 18px; line-height: 1.25; font-weight: 800; letter-spacing: normal; }
 .ports-switch-industrial .ports-panel-area { container-type: inline-size; }
 .ports-switch-industrial .ports-panel-scroll { padding: 5px; }
 .ports-panel-landscape { display: grid; width: 100%; align-items: stretch; gap: 14px; }
-.ports-media-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; gap: 8px; }
-.ports-media-label { color: #c9ced6; font-size: 13px; font-weight: 700; line-height: 1.2; }
-.ports-media-label small { display: block; font-size: 11px; font-weight: 500; }
-/* Seventeen half-pitches preserve the gap between the copper banks and the stagger of the four cages. */
-.ports-media-sockets { display: grid; grid-template-columns: repeat(17, minmax(0, 1fr)); }
+/* Six tracks per socket preserve the copper bank gap and the even spacing of the four cages. */
+.ports-media-sockets { display: grid; grid-template-columns: repeat(51, minmax(0, 1fr)); }
 .ports-media-port { display: grid; justify-items: center; gap: 3px; min-width: 0; padding-inline: 2px; }
 .ports-media-port .ports-tile { width: 100%; max-width: var(--tile); min-height: 44px; }
 .ports-media-port .ports-tile.cage { height: 44px; }
 @container (max-width: 28rem) {
-    .ports-media-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-    .ports-media-label small { display: inline; }
     .ports-media-port { padding-inline: 1px; }
     .ports-media-port .ports-tile .short { max-width: 100%; font-size: clamp(9px, 2.8cqi, 13px); }
     .ports-media-port .ports-tile .mark { max-width: 100%; }
@@ -401,12 +411,19 @@ body { background: var(--page); color: var(--text); }
 .ports-group { display: grid; grid-auto-flow: column; grid-template-rows: auto var(--tile) var(--tile) auto; gap: 4px 5px; }
 .ports-group.one-row { grid-auto-flow: row; grid-template-rows: auto var(--tile); }
 .ports-block.uplinks { padding: 6px 8px; border-radius: 6px; background: #343a44; }
-.ports-num { color: #c9ced6; font: 700 10px 'JetBrains Mono', ui-monospace, monospace; text-align: center; }
+.ports-num { display: inline-flex; align-items: center; justify-content: center; gap: 3px; color: #c9ced6; font: 700 11px/1 'JetBrains Mono', ui-monospace, monospace; }
+.ports-num svg { width: 15px; height: 15px; flex: none; }
+.ports-bank .ports-num svg { width: 13px; height: 13px; }
 .ports-tile { position: relative; width: var(--tile); height: var(--tile); border-radius: 6px; border: 2px solid transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; cursor: pointer; transition: opacity .15s ease, filter .15s ease; }
-.ports-tile.cage { border-radius: 3px; border-style: dashed; }
+.ports-tile.cage { border-radius: 2px; border-style: dashed; }
+.ports-tile.cage::after { content: ''; position: absolute; inset: auto 15% 3px; height: 2px; background: currentColor; pointer-events: none; }
+.ports-tile[data-idle="true"] { background: #30353c; color: #acb3bd; border-color: #59616c; }
+.ports-media-port:has([data-idle="true"]) .ports-num { color: #acb3bd; }
+.ports-tile.ports-free[data-idle="false"] { color: #e7eaf0; border-color: #8a94a1; }
 .ports-tile .short { font: 800 13px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .02em; }
 .ports-tile .ports-logo { display: block; width: 30px; height: 30px; }
 .ports-tile .mark { font-weight: 800; font-size: 10px; line-height: 1; max-width: calc(var(--tile) - 4px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ports-tile.ports-free:has(.bolt) { background: #4a3926; border-color: #c3964c; color: #ffe0a8; }
 .ports-tile .bolt { position: absolute; top: 2px; right: 3px; font-size: 10px; line-height: 1; }
 /* a combo port: its RJ45 is the tile, its SFP cage the dashed box in the corner, filled when an SFP is in */
 .ports-tile .combo-cage { position: absolute; top: 3px; left: 3px; width: 11px; height: 8px; border: 1.5px dashed currentColor; border-radius: 1px; }

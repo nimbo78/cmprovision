@@ -26,6 +26,7 @@ class SwitchFrontPanelTest extends TestCase
         $this->assertSame(['Gi0/5', 'Gi0/6', 'Gi0/7', 'Gi0/8'], array_column($panel['blocks'][1]['tiles'], 'name'));
         $this->assertSame(['Gi0/9', 'Gi0/10'], array_column($panel['blocks'][2]['tiles'], 'name'));
         $fiber = $panel['blocks'][3]['tiles'];
+        $this->assertSame(['SFP', 'SFP'], array_column($fiber, 'connector'));
         $this->assertSame([1, 2], array_column($fiber, 'panel_number'), 'labels printed on the SFP slots');
         $this->assertSame([11, 12], array_column($fiber, 'number'), 'logical interface numbers are retained');
         $this->assertSame(['port-Gi0/11', 'port-Gi0/12'], array_column($fiber, 'key'), 'select/PoE actions keep their original keys');
@@ -52,6 +53,7 @@ class SwitchFrontPanelTest extends TestCase
             $this->assertCount(12, $bank['tiles']);
         }
         $uplink = $panel['blocks'][count($panel['blocks']) - 1];
+        $this->assertSame(array_fill(0, 4, $label), array_column($uplink['tiles'], 'connector'));
         $this->assertSame([1, $label, [1, 2, 3, 4]], [$uplink['rows'], $uplink['label'], array_column($uplink['tiles'], 'panel_number')]);
         $this->assertSame(array_column($ports, 'key'), array_merge(...array_map(fn ($b) => array_column($b['tiles'], 'key'), $panel['blocks'])));
     }

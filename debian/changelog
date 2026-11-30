@@ -1,8 +1,20 @@
-cmprovision4 (2.30.17~dev1) trixie; urgency=medium
+cmprovision4 (2.30.18) trixie; urgency=medium
 
-  * Add opt-in management TCP access to configured USB console adapters.
+  * Add opt-in TCP access to USB console adapters with one management
+    port per cable, a client IP allowlist and a shared console lock.
 
- -- cmprovision contributors <cmprovision@localhost>  Mon, 30 Nov 2026 02:28:00 +0300
+ -- cmprovision contributors <cmprovision@localhost>  Mon, 30 Nov 2026 20:12:19 +0300
+
+cmprovision4 (2.30.17) trixie; urgency=medium
+
+  * Share switch polls across the stand with a ten-second minimum interval.
+    Reuse inventory for thirty minutes while port and PoE readings stay live.
+  * Publish HDMI snapshots independently of SNMP and use the same freshness
+    signal for the status dot and the stale-data warning.
+  * Align the four Huawei S5735I SFP+ cages over GE3 through GE8. Keep port
+    numbers consistent on HDMI and HyperPixel and group switch health in Ports.
+
+ -- cmprovision contributors <cmprovision@localhost>  Mon, 30 Nov 2026 17:00:00 +0300
 
 cmprovision4 (2.30.16) trixie; urgency=medium
 

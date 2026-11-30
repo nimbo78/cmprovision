@@ -40,8 +40,9 @@ class ResolveBoards implements ShouldQueue, ShouldBeUniqueUntilProcessing
         $pending = Cm::whereNotNull('board_pending_since')->orderBy('board_pending_since')->get();
         if ($pending->isEmpty())
             return;
-        // a snapshot taken after the latest start; a later run asks for a newer one than the run before it saw
-        $notOlderThan = max($pending->max('board_pending_since')->getTimestamp(), now()->getTimestamp() - 1);
+        // Readings for different switches arrive at different times. They must all
+        // cover the latest start, even when the poll floor delays one of them.
+        $notOlderThan = $pending->max('board_pending_since')->getTimestamp();
         $trouble = null;
         try
         {

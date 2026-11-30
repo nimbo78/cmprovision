@@ -62,10 +62,11 @@
         <div class="grid gap-4 {{ $hasLivePorts ? 'lg:grid-cols-[minmax(0,1fr)_20rem]' : '' }} items-start">
             <div class="grid gap-4 min-w-0">
             @foreach ($switches as $sw)
-            <section wire:key="switch-{{ $sw['id'] }}" @class(['cmp-card px-4 py-3 min-w-0', 'ports-switch-industrial' => $sw['modelHeading'] !== null]) aria-label="{{ $sw['name'] }}">
+            <section wire:key="switch-{{ $sw['id'] }}" @class(['cmp-card px-4 py-3 min-w-0', 'ports-switch-industrial' => $sw['industrial'] && !$sw['offline']]) aria-label="{{ $sw['name'] }}">
                 @if ($sw['offline'] !== null)
                     <p class="flex items-baseline gap-1 text-sm" title="{{ $sw['offline'] }}">
-                        <span class="min-w-0 overflow-x-auto whitespace-nowrap">{{ $sw['line'] }}</span>
+                        <span class="ports-led" data-state="offline" aria-hidden="true"></span>
+                        <span class="min-w-0 overflow-x-auto whitespace-nowrap">{{ $sw['offlineLine'] }}</span>
                         <span class="shrink-0 font-semibold text-warn">· Offline</span>
                     </p>
                 @else
@@ -75,29 +76,49 @@
                         <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="underline">Settings → Ethernet switches</a>.
                     </div>
                 @endif
-                <div class="overflow-x-auto pb-1">
-                    <div class="ports-chassis">
-                        <div class="ports-model">
-                            @if ($sw['modelHeading'])<h3 class="ports-panel-model">{{ $sw['modelHeading'] }}</h3>@endif
-                            <span class="ports-line">{{ $sw['line'] }}</span>
-                            <span>{{ $sw['part']['composition'] ?? '' }}</span>
+                <header class="ports-switch-info">
+                    <div class="ports-switch-title">
+                        <span class="ports-indicator" role="img" tabindex="0" aria-label="{{ $sw['pollLabel'] }}">
+                            <span class="ports-led" data-state="{{ $sw['poll'] }}" aria-hidden="true"></span>
+                        </span>
+                        <h3>{{ $sw['name'] }}</h3>
+                    </div>
+                    @if ($sw['model'] || $sw['host'] !== $sw['name'] || $sw['serial'] || $sw['mac'])
+                        <div class="ports-switch-meta">
+                            @if ($sw['model'])<span>{{ $sw['model'] }}</span>@endif
+                            @if ($sw['host'] !== $sw['name'])<span>{{ filter_var($sw['host'], FILTER_VALIDATE_IP) ? 'IP' : 'Host' }} {{ $sw['host'] }}</span>@endif
+                            @if ($sw['serial'])<span>S/N {{ $sw['serial'] }}</span>@endif
+                            @if ($sw['mac'])<span>MAC {{ $sw['mac'] }}</span>@endif
                         </div>
-                        @if ($sw['facts'])
-                            <dl class="flex flex-wrap gap-x-3 gap-y-1 mb-2 text-xs" aria-label="Switch telemetry">
-                                @foreach ($sw['facts'] as $label => $value)
-                                    <div class="inline-flex gap-1">
-                                        <dt class="text-fg-muted">{{ $label }}</dt>
-                                        <dd @class(['font-semibold', 'text-warn' => str_starts_with($label, 'PWR') && $value === 'No input'])>{{ $value }}</dd>
-                                    </div>
+                    @endif
+                    @foreach (['Switch software' => ['Software', 'Patch'], 'Switch telemetry' => ['CPU', 'RAM', 'Temp', 'PoE']] as $group => $labels)
+                        @if (array_intersect($labels, array_keys($sw['facts'])))
+                            <dl class="ports-switch-readings" aria-label="{{ $group }}">
+                                @foreach ($labels as $label)
+                                    @isset($sw['facts'][$label])
+                                        <div><dt>{{ $label }}</dt> <dd>{{ $sw['facts'][$label] }}</dd></div>
+                                    @endisset
                                 @endforeach
                             </dl>
+                        @endif
+                    @endforeach
+                </header>
+                <div class="overflow-x-auto pb-1">
+                    <div class="ports-chassis">
+                        @if ($sw['power_inputs'])
+                            <div class="ports-supplies" role="group" aria-label="Power inputs">
+                                @foreach ($sw['power_inputs'] as $label => $value)
+                                    <span class="ports-indicator" role="img" tabindex="0" aria-label="{{ $label }}: {{ $value }}">
+                                        <span class="ports-led" data-state="{{ $value }}" aria-hidden="true"></span>
+                                        <span aria-hidden="true">{{ $label }}</span>
+                                    </span>
+                                @endforeach
+                            </div>
                         @endif
                         @if ($sw['placeholder'])
                             <p class="ports-empty">{{ $sw['placeholder'] }}</p>
                         @endif
-                        @if ($sw['modelHeading'])
-                            <div class="ports-layout-label">Front panel · 90° counterclockwise</div>
-                        @elseif (!empty($sw['part']['blocks']))
+                        @if (!$sw['industrial'] && !empty($sw['part']['blocks']))
                             <div class="ports-layout-label">{{ $sw['part']['panel'] ? 'Front panel · view from the front' : 'Automatic port order' }}</div>
                         @endif
                         @if ($sw['part']['panel'] ?? null)
@@ -109,17 +130,17 @@
                                 @foreach (array_chunk($block['tiles'], 4) as $group)
                                     @if ($block['rows'] === 1)
                                         <div class="ports-group one-row" style="grid-template-columns: repeat({{ count($group) }}, var(--tile))">
-                                            @foreach ($group as $t)<span class="ports-num">{{ $t['number'] }}</span>@endforeach
+                                            @foreach ($group as $t)@include('livewire.ports-number', ['t' => $t])@endforeach
                                             @foreach ($group as $t)@include('livewire.ports-tile', ['t' => $t])@endforeach
                                         </div>
                                     @else
                                         <div class="ports-group">
                                             @foreach (array_chunk($group, 2) as $pair)
-                                                <span class="ports-num">{{ $pair[0]['number'] }}</span>
+                                                @include('livewire.ports-number', ['t' => $pair[0]])
                                                 @include('livewire.ports-tile', ['t' => $pair[0]])
                                                 @if (isset($pair[1]))
                                                     @include('livewire.ports-tile', ['t' => $pair[1]])
-                                                    <span class="ports-num">{{ $pair[1]['number'] }}</span>
+                                                    @include('livewire.ports-number', ['t' => $pair[1]])
                                                 @else
                                                     <span></span><span></span>
                                                 @endif
@@ -136,7 +157,7 @@
             </section>
             @endforeach
             @if ($hasLivePorts)
-                <p class="text-xs text-fg-muted">The last 4 characters of the MAC address and the result (✓, ✕, write %) per port; ⚡ the port powers its device; → a link to another switch of the stand; OURS: a verified sensor flashed by a station with the same key; the cmprovision mark: orange is this station, grey is another station; dashed: an SFP cage; a dashed corner: a combo port, RJ45 or SFP, filled when an SFP is in.</p>
+                <p class="text-xs text-fg-muted">The last 4 characters of the MAC address and the result (✓, ✕, write %) per port; ⚡ the port powers its device; → a link to another switch of the stand; OURS: a verified sensor flashed by a station with the same key; the cmprovision mark: orange is this station, grey is another station; dashed: an SFP or SFP+ cage; a dashed corner: a combo port, RJ45 or SFP, filled when an SFP is in.</p>
             @endif
             </div>
 
@@ -298,7 +319,7 @@
                         </dd>
                         @if ($tile['sfp'] || $tile['combo'])
                             {{-- what the cage holds, when the switch tells it --}}
-                            @php($connector = $tile['combo'] ? ['combo: RJ45 or SFP', ', SFP in', ', no SFP'] : ['SFP cage', ', module in', ', empty'])
+                            @php($connector = $tile['combo'] ? ['combo: RJ45 or SFP', ', SFP in', ', no SFP'] : [($tile['connector'] ?? 'SFP').' cage', ', module in', ', empty'])
                             <dt class="text-fg-muted">Connector</dt>
                             <dd>{{ $connector[0] }}{{ $tile['transceiver'] === null ? '' : $connector[$tile['transceiver'] ? 1 : 2] }}</dd>
                         @endif

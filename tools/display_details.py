@@ -1,6 +1,24 @@
 """Read-only field lists shared by HDMI and HyperPixel. All fields in older snapshots are optional."""
 import math
+import re
 import time
+
+
+def landscape_pitch(port):
+    # Older snapshots describe the same face in integer half-pitches.
+    x = port.get("panel_x")
+    return x / 3 if type(x) is int and 0 <= x <= 45 else port["panel_y"]
+
+
+def faceplate_port_label(port, model):
+    interface = port.get("portname") or port.get("name") or "?"
+    number = port.get("number")
+    if model == "S5735I-S8U4XN-V2":
+        # The optical and copper banks both start at 1. GE/10GE identifies the bank even with link down.
+        match = re.fullmatch(r"(10GE|GE)1/0/(\d+)", str(interface), re.I)
+        if match:
+            return match[1].upper() + str(number if number is not None else match[2])
+    return str(number) if number is not None else str(interface)
 
 
 def usb_prep_active(data, now=None):
@@ -10,6 +28,38 @@ def usb_prep_active(data, now=None):
 
 def record(value):
     return value if isinstance(value, dict) else {}
+
+
+def port_connector(port, bank=None):
+    """Use a verified faceplate or reported media. Link speed cannot identify a cage."""
+    info = record(port.get("info"))
+    known = info.get("connector")
+    if known in ("RJ45", "SFP", "SFP+", "RJ45/SFP"):
+        return known
+    if bank in ("SFP", "SFP+"):
+        return bank
+    if bank in ("RJ45", "RJ45 uplinks", "PoE in"):
+        return "RJ45"
+    media = info.get("media")
+    if isinstance(media, str):
+        return {"copper": "RJ45", "sfp": "SFP", "combo": "RJ45/SFP"}.get(media)
+    return None
+
+
+def draw_connector(line, symbol):
+    """24-unit faceplate glyphs shared by both Pillow displays."""
+    if symbol == "rj":
+        line((3, 4), (21, 4), (21, 15), (16, 15), (16, 20), (8, 20), (8, 15), (3, 15), (3, 4))
+        for x in (7, 10, 13, 16):
+            line((x, 5), (x, 9))
+    else:
+        line((2, 5), (22, 5), (22, 17), (2, 17), (2, 5))
+        line((6, 20), (18, 20))
+        if symbol == "sfp+":
+            line((8, 11), (16, 11))
+            line((12, 7), (12, 15))
+        else:
+            line((6, 12), (18, 12))
 
 
 def entries(value):
@@ -43,8 +93,44 @@ def switch_rows(switch):
         return []
     facts = record(switch.get("facts"))
     return rows(*[(label, facts.get(label)) for label in
-                  ("Software", "Patch", "PoE", "Temp", "CPU", "RAM", "PWR1", "PWR2")
+                  ("Software", "Patch", "CPU", "RAM", "Temp", "PoE")
                   if isinstance(facts.get(label), str)])
+
+
+def switch_identity(switch):
+    host = switch.get("host")
+    return rows(("Model", switch.get("model")), ("Mgmt", host if host != switch.get("name") else None),
+                ("S/N", switch.get("serial")), ("MAC", switch.get("mac")))
+
+
+def switch_supplies(switch):
+    if switch.get("answering") is False:
+        return []
+    if isinstance(switch.get("power_inputs"), dict):
+        return list(switch["power_inputs"].items())
+    # Snapshots from older stations carry the reported inputs only in facts.
+    facts = record(switch.get("facts"))
+    return [(key, facts[key]) for key in ("PWR1", "PWR2", "PSU1", "PSU2") if isinstance(facts.get(key), str)]
+
+
+def draw_indicator(draw, x, y, radius, state, colors):
+    """Use a filled lamp, an empty ring, a half-lit lamp or a question mark, even in monochrome."""
+    box = (x-radius, y-radius, x+radius, y+radius)
+    if state in ("ok", "On"):
+        draw.ellipse(box, fill=colors["good"])
+    elif state in ("offline", "late", "No input", "Sleep"):
+        color = colors["bad" if state == "offline" else "warn"]
+        draw.ellipse(box, outline=color, width=max(1, radius//2))
+        if state == "Sleep":
+            draw.pieslice(box, 0, 180, fill=color)
+    else:
+        color = colors["muted"]
+        draw.arc((x-radius+1, y-radius, x+radius, y+1), 180, 450, fill=color, width=max(1, radius//2))
+        draw.point((x, y+radius), fill=color)
+
+
+def switch_poll(switch):
+    return switch.get("poll") or ("ok" if switch.get("answering") is True else "waiting")
 
 
 def has_run(device):
@@ -89,9 +175,10 @@ def diagnostic_rows(device, now):
 def physical_rows(port, switch, *, connector=None):
     info = record(port.get("info"))
     macs = info.get("macs") or []
-    media = info.get("media")
-    if connector is None and isinstance(media, str):
-        connector = {"copper": "RJ45", "sfp": "SFP", "combo": "RJ45 / SFP"}.get(media)
+    if connector is None:
+        connector = port_connector(port)
+        if connector == "RJ45/SFP":
+            connector = "RJ45 / SFP"
     fitted = info.get("transceiver")
     changed = elapsed(info.get("changed"))
     return rows(("Switch", switch.get("name")), ("Switch S/N", switch.get("serial")),

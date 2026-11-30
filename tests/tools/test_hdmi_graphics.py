@@ -47,7 +47,7 @@ def catalyst(count, suffix="P-4X", name="rack"):
 def industrial():
     copper = [dict(number=n, name=f'GE1/0/{n}', panel_y=y, endpoint=f'copper-{n}', state='free')
               for n, y in enumerate((0, 2, 4, 6, 9, 11, 13, 15), 1)]
-    cages = [dict(number=n, name=f'10GE1/0/{n}', panel_y=y, endpoint=f'fiber-{n}', state='free')
+    cages = [dict(number=n, name=f'10GE1/0/{n}', panel_y=y, panel_x=12+11*(n-1), endpoint=f'fiber-{n}', state='free')
              for n, y in enumerate((4, 8, 12, 15), 1)]
     copper[0].update(link_up=True, speed=1000, poe_state='delivering', watts=5.5)
     cages[0].update(link_up=True, speed=10000, watts=9.7)
@@ -94,6 +94,27 @@ class GraphicsTest(unittest.TestCase):
         self.assertIsInstance(frame, Image.Image)
         self.assertEqual((frame.mode, frame.size), ("RGB", size))
         return frame, items
+
+    def test_industrial_map_separates_identity_versions_load_and_power_lamps(self):
+        sw = industrial()
+        sw.update(host="192.0.2.1", mac="00:11:22:33:44:55", poll="ok",
+                  facts={"Software": "V600R025", "Patch": "SPH180", "CPU": "2%", "RAM": "44%",
+                         "Temp": "48 °C", "PoE": "6 / 320 W", "PWR1": "No input", "PWR2": "On"})
+        data = dict(example(), switches=[sw])
+        frame, items = self.draw(data, view="map")
+        labels = dict(items)
+        version = "Software V600R025 · Patch SPH180"
+        load = "CPU 2% · RAM 44% · Temp 48 °C · PoE 6 / 320 W"
+        self.assertLess(labels["DIN"][1], labels["Mgmt 192.0.2.1"][1])
+        self.assertLess(labels["MAC 00:11:22:33:44:55"][1], labels[version][1])
+        self.assertLess(labels[version][1], labels[load][1])
+        # Legacy facts and the new structured supply field both drive the same lamps.
+        sw["power_inputs"] = {"PWR1": "On", "PWR2": "No input"}
+        swapped, _ = self.draw(data, view="map")
+        for label in ("PWR1", "PWR2"):
+            x, y = labels[label]
+            self.assertNotEqual(frame.getpixel((x-12, y)), swapped.getpixel((x-12, y)))
+        self.assertFalse(any("No input" in word for word in labels))
 
     def test_stand_displays_switch_roster_current_owner_port_and_offline_status(self):
         _, items = self.draw(view="desk")
@@ -287,26 +308,42 @@ class GraphicsTest(unittest.TestCase):
                     self.assertLess(fiber[0][3], copper[0][1])
                     first = (copper[0][0]+copper[0][2])/2
                     pitch = ((copper[-1][0]+copper[-1][2])/2-first)/15
-                    for box, offset in zip(copper+fiber, (0, 2, 4, 6, 9, 11, 13, 15, 4, 8, 12, 15)):
+                    for box, offset in zip(copper+fiber, (0, 2, 4, 6, 9, 11, 13, 15, 4, 23/3, 34/3, 15)):
                         left, top, right, bottom = box
                         self.assertAlmostEqual((left+right)/2, first+offset*pitch, delta=1)
                         self.assertGreater(right-left, bottom-top)
                         self.assertLessEqual(right-left, 2.3*(bottom-top))
                         self.assertTrue(0 <= left < right < size[0] and 0 <= top < bottom < size[1])
-                    for row, captions in ((fiber, ('SFP+', '10G')), (copper, ('RJ45', '1G', 'PoE'))):
-                        first_port = row[0]
-                        heading = ' '.join(word for word, (l,t,r,b) in words
-                                           if r < first_port[0] and first_port[1] <= t < b <= first_port[3])
-                        for caption in captions:
-                            self.assertIn(caption, heading)
+                    for first_port in (fiber[0], copper[0]):
+                        side = {word for word, (l,t,r,b) in words
+                                if r < first_port[0] and first_port[1] <= t < b <= first_port[3]}
+                        self.assertTrue(side.isdisjoint({'SFP+', '10G', 'RJ45', '1G · PoE'}))
                     self.assertIn(sw['model'], dict(words))
                     self.assertIn('5.5 W', dict(words))
                     self.assertNotIn('9.7 W', dict(words))
 
         # The publisher owns the coordinates, including an offset different from the factory profile.
-        sw['blocks'][1]['ports'][0]['panel_y'] = 2
+        sw['blocks'][1]['ports'][0]['panel_x'] = 6
         sockets, _ = self.industrial_art([sw], (1600, 900), 'desk')
         self.assertEqual(sockets['10GE1'][::2], sockets['GE2'][::2])
+
+    def test_connector_glyph_stays_with_its_socket_regardless_of_link(self):
+        sw = industrial()
+        with patch.object(self.graphics.Painter, 'symbol', autospec=True) as draw:
+            sockets, _ = self.industrial_art([sw], (1536, 900), 'desk')
+        for number, (left, top, right, bottom) in sockets.items():
+            symbols = [symbol for (_, symbol, x, y, *_), _kwargs in draw.call_args_list
+                       if left < x < right and top < y < bottom]
+            self.assertIn('sfp+' if number.startswith('10GE') else 'rj', symbols, number)
+        icons = [self.graphics.icon(name, 14) for name in ('rj', 'sfp', 'sfp+')]
+        self.assertTrue(all(icon.getbbox() for icon in icons))
+        self.assertEqual(len({icon.tobytes() for icon in icons}), 3)
+
+    def test_display_port_numbers_keep_the_printed_cisco_slot_and_the_huawei_bank(self):
+        label = self.graphics.details.faceplate_port_label
+        self.assertEqual(label({"name": "Gi0/11", "number": 1}, "WS-C2960CX-8PC-L"), "1")
+        self.assertEqual(label({"name": "10ge1/0/4"}, "S5735I-S8U4XN-V2"), "10GE4")
+        self.assertEqual(label({"name": "ether-uplink"}, "unknown"), "ether-uplink")
 
     def test_short_industrial_panel_keeps_the_endpoint_link_and_power_inside_each_socket(self):
         sw = industrial()
@@ -357,7 +394,7 @@ class GraphicsTest(unittest.TestCase):
 
         left = center(copper[0])
         half_pitch = (center(copper[-1]) - left) / 15
-        for match, offset in zip(copper + fiber, (0, 2, 4, 6, 9, 11, 13, 15, 4, 8, 12, 15)):
+        for match, offset in zip(copper + fiber, (0, 2, 4, 6, 9, 11, 13, 15, 4, 23/3, 34/3, 15)):
             self.assertAlmostEqual(center(match), left + offset * half_pitch, delta=1)
         for value in ('S/N DIN-TEST', 'SFP+', 'RJ45', 'fiber-4', 'copper-8', 'PoE'):
             self.assertIn(value, text)
@@ -715,6 +752,21 @@ class GraphicsTest(unittest.TestCase):
             _, items = self.draw(data, size, view="flow", selected=selected)
             self.assertEqual([label for label, _ in items if label.startswith("Device-")],
                              ["Device-%d" % n for n in visible])
+
+    def test_freshness_dot_matches_the_footer_without_a_header_caption(self):
+        for at, generated, tone, has_warning in [(110, 100, "good", False), (112, 100, "bad", True),
+                                                (112, None, "bad", True)]:
+            with (self.subTest(generated=generated, at=at),
+                  patch.object(self.graphics.Painter, "rect", autospec=True,
+                               side_effect=self.graphics.Painter.rect) as rect):
+                _, items = self.draw(dict(example(), generated_at=generated), now=at)
+                labels = [label for label, _ in items]
+                self.assertFalse(any(label.startswith(("Updated ", "Awaiting snapshot")) for label in labels))
+                self.assertEqual(has_warning, any(label.startswith("Data stale") for label in labels))
+                dots = [args[5] for args, kwargs in rect.call_args_list
+                        if len(args) > 5 and args[2] < 60 and args[3] <= 10 and args[4] <= 10
+                        and kwargs.get("radius") == 4]
+                self.assertEqual([tone], dots)
 
     def test_palette_auto_missing_snapshot_and_footer_on_smaller_screen(self):
         for style, want in (("warm", "#161412"), ("neutral", "#121214"), ("warm-light", "#f8f5f0"), ("neutral-light", "#f5f5f7")):

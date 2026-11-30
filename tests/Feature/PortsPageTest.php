@@ -114,6 +114,10 @@ class PortsPageTest extends TestCase
         $table = [SwitchSnapshot::OID_SYSNAME.'.0' => 'sw-din',
             SwitchSnapshot::OID_ENT_CLASS.'.1' => 3, SwitchSnapshot::OID_ENT_MODEL.'.1' => 'S5735I-S8U4XN-V2',
             SwitchSnapshot::OID_ENT_SERIAL.'.1' => 'SW-DIN-123',
+            SwitchSnapshot::OID_ENT_HW_REV.'.1' => 'ES5D2V12S036 VER A',
+            SwitchSnapshot::OID_BRIDGE_ADDRESS.'.0' => hex2bin('001122334455'),
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.1' => 2,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.2' => 1,
             SwitchSnapshot::OID_SYSDESCR.'.0' => "Huawei YunShan OS\nVersion 1.25.0.1 (S5700 V600R025C00SPC500)",
             '.1.3.6.1.4.1.2011.5.25.19.1.8.1.11.0' => 'V600R025SPH180',
             '.1.3.6.1.4.1.2011.5.25.195.2.1.3.1' => 320000,
@@ -130,36 +134,56 @@ class PortsPageTest extends TestCase
         $this->bindSwitches(['192.0.2.10' => new FakeSnmp(['' => $table])]);
         $portKey = 's'.$switch->id.'p20';
         $page = Livewire::test(Ports::class)
-            ->assertSee('Front panel · 90° counterclockwise')
+            ->assertDontSee('Front panel · 90° counterclockwise')
+            ->assertDontSeeHtml('class="ports-media-label"')
             ->assertSeeHtml('aria-label="sw-din front panel"')
-            ->assertSeeHtml('<h3 class="ports-panel-model">S5735I-S8U4XN-V2</h3>')
+            ->assertSeeHtml('<h3>sw-din</h3>')
+            ->assertSeeInOrder(['S5735I-S8U4XN-V2', 'IP 192.0.2.10', 'S/N SW-DIN-123', 'MAC 00:11:22:33:44:55',
+                'Software', 'V600R025C00SPC500', 'Patch', 'SPH180', 'PoE', '4.3 / 320 W'])
+            ->assertDontSee('ES5D2V12S036 VER A')
+            ->assertSeeHtml('data-state="ok"')
+            ->assertSeeHtml('aria-label="PWR1: No input"')
+            ->assertSeeHtml('aria-label="PWR2: On"')
             ->assertSeeHtml('aria-label="Switch telemetry"')
             ->assertSee('V600R025C00SPC500')
             ->assertSee('SPH180')
             ->assertSee('4.3 / 320 W')
-            ->assertSee('4 × 10GE SFP+')
-            ->assertSeeInOrder(['aria-label="10G SFP+"', 'grid-column: 5 / span 2', 'grid-column: 9 / span 2',
-                'grid-column: 13 / span 2', 'grid-column: 16 / span 2', 'aria-label="1G RJ45"',
-                'grid-column: 1 / span 2', 'grid-column: 3 / span 2', 'grid-column: 5 / span 2',
-                'grid-column: 7 / span 2', 'grid-column: 10 / span 2', 'grid-column: 12 / span 2',
-                'grid-column: 14 / span 2', 'grid-column: 16 / span 2'], false)
+            ->assertDontSee('4 × 10GE SFP+')
+            ->assertSeeInOrder(['aria-label="10G SFP+"', 'grid-column: 13 / span 6', 'grid-column: 24 / span 6',
+                'grid-column: 35 / span 6', 'grid-column: 46 / span 6', 'aria-label="1G RJ45"',
+                'grid-column: 1 / span 6', 'grid-column: 7 / span 6', 'grid-column: 13 / span 6',
+                'grid-column: 19 / span 6', 'grid-column: 28 / span 6', 'grid-column: 34 / span 6',
+                'grid-column: 40 / span 6', 'grid-column: 46 / span 6'], false)
             ->call('select', 's'.$switch->id.'p6')
             ->assertViewHas('tile', fn ($t) => $t['name'] === 'GE1/0/1' && !$t['sfp'])
             ->call('select', 's'.$switch->id.'p17')
             ->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/1' && $t['sfp'])
+            ->assertSeeHtml('<dd>SFP+ cage</dd>')
             ->call('select', $portKey)
             ->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/4' && $t['ifIndex'] === 20
                 && $t['sfp'] && $t['up'] && $t['panel_number'] === 4)
             ->assertSee('10 Gbit/s');
         $this->assertSame(12, substr_count($page->html(), 'class="ports-tile '));
+        $this->assertSame(4, substr_count($page->html(), 'data-connector="SFP+"'));
+        $this->assertSame(8, substr_count($page->html(), 'data-connector="RJ45"'));
+        $this->assertSame(4, substr_count($page->html(), 'aria-description="SFP+"'));
+        $this->assertStringNotContainsString('<span class="mark">SFP</span>', $page->html());
 
         $display = app(WallboardSnapshot::class)->current()['switches'][0];
         $this->assertTrue($display['verified_layout']);
         $this->assertSame('industrial-columns', $display['layout']);
-        $this->assertSame(['Software' => 'V600R025C00SPC500', 'Patch' => 'SPH180', 'PoE' => '4.3 / 320 W'], $display['facts']);
+        $this->assertSame(['Software' => 'V600R025C00SPC500', 'Patch' => 'SPH180', 'PoE' => '4.3 / 320 W',
+            'PWR1' => 'No input', 'PWR2' => 'On'], $display['facts']);
+        $this->assertSame(['PWR1' => 'No input', 'PWR2' => 'On'], $display['power_inputs']);
+        $this->assertSame('00:11:22:33:44:55', $display['mac']);
         [$left, $right] = array_column($display['blocks'], 'ports');
+        $this->assertSame(['RJ45'], array_values(array_unique(array_column(array_column($left, 'info'), 'connector'))));
+        $this->assertSame(['SFP+'], array_values(array_unique(array_column(array_column($right, 'info'), 'connector'))));
         $this->assertSame([0, 2, 4, 6, 9, 11, 13, 15], array_column($left, 'panel_y'));
         $this->assertSame([4, 8, 12, 15], array_column($right, 'panel_y'));
+        $this->assertSame([12, 23, 34, 45], array_column($right, 'panel_x'));
+        $this->assertSame([$left[2]['panel_x'], $left[7]['panel_x']], [$right[0]['panel_x'], $right[3]['panel_x']]);
+        $this->assertSame([true, true, true, false], array_column($right, 'idle'));
         $this->assertSame([4, '10GE1/0/4', $portKey, true, 10000],
             [$right[3]['number'], $right[3]['name'], $right[3]['port_id'], $right[3]['link_up'], $right[3]['speed']]);
     }
@@ -179,7 +203,7 @@ class PortsPageTest extends TestCase
         $this->switchWithModule();
         Livewire::test(Ports::class)
             ->assertSee('S5731-S24P4X')
-            ->assertSee('3 × 1G PoE · 1 × SFP')
+            ->assertDontSee('3 × 1G PoE · 1 × SFP')
             ->assertSee('9FD3')
             ->assertSee('1 module on the stand')
             ->assertSee('2 of 3 ports free')
@@ -203,7 +227,7 @@ class PortsPageTest extends TestCase
         $this->assertSame(1, substr_count($page->html(), 'id="cmp-ports-s1p30"'));
     }
 
-    public function test_the_block_line_names_the_switch_first_then_its_serial_mac_address_and_model()
+    public function test_the_switch_header_groups_identity_and_keeps_the_measured_poe_total()
     {
         Carbon::setTestNow('2026-10-14 10:00:00');
         $this->switchWithModule();
@@ -214,8 +238,10 @@ class PortsPageTest extends TestCase
             SwitchSnapshot::OID_BRIDGE_ADDRESS.'.0' => hex2bin('f4dee0123456'),
         ];
         Livewire::test(Ports::class)
-            ->assertSee('stand-sw · S/N 2102351931P0K1000123 · MAC f4:de:e0:12:34:56 · 192.0.2.10 · S5731-S24P4X VER.B · polled 0 s ago · PoE 6.9 W')
-            ->assertSee('3 × 1G PoE · 1 × SFP');
+            ->assertSeeHtml('<h3>stand-sw</h3>')
+            ->assertSeeInOrder(['S5731-S24P4X', 'IP 192.0.2.10', 'S/N 2102351931P0K1000123', 'MAC f4:de:e0:12:34:56', 'PoE', '6.9 W'])
+            ->assertDontSee('VER.B')->assertDontSee('polled 0 s ago')
+            ->assertDontSeeHtml('aria-label="Power inputs"');
     }
 
     public function test_cages_and_combo_ports_are_drawn_as_the_switch_lists_them()
@@ -225,7 +251,6 @@ class PortsPageTest extends TestCase
 
         Livewire::test(Ports::class)
             ->assertSeeHtml('<span class="combo-cage" aria-hidden="true"></span>')
-            ->assertSee('3 × 1G PoE · 1 × SFP')
             ->assertSee('a dashed corner: a combo port, RJ45 or SFP, filled when an SFP is in');
     }
 
@@ -269,8 +294,8 @@ class PortsPageTest extends TestCase
         $this->fake->tables[''][SwitchSnapshot::OID_SYSDESCR.'.0'] = '';
         $this->fake->tables[''][SwitchSnapshot::OID_SYSNAME.'.0'] = 'stand-sw';
         Livewire::test(Ports::class)
-            ->assertSee('stand-sw · 192.0.2.10 · polled')
-            ->assertDontSee('stand-sw · 192.0.2.10 · stand-sw');
+            ->assertSeeHtml('<h3>stand-sw</h3>')->assertSee('IP 192.0.2.10')
+            ->assertViewHas('switches', fn ($switches) => $switches[0]['model'] === '');
     }
 
     public function test_a_snapshot_kept_by_the_previous_version_still_draws()
@@ -284,7 +309,7 @@ class PortsPageTest extends TestCase
             unset($state['snapshot']['ports'][$ifIndex]['media'], $state['snapshot']['ports'][$ifIndex]['transceiver']);
         Cache::put('switch-snapshot:192.0.2.10', $state, 3600);
         Livewire::test(Ports::class)
-            ->assertSee('192.0.2.10 · S5731-S24P4X · polled')
+            ->assertSeeHtml('<h3>192.0.2.10</h3>')->assertSee('S5731-S24P4X')
             ->assertSee('1 module on the stand')
             ->call('select', 's1p30')
             ->assertSeeHtml('<dd>SFP cage</dd>');
@@ -416,7 +441,8 @@ class PortsPageTest extends TestCase
         $this->switchWithModule();
         $this->secondFakeSwitch();
         Livewire::test(Ports::class)
-            ->assertSeeInOrder(['sw01 · 192.0.2.10 · S5731-S24P4X', 'sw02 · 192.0.2.11 · S5735-S24P4X'])
+            ->assertSeeInOrder(['<h3>sw01</h3>', 'S5731-S24P4X', 'IP 192.0.2.10',
+                '<h3>sw02</h3>', 'S5735-S24P4X', 'IP 192.0.2.11'], false)
             ->assertSeeHtml('wire:key="s2p8"');
     }
 
@@ -645,7 +671,7 @@ class PortsPageTest extends TestCase
         try
         {
             Livewire::test(Ports::class)
-                ->assertSee('1 neighbor via LLDP/CDP')
+                ->assertDontSee('1 neighbor via LLDP/CDP')
                 ->call('select', 's1p6')
                 ->assertSee('Unrecognized device')
                 ->assertSee('Says about itself')
@@ -771,10 +797,10 @@ class PortsPageTest extends TestCase
             ->assertSee('cm-000a95ddeeff');
     }
 
-    public function test_a_switch_that_tells_nothing_about_its_neighbours_says_so_in_its_line()
+    public function test_neighbour_discovery_totals_stay_out_of_the_switch_header()
     {
         $this->switchWithModule();
-        Livewire::test(Ports::class)->assertSee('no LLDP/CDP data')->assertDontSee('Says about itself');
+        Livewire::test(Ports::class)->assertDontSee('no LLDP/CDP data')->assertDontSee('Says about itself');
     }
     public function test_an_unrecognized_single_device_has_the_shared_reprovision_entry(): void
     {

@@ -316,6 +316,7 @@ class StandMap
             // the connector as the switch tells it (SwitchSnapshot::media()), otherwise a cage beside and copper in the main blocks
             $tile['media'] = $media ?? ($tile['aside'] ? 'sfp' : 'copper');
             $tile['reported_media'] = $media;
+            $tile['connector'] = ['copper' => 'RJ45', 'sfp' => 'SFP', 'combo' => 'RJ45/SFP'][$media ?? ''] ?? null;
             $tile['sfp'] = $tile['media'] === 'sfp';
             $tile['combo'] = $tile['media'] === 'combo';
             $tile['transceiver'] = $port['transceiver'] ?? null;
@@ -371,6 +372,16 @@ class StandMap
         if ($cm->phase === 'failed')
             return 'fail';
         return $cm->provisioning_complete_at ? 'ok' : 'unknown';
+    }
+
+    public static function idlePort(array $tile): bool
+    {
+        if ($tile['state'] !== 'free' || $tile['link_up'] !== false)
+            return false;
+        if ($tile['sfp'] && ($tile['reported_media'] === 'sfp' || isset($tile['panel_number'])))
+            return true;
+        return in_array($tile['poe']['state'] ?? null, ['disabled', 'searching'], true)
+            && ($tile['poe']['watts'] ?? 0) <= 0;
     }
 
     /* 1000 -> "1G", 2500 -> "2.5G", 100 -> "100M" */
@@ -572,7 +583,7 @@ class StandMap
         if ($tile['link'])
             return $tile['link'];
         if ($tile['state'] === 'free')
-            return $tile['sfp'] ? 'SFP' : '';
+            return $tile['sfp'] ? ($tile['connector'] ?? 'SFP') : '';
         if ($tile['state'] !== 'module')
             return '';
         if (count($tile['modules']) > 1)
