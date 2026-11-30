@@ -54,6 +54,32 @@ cmprovision-console list
 
 Copy a complete `by-id/…` or `by-path/…` identifier from the output. The list shows the USB interface and the kernel driver. Use the physical path for adapters with duplicate or missing serial numbers. Run the list again if you move the adapter to another USB socket. On multiport adapters, select the interface and port attached to the intended target.
 
+## Connect from a PC over TCP
+
+An administrator can map each cable to a distinct TCP port. Use a trusted management network. The connections carry raw serial bytes without encryption and are restricted to the configured client IPv4 addresses.
+
+1. Run `cmprovision-console list` and copy the identifier of each cable.
+2. Create `/etc/default/cmprovision-serial-tcp.json` with `sudoedit`. Replace the example addresses, interface and adapter IDs. Use the station's management interface and an IPv4 address assigned to it. The file must belong to root and be writable only by root.
+
+   ```json
+   {
+     "interface": "wlan1",
+     "address": "192.0.2.20",
+     "clients": ["192.0.2.10"],
+     "ports": [
+       {"port": 7701, "adapter": "by-id/usb-switch-a-if00-port0", "baud": 9600, "frame": "8n1"},
+       {"port": 7702, "adapter": "by-path/pci-usb-switch-b-port0", "baud": 115200, "frame": "8n1"}
+     ]
+   }
+   ```
+
+3. Run `sudo cmprovision-console-tcp --check`, then `sudo systemctl enable --now cmprovision-serial-tcp.service`.
+4. In PuTTY choose **Raw** and enter the station address and TCP port. With Ncat, run `ncat -C 192.0.2.20 7701`.
+
+Each cable accepts one operator at a time across TCP, the web terminal and the CLI. A connection closes if the PC is outside the allowlist or the cable is occupied, absent or reserved. After a USB unplug, reconnect the cable and open a new TCP connection. Idle sessions close after 15 minutes. A client that closes its input can still read the console response for up to 30 seconds. The service uses the configured speed and framing for that cable.
+
+Restart the service after editing the configuration. Inspect connection events with `journalctl -u cmprovision-serial-tcp.service`. To turn it off and close the network ports, run `sudo systemctl disable --now cmprovision-serial-tcp.service`.
+
 ## Move between devices in one SSH session
 
 Run this from your operator account (usually in the `dialout` group). Use the USB identifier from `list`.

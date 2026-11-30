@@ -1,0 +1,332 @@
+#!/usr/bin/python3 -I
+"""Opt-in raw TCP access to selected USB console cables on a management interface."""
+import argparse
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+import fcntl
+import importlib.util
+from ipaddress import IPv4Address, IPv4Network
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import stat
+import struct
+import sys
+import termios
+import threading
+import time
+
+
+CONFIG = Path("/etc/default/cmprovision-serial-tcp.json")
+STAND_INTERFACE = Path("/etc/default/cmprovision-stand-interface")
+RESCUE_STATUS = Path("/run/cmprovision/rescue-wifi.json")
+STAND_AND_RESCUE = (IPv4Network("172.20.0.0/16"), IPv4Network("192.168.240.0/24"))
+IFNAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}")
+BUFFER_LIMIT = 64 * 1024
+IDLE_SECONDS = 15 * 60
+EOF_QUIET_SECONDS = 2
+EOF_MAX_SECONDS = 30
+POLL_MILLISECONDS = 500
+NETWORK_CHECK_SECONDS = 2
+LOG = logging.getLogger("cmprovision-serial-tcp")
+
+# Isolated Python only loads the same root-installed USB inventory and lease as the web broker.
+spec = importlib.util.spec_from_file_location(
+    "cmprovision_serial_console_tcp", Path(__file__).resolve().with_name("serial-console.py"),
+)
+cli = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = cli
+spec.loader.exec_module(cli)
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    port: int
+    adapter: str
+    baud: int
+    frame: str
+
+
+@dataclass(frozen=True)
+class Config:
+    interface: str
+    address: str
+    clients: frozenset[str]
+    ports: tuple[Endpoint, ...]
+
+
+def unicast(value):
+    if not isinstance(value, str):
+        raise ValueError("Use explicit IPv4 addresses.")
+    address = IPv4Address(value)
+    if (address.is_unspecified or address.is_loopback or address.is_link_local
+            or address.is_multicast or address.is_reserved or any(address in net for net in STAND_AND_RESCUE)):
+        raise ValueError("Use unicast management addresses outside the stand and rescue networks.")
+    return str(address)
+
+
+def parse_config(data):
+    if not isinstance(data, dict) or set(data) != {"interface", "address", "clients", "ports"}:
+        raise ValueError("Expected interface, address, clients and ports.")
+    interface = data["interface"]
+    if not isinstance(interface, str) or not IFNAME.fullmatch(interface) or interface == "lo":
+        raise ValueError("Choose a management interface.")
+    address = unicast(data["address"])
+    if not isinstance(data["clients"], list) or not 1 <= len(data["clients"]) <= 32:
+        raise ValueError("List 1–32 allowed client IPv4 addresses.")
+    clients = frozenset(unicast(value) for value in data["clients"])
+    if address in clients:
+        raise ValueError("The station address cannot be a client address.")
+    if not isinstance(data["ports"], list) or not 1 <= len(data["ports"]) <= 16:
+        raise ValueError("Configure 1–16 console ports.")
+
+    ports = []
+    for entry in data["ports"]:
+        if not isinstance(entry, dict) or set(entry) != {"port", "adapter", "baud", "frame"}:
+            raise ValueError("Each port requires port, adapter, baud and frame.")
+        port, adapter, baud, frame = (entry[k] for k in ("port", "adapter", "baud", "frame"))
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ValueError("Choose a TCP port from 1024 to 65535.")
+        if not isinstance(adapter, str) or not adapter.isascii() or not adapter.isprintable():
+            raise ValueError("Choose a stable USB ID from cmprovision-console list.")
+        kind, _, name = adapter.partition("/")
+        if kind not in ("by-id", "by-path") or not 1 <= len(name) <= 255 or "/" in name or name in (".", ".."):
+            raise ValueError("Choose a stable USB ID from cmprovision-console list.")
+        if type(baud) is not int or baud not in cli.RATES or frame not in cli.AUTO_FRAMES:
+            raise ValueError("Choose a supported baud rate and a fixed frame.")
+        ports.append(Endpoint(port, adapter, baud, frame))
+    if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
+        raise ValueError("Each TCP port and USB identifier must be unique.")
+    return Config(interface, address, clients, tuple(ports))
+
+
+def read_root_text(path, limit):
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise ValueError("Insecure configuration directory.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > limit:
+            raise ValueError("Insecure or oversized configuration file.")
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            value = source.read(limit + 1)
+        if len(value) > limit:
+            raise ValueError("Oversized configuration file.")
+        return value.decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def stand_interface():
+    try:
+        interface = read_root_text(STAND_INTERFACE, 64).strip()
+    except FileNotFoundError:
+        return "eth0"
+    if not IFNAME.fullmatch(interface):
+        raise ValueError("Invalid stand interface.")
+    return interface
+
+
+def rescue_status():
+    try:
+        state = json.loads(read_root_text(RESCUE_STATUS, 65536))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict) or state.get("schema") != 1:
+        raise ValueError("Invalid rescue access point status.")
+    return state
+
+
+def check_management(config):
+    if config.interface == stand_interface():
+        raise ValueError("The provisioning interface cannot host TCP consoles.")
+    interfaces = json.loads(cli.command(["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", config.interface]))
+    addresses = {IPv4Address(addr["local"]) for iface in interfaces for addr in iface.get("addr_info", [])}
+    if IPv4Address(config.address) not in addresses:
+        raise ValueError("The bind address is not assigned to the management interface.")
+    rescue = rescue_status()
+    if rescue.get("active") and rescue.get("device") == config.interface:
+        raise ValueError("The rescue access point interface cannot host TCP consoles.")
+    blocked = STAND_AND_RESCUE
+    if rescue.get("address"):
+        blocked += (IPv4Network(f"{rescue['address']}/24", strict=False),)
+    if any(address in network for address in addresses for network in blocked):
+        raise ValueError("The interface also carries a provisioning or rescue network.")
+    if any(IPv4Address(client) in network for client in config.clients for network in blocked):
+        raise ValueError("The client allowlist overlaps a provisioning or rescue network.")
+
+
+def open_listener(config, endpoint):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, config.interface.encode("ascii") + b"\0")
+        listener.bind((config.address, endpoint.port))
+        listener.listen(4)
+        listener.setblocking(False)
+        return listener
+    except OSError:
+        listener.close()
+        raise
+
+
+@contextmanager
+def open_console(endpoint):
+    def refresh():
+        return cli.select_line(cli.inventory(), endpoint.adapter)
+
+    line = refresh()
+    with cli.operator_lock(line), cli.claim(line, refresh, writable=True) as fd:
+        cli.set_frame(fd, endpoint.baud, endpoint.frame, mark_errors=False)
+        yield fd
+
+
+def serial_drained(fd):
+    try:
+        pending = fcntl.ioctl(fd, termios.TIOCOUTQ, bytes(4))
+    except OSError:
+        return False
+    return struct.unpack("i", pending)[0] == 0
+
+
+def bridge(client, serial, stop):
+    client.setblocking(False)
+    network = client.fileno()
+    to_serial, to_network = bytearray(), bytearray()
+    outgoing = {network: to_network, serial: to_serial}
+    received = {network: to_serial, serial: to_network}
+    client_eof = None
+    client_writable = True
+    last_io = time.monotonic()
+    while not stop.is_set():
+        now = time.monotonic()
+        if now - last_io >= IDLE_SECONDS:
+            return
+        if client_eof is not None:
+            if now - client_eof >= EOF_MAX_SECONDS:
+                return
+            if not to_serial and not to_network and now - last_io >= EOF_QUIET_SECONDS and serial_drained(serial):
+                return
+        poll = select.poll()
+        network_events = select.POLLIN if client_eof is None and len(to_serial) < BUFFER_LIMIT else 0
+        network_events |= select.POLLOUT if to_network and client_writable else 0
+        if network_events:
+            poll.register(network, network_events)
+        serial_events = select.POLLIN if client_writable and len(to_network) < BUFFER_LIMIT else 0
+        serial_events |= select.POLLOUT if to_serial else 0
+        poll.register(serial, serial_events)
+
+        for fd, events in poll.poll(POLL_MILLISECONDS):
+            if events & (select.POLLERR | select.POLLNVAL) or fd == serial and events & select.POLLHUP:
+                return
+            if fd == network and events & select.POLLHUP:
+                client_writable = False
+                to_network.clear()
+            if events & select.POLLOUT and outgoing[fd]:
+                try:
+                    written = os.write(fd, outgoing[fd])
+                except BlockingIOError:
+                    pass
+                else:
+                    del outgoing[fd][:written]
+                    last_io = time.monotonic()
+            if events & (select.POLLIN | select.POLLHUP):
+                queue = received[fd]
+                room = BUFFER_LIMIT - len(queue)
+                if not room or fd == network and client_eof is not None:
+                    continue
+                try:
+                    chunk = os.read(fd, min(room, 8192))
+                except BlockingIOError:
+                    continue
+                if chunk:
+                    queue.extend(chunk)
+                    last_io = time.monotonic()
+                elif fd == network:
+                    client_eof = last_io = time.monotonic()
+                else:
+                    return
+
+
+def serve_client(client, peer, endpoint, stop):
+    with client:
+        try:
+            with open_console(endpoint) as fd:
+                LOG.info("TCP %d opened by %s", endpoint.port, peer)
+                bridge(client, fd, stop)
+        except cli.Busy:
+            LOG.info("TCP %d cable is busy", endpoint.port)
+        except (OSError, termios.error, cli.Unavailable):
+            LOG.info("TCP %d cable disconnected or unavailable", endpoint.port)
+        finally:
+            LOG.info("TCP %d closed for %s", endpoint.port, peer)
+
+
+def serve(config, stop):
+    sessions = {}
+    try:
+        check_management(config)
+        with ExitStack() as stack:
+            listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
+            LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
+            next_network_check = time.monotonic() + NETWORK_CHECK_SECONDS
+            while not stop.is_set():
+                ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
+                now = time.monotonic()
+                if now >= next_network_check:
+                    check_management(config)
+                    next_network_check = now + NETWORK_CHECK_SECONDS
+                for listener in ready:
+                    try:
+                        client, (peer, _) = listener.accept()
+                    except (BlockingIOError, ConnectionAbortedError):
+                        continue
+                    endpoint = listeners[listener]
+                    previous = sessions.get(endpoint)
+                    if peer not in config.clients or stop.is_set() or (previous and previous.is_alive()):
+                        client.close()
+                        continue
+                    try:
+                        check_management(config)
+                        thread = threading.Thread(target=serve_client, args=(client, peer, endpoint, stop))
+                        thread.start()
+                    except (OSError, ValueError, RuntimeError, cli.Unavailable):
+                        client.close()
+                        raise
+                    sessions[endpoint] = thread
+    finally:
+        stop.set()
+        for thread in sessions.values():
+            thread.join()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="validate configuration without listening")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        config = parse_config(json.loads(read_root_text(CONFIG, 65536)))
+        if args.check:
+            check_management(config)
+            print(f"{len(config.ports)} TCP consoles configured on {config.address} via {config.interface}")
+            return 0
+
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        serve(config, stop)
+        return 0
+    except (ValueError, OSError, cli.Unavailable) as exc:
+        LOG.error("TCP consoles: %s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
