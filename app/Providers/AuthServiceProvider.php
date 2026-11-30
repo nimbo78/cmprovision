@@ -30,6 +30,7 @@ class AuthServiceProvider extends ServiceProvider
         $this->registerPolicies();
 
         Gate::define('use-serial-console', static fn (User $user) => (bool) $user->serial_console_access);
+        Gate::define('manage-serial-console', static fn (User $user) => $user->serial_console_access && $user->serial_console_manage);
         Event::listen(Logout::class, static function (Logout $event) {
             $request = request();
             if ($event->guard === 'web' && $event->user && $request->hasSession()) {

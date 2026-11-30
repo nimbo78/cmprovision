@@ -34,6 +34,8 @@ override_dh_install:
 	install -d -m 755 debian/cmprovision4/usr/lib/cmprovision/serial-web
 	install -m 644 -t debian/cmprovision4/usr/lib/cmprovision/serial-web tools/serial_web_broker.py tools/serial_transfer.py
 	install -m 755 -t debian/cmprovision4/usr/lib/cmprovision/serial-web tools/serial_tcp.py
+	install -m 644 -t debian/cmprovision4/usr/lib/cmprovision/serial-web tools/serial_ssh.py
+	install -m 755 -t debian/cmprovision4/usr/lib/cmprovision/serial-web tools/serial_tcp_control.py
 	ln -s /usr/bin/cmprovision-console debian/cmprovision4/usr/lib/cmprovision/serial-web/serial-console.py
 	install -d -m 755 debian/cmprovision4/usr/sbin
 	ln -s /usr/lib/cmprovision/serial-web/serial_tcp.py debian/cmprovision4/usr/sbin/cmprovision-console-tcp

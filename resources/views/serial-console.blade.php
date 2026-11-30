@@ -2,7 +2,12 @@
     <link rel="stylesheet" href="{{ asset('vendor/xterm/xterm.css') }}">
     <link rel="stylesheet" href="{{ asset('css/serial-console.css') }}?v={{ @filemtime(public_path('css/serial-console.css')) }}">
     <div class="sc-page" id="serial-console" data-base="{{ route('serial-console.index', [], false) }}">
-        <h1>Serial console</h1>
+        <div class="cmp-title">
+            <h1>Serial console</h1>
+            @can('manage-serial-console')
+                <a class="cmp-btn cmp-btn-secondary" href="{{ route('serial-console.remote-access') }}">Remote access</a>
+            @endcan
+        </div>
         <noscript>Enable JavaScript to use the serial console.</noscript>
         <div id="sc-message" role="status" aria-live="polite"></div>
         <a class="text-link" id="sc-auth" href="{{ route('serial-console.index') }}" hidden>Reopen console and confirm your password</a>

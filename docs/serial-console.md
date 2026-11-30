@@ -56,6 +56,21 @@ Copy a complete `by-id/…` or `by-path/…` identifier from the output. The lis
 
 ## Connect from a PC over TCP
 
+Open **Console → Remote access** or **Settings → System → Remote console access**. Choose the station's management
+address, list the allowed client IPv4 addresses and add a port for each USB cable. Choose **SSH** and set a password,
+paste Ed25519 public keys, or configure both. Apply with **Enable access and start at boot** checked. Use **Disable access**
+to close the listeners and retain the saved port definitions.
+
+Connect with your SSH client, for example `ssh -p 17701 console@192.0.2.20`. The station shows the host-key fingerprint
+in the form. Compare it before accepting a new host key. After authentication, the session goes straight to the
+assigned serial cable. The connected device can still ask for its own login.
+
+The station's web administrator can manage remote access. To grant this capability to another web account, run
+`auth:serial-console <email> --grant --manage` as the application user on the station. The list of allowed addresses
+applies to both protocols. For existing Raw TCP clients, select **Raw TCP**.
+
+### Configure Raw TCP from the station shell
+
 An administrator can map each cable to a distinct TCP port. Use a trusted management network. The connections carry raw serial bytes without encryption and are restricted to the configured client IPv4 addresses.
 
 1. Run `cmprovision-console list` and copy the identifier of each cable.

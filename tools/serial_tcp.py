@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
-"""Opt-in raw TCP access to selected USB console cables on a management interface."""
+"""Opt-in network access to selected USB console cables on a management interface."""
 import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import fcntl
+from functools import cache
 import importlib.util
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -50,6 +51,9 @@ class Endpoint:
     adapter: str
     baud: int
     frame: str
+    protocol: str = "raw"
+    ssh_keys: tuple[str, ...] = ()
+    password_hash: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,7 +91,9 @@ def parse_config(data):
 
     ports = []
     for entry in data["ports"]:
-        if not isinstance(entry, dict) or set(entry) != {"port", "adapter", "baud", "frame"}:
+        fields = {"port", "adapter", "baud", "frame"}
+        if (not isinstance(entry, dict) or not fields <= entry.keys()
+                or entry.keys() - fields - {"protocol", "ssh_keys", "password_hash"}):
             raise ValueError("Each port requires port, adapter, baud and frame.")
         port, adapter, baud, frame = (entry[k] for k in ("port", "adapter", "baud", "frame"))
         if type(port) is not int or not 1024 <= port <= 65535:
@@ -99,7 +105,18 @@ def parse_config(data):
             raise ValueError("Choose a stable USB ID from cmprovision-console list.")
         if type(baud) is not int or baud not in cli.RATES or frame not in cli.AUTO_FRAMES:
             raise ValueError("Choose a supported baud rate and a fixed frame.")
-        ports.append(Endpoint(port, adapter, baud, frame))
+        protocol = entry.get("protocol", "raw")
+        keys, password = entry.get("ssh_keys", []), entry.get("password_hash", "")
+        if protocol not in ("raw", "ssh") or not isinstance(keys, list) or len(keys) > 8:
+            raise ValueError("Choose Raw TCP or SSH with up to eight public keys.")
+        if any(not isinstance(key, str) or not 1 <= len(key) <= 1024
+               or not key.isascii() or not key.isprintable() for key in keys):
+            raise ValueError("Use one OpenSSH public key per line.")
+        if not isinstance(password, str) or (password and not re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{64}", password)):
+            raise ValueError("Invalid SSH password hash.")
+        if (protocol == "ssh") != bool(keys or password):
+            raise ValueError("SSH requires a password or public key. Raw TCP uses the IP allowlist.")
+        ports.append(Endpoint(port, adapter, baud, frame, protocol, tuple(keys), password))
     if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
         raise ValueError("Each TCP port and USB identifier must be unique.")
     return Config(interface, address, clients, tuple(ports))
@@ -268,13 +285,34 @@ def serve_client(client, peer, endpoint, stop):
             LOG.info("TCP %d closed for %s", endpoint.port, peer)
 
 
+@cache
+def ssh_module():
+    spec = importlib.util.spec_from_file_location(
+        "cmprovision_serial_ssh", Path(__file__).resolve().with_name("serial_ssh.py"),
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def notify_ready():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if address:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+            sender.connect("\0" + address[1:] if address.startswith("@") else address)
+            sender.sendall(b"READY=1")
+
+
 def serve(config, stop):
     sessions = {}
     try:
         check_management(config)
+        ssh_ports = [endpoint for endpoint in config.ports if endpoint.protocol == "ssh"]
+        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_console, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
         with ExitStack() as stack:
             listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
             LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
+            notify_ready()
             next_network_check = time.monotonic() + NETWORK_CHECK_SECONDS
             while not stop.is_set():
                 ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
@@ -294,7 +332,8 @@ def serve(config, stop):
                         continue
                     try:
                         check_management(config)
-                        thread = threading.Thread(target=serve_client, args=(client, peer, endpoint, stop))
+                        handler = handlers.get(endpoint, serve_client)
+                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, stop))
                         thread.start()
                     except (OSError, ValueError, RuntimeError, cli.Unavailable):
                         client.close()
@@ -323,7 +362,7 @@ def main():
             signal.signal(sig, lambda *_: stop.set())
         serve(config, stop)
         return 0
-    except (ValueError, OSError, cli.Unavailable) as exc:
+    except (ValueError, OSError, ImportError, cli.Unavailable) as exc:
         LOG.error("TCP consoles: %s", exc)
         return 1
 

@@ -85,7 +85,7 @@ class CreateUser extends Command
             $first = !User::query()->exists() && !DB::table('first_admin_receipts')->where('id', 1)->exists();
             $user = User::create(['name' => $name, 'email' => $email, 'password' => $hash]);
             if ($first) {
-                $user->forceFill(['serial_console_access' => true])->save();
+                $user->forceFill(['serial_console_access' => true, 'serial_console_manage' => true])->save();
             }
             DB::table('first_admin_receipts')->insertOrIgnore(['id' => 1]);
         });

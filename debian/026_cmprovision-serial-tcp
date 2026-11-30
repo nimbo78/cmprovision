@@ -1,0 +1,1 @@
+www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/serial-web/serial_tcp_control.py ""

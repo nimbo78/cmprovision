@@ -7,11 +7,13 @@ StartLimitIntervalSec=120
 StartLimitBurst=4
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
 ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/serial-web/serial_tcp.py
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=25s
+TimeoutStartSec=15s
 User=root
 SupplementaryGroups=dialout
 # Reuse the USB owner checks and pin each listener to the configured interface.
@@ -35,7 +37,7 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
-TasksMax=32
+TasksMax=64
 MemoryMax=128M
 
 [Install]

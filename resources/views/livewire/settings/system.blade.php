@@ -8,6 +8,12 @@
 
 <livewire:station-access-settings />
 
+@can('manage-serial-console')
+    <x-settings-card title="Remote console access" id="remote-console">
+        <a class="cmp-btn cmp-btn-secondary" href="{{ route('serial-console.remote-access') }}">Configure remote console access</a>
+    </x-settings-card>
+@endcan
+
 <livewire:station-storage />
 
 <livewire:station-power />
