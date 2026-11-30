@@ -373,6 +373,20 @@ class StandMapTest extends TestCase
         $this->assertSame('8 × 1G PoE · 2 × SFP', $map['switches'][1]['composition']);
     }
 
+    public function test_idle_port_requires_confirmed_link_and_power_readings(): void
+    {
+        $port = ['state' => 'free', 'link_up' => false, 'sfp' => false, 'reported_media' => 'copper'];
+        foreach (['searching', 'disabled'] as $state)
+            $this->assertTrue(StandMap::idlePort($port + ['poe' => ['state' => $state, 'watts' => 0]]));
+        foreach ([null, 'delivering', 'fault', 'test', 'other'] as $state)
+            $this->assertFalse(StandMap::idlePort($port + ['poe' => ['state' => $state]]));
+        $this->assertFalse(StandMap::idlePort($port + ['poe' => ['state' => 'searching', 'watts' => 3.7]]));
+        $fiber = array_replace($port, ['sfp' => true, 'reported_media' => 'sfp']);
+        $this->assertTrue(StandMap::idlePort($fiber));
+        foreach ([null, true] as $link)
+            $this->assertFalse(StandMap::idlePort(array_replace($fiber, ['link_up' => $link])));
+    }
+
     public function test_the_switch_tells_copper_uplinks_from_cages()
     {
         // the stand's Catalyst 2960-CX: Cisco gives a port without a link the speed 10

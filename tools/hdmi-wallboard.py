@@ -303,6 +303,11 @@ def age(value, now):
     return '--' if value is None else str(max(0, int(now - value))) + 's ago'
 
 
+def snapshot_stale(data, now):
+    generated = data.get('generated_at')
+    return not generated or now - generated > 10
+
+
 class Canvas:
     def __init__(self, cols, rows, step=0):
         self.cols, self.rows = cols, rows
@@ -586,7 +591,7 @@ INDUSTRIAL_MIN_WIDTH = 4 + INDUSTRIAL_GUTTER + 17 * 8 // 2
 
 
 def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_location, host):
-    from display_details import switch_rows
+    from display_details import faceplate_port_label, landscape_pitch, switch_rows
     from hdmi_port_info import link_reading, port_endpoint, power_reading
     span = 16 if width >= INDUSTRIAL_MIN_WIDTH else 8
     pages = 16 // span
@@ -616,11 +621,13 @@ def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_locatio
             offset = port['panel_y'] - page * span
             if not 0 <= offset < span:
                 continue
-            px = left + INDUSTRIAL_GUTTER + offset * available // (span + 1)
+            if pages == 1:
+                offset = landscape_pitch(port)
+            px = left + INDUSTRIAL_GUTTER + int(offset * available // (span + 1))
             members = [by_serial[s] for s in port.get('serials', []) if s in by_serial]
             observed = by_location.get(switch['name'] + ' ' + port['name'])
             mark, ink = port_mark(port, members)
-            label = ('GE' if is_copper else '10GE') + str(port['number'])
+            label = faceplate_port_label(port, switch.get('model'))
             c.text(px, top, '[' + label.center(tile_width - 2) + ']', ink, tile_width)
             endpoint = port_endpoint(port, host, modules=members, observed=observed) or mark.strip() or '-'
             link = link_reading(port)[0]
@@ -972,7 +979,7 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     else:
         switch_keys = desk(c, data, module, now, tick, switch_offset, show_device_card)
     problems = [m for m in modules if m['state'] in ('fail', 'stale')]
-    stale = now - data.get('generated_at', 0) > 10
+    stale = snapshot_stale(data, now)
     c.line(rows - 5)
     if stale:
         c.text(0, rows - 4, '! DATA STALE / last successful snapshot ' + age(data.get('generated_at'), now), 'fail')

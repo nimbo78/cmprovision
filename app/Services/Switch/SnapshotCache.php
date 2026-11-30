@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  */
 class SnapshotCache
 {
-    const FRESH_SECONDS = 5;
+    const FRESH_SECONDS = 10;
     const SLOW_POLL = 2.5;
     const LOCK_WAIT = 1;
     const LOCK_SECONDS = 60;
@@ -25,7 +25,7 @@ class SnapshotCache
 
     protected $id, $take;
 
-    /** @param callable $take takes a new snapshot (SwitchSnapshot::take()), throws SnmpError */
+    /** @param callable $take takes a new snapshot and may update the private inventory passed by reference */
     public function __construct(string $id, callable $take)
     {
         $this->id = $id;
@@ -33,14 +33,15 @@ class SnapshotCache
     }
 
     /** ['snapshot' => the last good one or null, 'error' => null or ['message', 'since'], 'checked_at' => unix time or null].
-        $notOlderThan: a snapshot taken before this unix time is taken again (unless the switch is in its pause after an
-        error); $wait: how long to wait for another request's poll before taking the stored state; $maxAge: seconds a
+        $notOlderThan: request a newer snapshot, subject to the poll floor and failure backoff.
+        $wait: time to wait for another request's poll before taking the stored state; $maxAge: seconds a
         stored snapshot stays good for this reader (a display that may be a little behind), at least the usual life */
     public function current(?int $notOlderThan = null, float $wait = self::LOCK_WAIT, ?int $maxAge = null): array
     {
         $state = $this->stored();
-        if ($this->fresh($state, $notOlderThan, $maxAge))
-            return $state;
+        $reused = $this->reuse($state, $notOlderThan, $maxAge);
+        if ($reused !== null)
+            return $reused;
 
         $lock = Cache::lock('switch-snapshot-lock:'.$this->id, self::LOCK_SECONDS);
         try
@@ -54,7 +55,7 @@ class SnapshotCache
         try
         {
             $state = $this->stored();
-            return $this->fresh($state, $notOlderThan, $maxAge) ? $state : $this->poll($state);
+            return $this->reuse($state, $notOlderThan, $maxAge) ?? $this->poll($state);
         }
         finally
         {
@@ -66,12 +67,13 @@ class SnapshotCache
     {
         $started = Carbon::now();
         $now = $started->getTimestamp();
+        $inventory = $state['error'] ? null : ($state['inventory'] ?? null);
         try
         {
-            $snapshot = ($this->take)();
+            $snapshot = ($this->take)($inventory);
             if ($state['error'])
                 Log::info('Switch '.$this->id.' answers again');
-            $state = ['snapshot' => $snapshot, 'error' => null, 'checked_at' => $now];
+            $state = ['snapshot' => $snapshot, 'error' => null, 'checked_at' => $now, 'inventory' => $inventory];
         }
         catch (\Throwable $e)
         {
@@ -80,9 +82,11 @@ class SnapshotCache
                 Log::warning('Switch '.$this->id.' does not answer: '.$e->getMessage(), $e instanceof SnmpError ? [] : ['exception' => $e]);
             $state['error'] = ['message' => $e->getMessage(), 'since' => $state['error']['since'] ?? $now];
             $state['checked_at'] = $now;
+            unset($state['inventory']);
         }
         // a poll that fails slowly holds the switch back as long as a slow good one
         $state['took'] = round((Carbon::now()->getPreciseTimestamp(3) - $started->getPreciseTimestamp(3)) / 1000, 3);
+        $state['started_ms'] = (int) $started->getPreciseTimestamp(3);
         Cache::put('switch-snapshot:'.$this->id, $state, self::KEEP_SECONDS);
         return $state;
     }
@@ -99,19 +103,18 @@ class SnapshotCache
         return is_array($state) ? $state : ['snapshot' => null, 'error' => null, 'checked_at' => null];
     }
 
-    /* Checked less than FRESH_SECONDS ago, or twice the poll's duration (the good one's or the last attempt's) for a slow
-       switch, and not before $notOlderThan; a failed poll holds ERROR_SECONDS at least */
-    protected function fresh(array $state, ?int $notOlderThan = null, ?int $maxAge = null): bool
+    /* A newer-reading request can shorten the slow-switch delay down to the common floor. */
+    protected function reuse(array $state, ?int $notOlderThan, ?int $maxAge): ?array
     {
         if (!$state['checked_at'])
-            return false;
-        $age = Carbon::now()->getTimestamp() - $state['checked_at'];
+            return null;
+        $age = (Carbon::now()->getPreciseTimestamp(3) - ($state['started_ms'] ?? $state['checked_at'] * 1000)) / 1000;
         $duration = max((float) ($state['snapshot']['duration'] ?? 0), (float) ($state['took'] ?? 0));
-        $life = max($duration > self::SLOW_POLL ? 2 * $duration : self::FRESH_SECONDS, $maxAge ?? 0);
+        $life = max(self::FRESH_SECONDS, $duration > self::SLOW_POLL ? 2 * $duration : 0, $maxAge ?? 0);
         if ($state['error'])
-            return $age < max(self::ERROR_SECONDS, $life);
+            return $age < max(self::ERROR_SECONDS, $life) ? $state : null;
         if ($notOlderThan !== null && $state['checked_at'] < $notOlderThan)
-            return false;
-        return $age < $life;
+            return $age < self::FRESH_SECONDS ? $state + ['deferred' => true] : null;
+        return $age < $life ? $state : null;
     }
 }

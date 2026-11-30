@@ -116,14 +116,12 @@ def icon(name, px):
         for n in (5, 11, 17):
             path((n, 10), (n+3, 10))
             path((n, 15), (n+1, 15))
-    elif name == "rj":
-        path((3, 5), (21, 5), (21, 16), (16, 16), (14, 19), (10, 19), (8, 16), (3, 16), (3, 5))
-        for n in (7, 10, 14, 17):
-            path((n, 5), (n, 10))
-    elif name == "sfp":
-        box((2, 6, 22, 18))
-        box((6, 10, 10, 14))
-        box((14, 10, 18, 14))
+    elif name in ("rj", "sfp", "sfp+"):
+        details.draw_connector(path, name)
+    elif name == "link":
+        path((10, 7), (14, 3), (18, 3), (21, 6), (21, 10), (17, 14))
+        path((14, 17), (10, 21), (6, 21), (3, 18), (3, 14), (7, 10))
+        path((8, 16), (16, 8))
     elif name == "bolt":
         path((14, 2), (4, 14), (11, 14), (10, 22), (20, 10), (13, 10), (14, 2))
     elif name == "monitor":
@@ -473,7 +471,7 @@ def snapshot_note(board, m, now):
     return "Saved snapshot · %s · %s" % (clean(diag.get("source") or "Unknown source"), board.age(diag.get("received_at"), now))
 
 
-def header(p, board, data):
+def header(p, board, data, stale):
     margin, right = 42, p.w-42
     p.rect(0, 0, p.w, 65)
     p.line(0, 65, p.w, 65)
@@ -488,11 +486,8 @@ def header(p, board, data):
     p.label(right, 33, clock, 16, "fg", "mono", align="right")
     bar = right-width-18
     p.line(bar, 21, bar, 45)
-    updated = "Updated "+board.age(data["generated_at"], p.now) if data.get("generated_at") else "Awaiting snapshot"
-    stale = p.now-(data.get("generated_at") or 0)>10
-    p.label(bar-16, 33, updated, 17, "muted", align="right")
-    dot = bar-29-p.measure(updated, 17)
-    p.rect(dot-3, 29, 7, 7, "warn" if stale else "good", radius=4)
+    dot = bar-19
+    p.rect(dot-4, 29, 8, 8, "bad" if stale else "good", radius=4)
     p.line(dot-19, 21, dot-19, 45)
     p.symbol("monitor", dot-111, 23, 20)
     p.label(dot-85, 33, "HDMI", 17, "muted")
@@ -645,8 +640,20 @@ def roster(p, stand, active, y, tick):
 
 
 def switch_details(p, switch, x, y, width):
-    sx = x+switch_serial(p, switch, x, y, width*.42)+18
-    p.label(sx, y, switch.get("model") or "Automatic port layout", 15, "muted", "bold", x+width-sx, scroll=True)
+    identity = details.switch_identity(switch)
+    for i, (label, value) in enumerate(identity):
+        caption = value if label == "Model" else f"{label} {value}"
+        weight = "bold" if label == "Model" else "mono"
+        remaining = len(identity)-i
+        space = min(p.measure(caption, 15, weight)+1, (width-16*(remaining-1))/remaining)
+        p.label(x, y, caption, 15, "muted", weight, space, scroll=True)
+        x += space+16
+        width -= space+16
+
+
+def switch_name(p, switch, index, x, y, width, size=21):
+    details.draw_indicator(p.draw, p.px(x+5), p.px(y), max(2, p.px(5)), details.switch_poll(switch), p.c)
+    p.label(x+20, y, switch.get("name") or f"Switch {index+1}", size, weight="mono", width=width-20, hostname=True)
 
 
 def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False):
@@ -674,15 +681,17 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
         page_name = " · ".join(badges)
         chip_x = x+w-38-p.measure(page_name,14,"bold")
         p.chip(chip_x, y+27, page_name, size=14, outlined=True)
-    p.label(x+71, y+27, switch.get("name") or "Switch %d" % (index+1), 21, weight="mono", width=chip_x-x-84, hostname=True)
+    switch_name(p, switch, index, x+71, y+27, chip_x-x-84)
     switch_details(p, switch, x+71, y+51, w-91)
     top = y+65
     facts = dict(details.switch_rows(switch))
-    for keys in (("Software", "Patch", "PoE"), ("Temp", "CPU", "RAM", "PWR1", "PWR2")):
+    for keys in (("Software", "Patch"), ("CPU", "RAM", "Temp", "PoE")):
         line = " · ".join(f"{label} {facts[label]}" for label in keys if label in facts)
         if line:
             p.label(x+21, top+9, line, 15, "fg", width=w-42, scroll=True)
             top += 20
+    p.line(x+20, top+2, x+w-20, top+2)
+    top += 6
     legend_y = y+h-40
     if industrial_columns(switch):
         industrial_panel(p, board, stand, index, groups, card, x+20, top, w-40, legend_y-top-7)
@@ -692,9 +701,9 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
         gaps = (len(groups)-1)*16+(sum(columns)-len(groups))*6
         tile_w = min(186, (inner-gaps)/sum(columns))
         rows = max(b["rows"] for b in groups)
-        available = legend_y-8-(y+65)
+        available = legend_y-8-top
         tile_h = min(102, (available-24-(rows-1)*6)/rows)
-        top = y+65+(available-(24+rows*tile_h+(rows-1)*6))/2
+        top += (available-(24+rows*tile_h+(rows-1)*6))/2
         gx = x+21
         owner = stand.owner(card)
         for group, count in zip(groups,columns):
@@ -741,29 +750,30 @@ def endpoint_label(p, x, y, endpoint, width, ink):
 
 def industrial_panel(p, board, stand, index, groups, card, x, y, w, h):
     gap = 7
-    gutter = p.measure("1G · PoE", 15, "bold")+14
     # With the DIN switch on its side, panel_y runs left to right. A socket
     # takes two half-pitches and the last one starts at half-pitch 15.
-    half_pitch = min((186+gap)/2, (w-gutter+gap)/17)
+    half_pitch = min((186+gap)/2, (w+gap)/17)
     tile_w = 2*half_pitch-gap
     tile_h = min(104, tile_w*.85, (h-gap)/2)
-    grid_w = gutter+15*half_pitch+tile_w
+    grid_w = 15*half_pitch+tile_w
     left = x+(w-grid_w)/2
     top = y+(h-2*tile_h-gap)/2
     owner = stand.owner(card)
     copper, fiber = groups
-    for group, prefix, rate in ((fiber, "10GE", "10G"), (copper, "GE", "1G · PoE")):
-        p.label(left, top+tile_h/2-10, group["label"], 17, "muted", "bold")
-        p.label(left, top+tile_h/2+10, rate, 15, "muted", "bold")
+    for i, (label, state) in enumerate(details.switch_supplies(stand.switches[index])):
+        led_x, led_y = left+7, top+tile_h/2-11+i*22
+        details.draw_indicator(p.draw, p.px(led_x), p.px(led_y), max(2, p.px(5)), state, p.c)
+        p.label(led_x+12, led_y, label, 14, "muted", "bold")
+    for group in (fiber, copper):
         for port in group["ports"]:
-            tx = left+gutter+port["panel_y"]*half_pitch
+            tx = left+details.landscape_pitch(port)*half_pitch
             port_tile(p, board, stand, index, port, group["label"], tx, top, tile_w, tile_h,
-                      owner == (index,port.get("name")), compact=tile_h < 90, number_prefix=prefix,
+                      owner == (index,port.get("name")), compact=tile_h < 90, industrial=True,
                       show_poe=group["label"] == "RJ45")
         top += tile_h+gap
 
 
-def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, compact=False, number_prefix="", show_poe=True):
+def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, compact=False, industrial=False, show_poe=True):
     members = [stand.modules[s] for s in port.get("serials") or [] if s in stand.modules]
     mark, old_ink = board.port_mark(port, [m for m in members if m.get("state") in ("fail","stale","run","unknown","ok")])
     tag = port.get("state")
@@ -781,26 +791,36 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
         mark = {"UP":"Uplink","DONE":"Done","WAIT":"Silent","FAIL":"Failed","BOOT":"Boot","LNK":"Quiet","OURS":"Ours",
                 "UNR":"UNR","?":"Module" if tag == "module" else "?"}.get(mark, mark)
     edge = ink if mark else ("good" if link_ink == "good" else "warn" if powered else "line")
-    p.rect(x, y, w, h, TINT[ink] if mark or edge == "line" else "surface", edge, 8, 2 if selected else 1)
+    verified = stand.switches[index].get("verified_layout") is True or industrial
+    connector = details.port_connector(port, group if verified else None)
+    optical = connector in ("SFP", "SFP+")
+    if optical and not show_poe and h > 92:
+        y += (h-92)/2
+        h = 92
+    idle = port.get("idle") is True
+    fill = "bg" if idle else TINT[ink] if mark else "surface"
+    p.rect(x, y, w, h, fill, edge, 2 if optical else 8, 2 if selected else 1)
+    if optical:
+        bar_width = min(32, round(w * .65))
+        p.rect(x + (w - bar_width) / 2, y+h-6, bar_width-1, 2, "muted")
     if selected:
         p.rect(x+2,y+2,w-4,h-4,None,edge,6)
-    number = port.get("number")
-    number = f"{number_prefix}{number}" if number is not None else clean(port.get("name") or "?")
+    number = details.faceplate_port_label(port, stand.switches[index].get("model"))
     observed = stand.observed.get((index, port.get("name")))
     endpoint = port_endpoint(port, stand.host, modules=members, observed=observed)
     padding = 6 if w < 110 else 8
     ix, inner = x+padding, w-2*padding
-    short_industrial = compact and bool(number_prefix)
+    short_industrial = compact and industrial
     number_y = y+(12 if short_industrial else 15)
     badge_size = 16 if short_industrial else 20
-    bottom = y+h-(10 if compact else 13)
+    bottom = y+h-(10 if compact else 13) - (2 if optical else 0)
     reading_step = 16 if compact else 21
     number_size, mark_size = 17, 14
     if short_industrial and show_poe and not (local or peer):
         if p.measure(number, 17, "mono")+p.measure(mark, 14, "bold")+4 > inner:
             number_size, mark_size = 14, 12
     mark_w = badge_size if local or peer else min(inner*.57, p.measure(mark, mark_size, "bold")+1)
-    if number_prefix and not (local or peer):
+    if industrial and not (local or peer):
         available = max(0, inner-p.measure(number, number_size, "mono")-4)
         if not show_poe and mark_w > available:
             # A narrow SFP+ tile has a spare line between its endpoint and link.
@@ -808,7 +828,7 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
             mark_w = 0
         else:
             mark_w = min(mark_w, available)
-    p.label(ix, number_y, number, number_size, "fg", "mono", width=inner-mark_w-3, scroll=True)
+    p.label(ix, number_y, number, number_size, "muted" if idle else "fg", "mono", width=inner-mark_w-3, scroll=True)
     if local or peer:
         p.mark(x+w-8-badge_size, number_y-badge_size/2, badge_size, peer=peer)
     elif mark and mark_w:
@@ -828,7 +848,8 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
     link_y = bottom
     if show_poe and not inline_readings:
         link_y -= reading_step
-    readings = [(ix, link_y, "sfp" if "SFP" in group.upper() else "rj", link, link_ink)]
+    link_symbol = {"RJ45": "rj", "SFP": "sfp", "SFP+": "sfp+"}.get(connector, "link")
+    readings = [(ix, link_y, link_symbol, link, link_ink)]
     if show_poe:
         readings.append((ix+span if inline_readings else ix, bottom, "bolt",
                          power, "warn" if powered else power_ink))
@@ -1007,11 +1028,11 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_de
     bottom = fiber_y+70
     p.rect(x,y,width,bottom-y,"surface","line",14)
     p.icon_box("switch",x+17,y+12)
-    p.label(x+71,y+22,switch.get("name") or f"Switch {index+1}",22,"fg","mono", width-530,hostname=True)
+    switch_name(p, switch, index, x+71, y+22, width-530, 22)
     switch_details(p,switch,x+71,y+46,width-421)
     count = 12*len(copper)
     order = "1–24 above 25–48" if count == 48 else "Odd ports above even ports"
-    p.label(right-18,y+22,f"{count} RJ45  ·  4 {fiber['label']}  ·  {order}",17,"fg","bold",align="right")
+    p.label(right-18,y+22,order,17,"fg","bold",align="right")
     lx = right-308
     for icon, label, ink in (("rj","Ethernet link","good"), ("bolt","PoE","warn")):
         p.symbol(icon,lx,y+38,16,ink)
@@ -1233,7 +1254,7 @@ def engineer(p, board, stand, m):
         p.paragraph(gx,step_y+132,value,(w-78)/2,2,16)
 
 
-def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_only=False,
+def footer(p, board, data, stand, cards, selected, tick, actual, paused, stale, switch_only=False,
            show_device_card=True):
     y, right = p.h-65, p.w-42
     p.rect(0,y,p.w,65)
@@ -1241,7 +1262,6 @@ def footer(p, board, data, stand, cards, selected, tick, actual, paused, switch_
     generated = data.get("generated_at") or 0
     problems = [m for m in cards if m.get("state") in ("fail","stale")]
     offline = [] if actual in ("map", "desk") else [sw for sw in stand.switches if sw.get("answering") is False]
-    stale = p.now-generated>10
     if stale:
         message, tone = "Data stale · "+("last snapshot "+board.age(generated,p.now) if generated else "waiting for the first snapshot"), "bad"
     elif problems:
@@ -1370,7 +1390,8 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
     observed = list(data.get("recognized") or []) + list(data.get("unknown") or [])
     stand = PortMap(data.get("switches") or [], cards, max(1,int((left-30)/86)),
                     host=data.get("host"), observed=observed)
-    header(p,board,data)
+    stale = board.snapshot_stale(data, now)
+    header(p,board,data,stale)
     switch_only = view == "map"
     if view == "flow":
         flow(p,board,data,stand,cards,selected)
@@ -1391,5 +1412,5 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
         else:
             view = "desk"
             desk(p,board,data,stand,cards,selected,tick,page,map_fallback=switch_only,show_device_card=show_device_card)
-    footer(p,board,data,stand,cards,selected,tick,view,paused,switch_only,show_device_card)
+    footer(p,board,data,stand,cards,selected,tick,view,paused,stale,switch_only,show_device_card)
     return p.image

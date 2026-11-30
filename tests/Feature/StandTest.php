@@ -99,7 +99,7 @@ class StandTest extends TestCase
         EthernetSwitch::find(1)->forceFill(['links' => [6 => 2]])->save();   // GE0/0/1 led to sw02; sw02 answers, its MAC is not there now
         Stand::current();
         $this->assertSame([6 => 2], EthernetSwitch::find(1)->links, "one poll without the neighbour's MAC: it may just be back");
-        Carbon::setTestNow('2026-10-14 10:00:06');
+        Carbon::setTestNow('2026-10-14 10:00:10');
         Stand::current();
         $this->assertSame([], EthernetSwitch::find(1)->links);
     }

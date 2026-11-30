@@ -20,7 +20,7 @@ final class HuaweiSwitchTelemetry
     }
 
     /** @return array<string, string> labels and values shared by Ports and the local displays */
-    public function read(?int $board): array
+    public function software(?int $board): array
     {
         $facts = [];
         try {
@@ -32,7 +32,17 @@ final class HuaweiSwitchTelemetry
             if (preg_match('/^(?:V\d{3}R\d{3})?(SPH\d{3,5})$/D', $this->value(self::PATCH), $match)) {
                 $facts['Patch'] = $match[1];
             }
+        } catch (SnmpError) {
+            // Software identity is optional.
+        }
+        return $facts;
+    }
 
+    /** @return array<string, string> Current readings, independent of software identity. */
+    public function read(?int $board): array
+    {
+        $facts = [];
+        try {
             $budget = $this->integer(self::POE.'.3.1', 0, 7200000);
             $draw = $this->integer(self::POE.'.5.1', 0, 7200000);
             if ($budget !== null) {

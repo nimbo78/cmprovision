@@ -10,6 +10,7 @@ use App\Services\Switch\PoeControl;
 use App\Services\Switch\PoeRestart;
 use App\Services\Switch\Stand;
 use App\Support\StandMap;
+use App\Support\SwitchCard;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
@@ -137,53 +138,20 @@ class Ports extends Component
         elseif (!$snapshot)
             // another page may hold the poll: its snapshot comes with the next refresh
             $placeholder = 'Asking the switch…';
-        $modelHeading = $offline === null && ($part['panel']['layout'] ?? null) === 'industrial-columns' ? $part['panel']['model'] : null;
-        return ['id' => $id, 'name' => $state['switch']->hostname(), 'modelHeading' => $modelHeading,
-                'line' => self::header($state, $now, $offline !== null, $modelHeading !== null), 'offline' => $offline,
-                'facts' => $offline === null && !$same ? ($snapshot['facts'] ?? []) : [],
+        $card = SwitchCard::fromState($state, $part['panel'] ?? null, $now);
+        $lastPoll = isset($snapshot['taken_at']) ? self::clock($snapshot['taken_at']) : null;
+        return $card + ['id' => $id, 'industrial' => ($part['panel']['layout'] ?? null) === 'industrial-columns',
+                'offlineLine' => implode(' · ', array_filter([$card['name'], $card['model'],
+                    $card['serial'] ? 'S/N '.$card['serial'] : null])),
+                'offline' => $offline, 'pollLabel' => match ($card['poll']) {
+                    'offline' => $offline ?? 'Switch not responding',
+                    'waiting' => 'Waiting for the first switch poll',
+                    'late' => 'Switch poll overdue. Last response at '.$lastPoll,
+                    default => 'Switch responding. Last poll at '.$lastPoll,
+                },
+                'facts' => [], 'power_inputs' => [],
                 'placeholder' => $placeholder, 'part' => $part, 'same' => (bool) $same,
                 'noMacTable' => $snapshot && $snapshot['mac_method'] === null && in_array(true, array_column($snapshot['ports'], 'up'), true)];
-    }
-
-    /* The line inside a switch's block: its name first, then its serial, base MAC and address, its model and revision,
-       when it was polled and what its ports draw. A snapshot kept by 2.3.0 has no identity yet */
-    protected static function header(array $state, int $now, bool $offline, bool $modelInHeading): string
-    {
-        $snapshot = $state['snapshot'];
-        $who = $snapshot['identity'] ?? [];
-        $name = $state['switch']->hostname();
-        $host = $state['config']['host'];
-        $model = $snapshot['model'] ?? null;
-        // without a sysDescr the model is the switch's own name
-        if ($model === $name || $model === ($who['name'] ?? null) || $model === $host)
-            $model = null;
-        $serial = isset($who['serial']) ? 'S/N '.$who['serial'] : null;
-        if ($offline)
-            return implode(' · ', array_filter([$name, $model, $serial]));
-        $watts = !isset($snapshot['facts']['PoE']) && !empty($snapshot['poe'])
-            ? array_sum(array_map(function ($p) { return $p['poe']['watts'] ?? 0; }, $snapshot['ports'])) : null;
-        return implode(' · ', array_filter([
-            $name,
-            $serial,
-            isset($who['mac']) ? 'MAC '.$who['mac'] : null,
-            $host !== $name ? $host : null,
-            $model !== null ? trim(($modelInHeading ? '' : $model).' '.($who['revision'] ?? '')) : null,
-            $snapshot ? 'polled '.max(0, $now - $snapshot['taken_at']).' s ago' : null,
-            $watts !== null ? 'PoE '.number_format($watts, 1).' W' : null,
-            $snapshot ? self::discovery($snapshot) : null,
-        ]));
-    }
-
-    /* Whether the switch tells what is plugged into it (LLDP, CDP): how many neighbours it knows, or that it says nothing */
-    protected static function discovery(array $snapshot): string
-    {
-        $count = 0;
-        foreach ($snapshot['ports'] as $port)
-            $count += count($port['neighbors'] ?? []);
-        $on = !empty($snapshot['discovery']['lldp']) || !empty($snapshot['discovery']['cdp']);
-        if ($count > 0)
-            return $count.' '.($count === 1 ? 'neighbor' : 'neighbors').' via LLDP/CDP';
-        return $on ? 'LLDP/CDP on, no neighbors' : 'no LLDP/CDP data';
     }
 
     /* A moment as the page shows it: the time today, the day and time before */

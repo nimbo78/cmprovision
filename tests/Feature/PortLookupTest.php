@@ -128,7 +128,7 @@ class PortLookupTest extends TestCase
         $this->fake2->tables[''][$module] = 8;
         $this->fake->tables[''][$module] = 7;
         $this->fake->tables[''][MacTable::OID_HUAWEI_FDB_PORT.'.0.87.210.151.161.128.1.0'] = 7;
-        Carbon::setTestNow('2026-10-14 10:00:06');
+        Carbon::setTestNow('2026-10-14 10:00:10');
 
         $found = PortLookup::find('10000000e611110f', 'e4:5f:01:62:9f:d5', now()->getTimestamp());
 
@@ -157,7 +157,10 @@ class PortLookupTest extends TestCase
         Stand::current();                                                         // a page polled a moment ago
         $this->fake->tables[''][MacTable::OID_HUAWEI_FDB_PORT.'.228.95.1.98.159.212.10.0'] = 7;   // then e4:5f:01:62:9f:d4 came up
         $this->travel(1)->seconds();
-        $found = PortLookup::find('10000000e611110d', 'e4:5f:01:62:9f:d4', now()->getTimestamp());
+        $since = now()->getTimestamp();
+        $this->assertNull(PortLookup::find('10000000e611110d', 'e4:5f:01:62:9f:d4', $since)['board']);
+        $this->travel(9)->seconds();
+        $found = PortLookup::find('10000000e611110d', 'e4:5f:01:62:9f:d4', $since);
         $this->assertSame('sw01 GE0/0/2', $found['board']);
     }
 }

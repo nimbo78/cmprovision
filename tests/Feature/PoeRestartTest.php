@@ -373,7 +373,7 @@ class PoeRestartTest extends TestCase
         $two = $this->secondSwitch();
         Stand::current();                 // both answered once
         $this->fake2->timeout = true;
-        Carbon::setTestNow(now()->addSeconds(6));
+        Carbon::setTestNow(now()->addSeconds(10));
 
         $result = PoeRestart::modules([$one, $two], 'Igor');
 

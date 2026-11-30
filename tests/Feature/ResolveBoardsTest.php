@@ -123,8 +123,11 @@ class ResolveBoardsTest extends TestCase
 
         $this->fake->tables[''][MacTable::OID_HUAWEI_FDB_PORT.'.228.95.1.0.0.153.10.0'] = 7;   // e4:5f:01:00:00:99 on GE0/0/2
         Carbon::setTestNow(now()->addSeconds(ResolveBoards::RETRY_SECONDS));
-        (new ResolveBoards)->handle();                                 // a newer snapshot than the run before saw
+        (new ResolveBoards)->handle();
+        $this->assertNotNull($cm->fresh()->board_pending_since, 'the poll window has not opened yet');
 
+        Carbon::setTestNow(now()->addSeconds(9));
+        (new ResolveBoards)->handle();
         $this->assertSame('sw01 GE0/0/2', $cm->fresh()->provisioning_board);
     }
 
