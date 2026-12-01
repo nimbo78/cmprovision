@@ -1,6 +1,7 @@
 """Verify encrypted access with real SSH clients, TCP sockets and a Linux PTY."""
 from contextlib import contextmanager
 import io
+from itertools import count
 import os
 import pty
 from queue import SimpleQueue
@@ -8,7 +9,9 @@ import select
 import socket
 import threading
 import tty
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
@@ -34,7 +37,7 @@ class SerialSshTest(unittest.TestCase):
         self.addCleanup(os.close, self.serial)
 
     @contextmanager
-    def server(self):
+    def server(self, **settings):
         stop = threading.Event()
         with socket.socket() as listener:
             failures = SimpleQueue()
@@ -44,7 +47,7 @@ class SerialSshTest(unittest.TestCase):
             port = listener.getsockname()[1]
             config = tcp.Endpoint(port, "by-id/test", 9600, "8n1", "ssh",
                                   (f"ssh-ed25519 {self.client_key.get_base64()}",),
-                                  self.module.hash_password(self.password))
+                                  self.module.hash_password(self.password), **settings)
 
             @contextmanager
             def open_console(endpoint):
@@ -95,6 +98,22 @@ class SerialSshTest(unittest.TestCase):
     def test_password_connects_to_the_selected_console(self):
         with self.server() as port, self.connect(port, password=self.password) as connection:
             self.terminal(connection)
+
+    def test_configured_idle_timeout_closes_the_ssh_channel(self):
+        advance = threading.Event()
+        clock = count(step=61)
+        with (patch.object(tcp, "time", SimpleNamespace(monotonic=lambda: next(clock) if advance.is_set() else 0)),
+              self.server(idle_timeout_minutes=1) as port,
+              self.connect(port, pkey=self.client_key) as connection):
+            channel = connection.invoke_shell()
+            channel.settimeout(4)
+            channel.sendall(b"ready")
+            self.assertTrue(select.select([self.master], [], [], 3)[0])
+            self.assertEqual(b"ready", os.read(self.master, 100))
+
+            advance.set()
+
+            self.assertEqual(b"", channel.recv(1))
 
     def test_public_key_connects_and_forwarding_is_denied(self):
         with self.server() as port, self.connect(port, pkey=self.client_key) as connection:

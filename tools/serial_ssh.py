@@ -159,7 +159,7 @@ def use_console(channel, endpoint, peer, stop, open_console, bridge):
             def pump_uart():
                 with serial:
                     with suppress(OSError):
-                        bridge(serial, fd, cancelled)
+                        bridge(serial, fd, cancelled, endpoint.idle_timeout_minutes * 60)
 
             worker = threading.Thread(target=pump_uart)
             worker.start()

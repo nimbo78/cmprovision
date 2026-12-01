@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+root=$1
+profile=$2
+case "$profile" in station|standalone) ;; *) exit 2 ;; esac
+
+runtime="$root/usr/lib/cmprovision/serial-web"
+install -d "$runtime" "$root/usr/sbin"
+install -D -m 755 tools/serial-console.py "$root/usr/bin/cmprovision-console"
+install -m 644 -t "$runtime" tools/serial_web_broker.py tools/serial_transfer.py tools/serial_ssh.py tools/serial_binding.py
+install -m 755 -t "$runtime" tools/serial_tcp.py tools/serial_tcp_control.py
+ln -s /usr/bin/cmprovision-console "$runtime/serial-console.py"
+ln -s /usr/lib/cmprovision/serial-web/serial_tcp.py "$root/usr/sbin/cmprovision-console-tcp"
+printf '%s\n' "$profile" > "$runtime/profile"
+chmod 0644 "$runtime/profile"

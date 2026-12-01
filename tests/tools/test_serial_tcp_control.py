@@ -19,6 +19,8 @@ class SerialTcpControlTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.config = Path(directory.name) / "config.json"
+        self.binding = Path(directory.name) / "binding.json"
+        self.timeouts = Path(directory.name) / "timeouts.json"
         self.original = {
             "interface": "wlan1", "address": "192.0.2.20", "clients": ["192.0.2.10"],
             "ports": [{"port": 17701, "adapter": "by-id/huawei", "baud": 9600, "frame": "8n1"}],
@@ -26,8 +28,9 @@ class SerialTcpControlTest(unittest.TestCase):
         self.raw = json.dumps(self.original) + "\n"
         self.config.write_text(self.raw)
         self.enterContext(patch.object(control.tcp, "CONFIG", self.config))
+        self.enterContext(patch.object(control.tcp, "TIMEOUTS", self.timeouts))
         def read_fixture(path, limit):
-            if path != self.config:
+            if path not in (self.config, self.binding, self.timeouts):
                 raise FileNotFoundError(path)
             return path.read_text()
         self.enterContext(patch.object(control.tcp, "read_root_text", side_effect=read_fixture))
@@ -36,9 +39,27 @@ class SerialTcpControlTest(unittest.TestCase):
         self.enterContext(patch.object(control.tcp.cli, "inventory",
                                        return_value=[SimpleNamespace(by_id="by-id/huawei", by_path=None)]))
 
+    def test_first_binding_requires_no_port_and_preserves_service_state(self):
+        self.config.unlink()
+        pair = {"interface": "eth0", "address": "192.0.2.20"}
+        with (patch.object(control, "BINDING", self.binding),
+              patch.object(control, "management_addresses", return_value=[pair]),
+              patch.object(control, "service_state", return_value=("inactive", "disabled")),
+              patch.object(control, "systemctl") as service):
+            before = control.request({"action": "status"})
+            self.assertEqual("unset", before["binding"]["state"])
+            result = control.request({"action": "set-binding", "revision": before["revision"], "choice": pair})
+            self.assertEqual({"state": "selected", "pair": pair}, result["binding"])
+            self.assertFalse(self.config.exists())
+            with self.assertRaisesRegex(ValueError, "changed"):
+                control.request({"action": "set-binding", "revision": before["revision"], "choice": "web_only"})
+            result = control.request({"action": "set-binding", "revision": result["revision"], "choice": "web_only"})
+            self.assertEqual("web_only", result["binding"]["state"])
+            service.assert_not_called()
+
     def test_password_is_salted_and_never_reported_back_to_the_form(self):
         current = copy.deepcopy(self.original)
-        current["ports"][0].update(protocol="ssh", password="integration password")
+        current["ports"][0].update(protocol="ssh", password="integration password", idle_timeout_minutes=45)
         previous = ("inactive", "disabled")
         with (patch.object(control, "systemctl") as service,
               patch.object(control, "service_state", return_value=previous),
@@ -50,8 +71,19 @@ class SerialTcpControlTest(unittest.TestCase):
         self.assertNotIn("integration password", self.config.read_text())
         self.assertEqual(0o600, self.config.stat().st_mode & 0o777)
         self.assertTrue(result["config"]["ports"][0]["has_password"])
+        self.assertNotIn("idle_timeout_minutes", saved)
+        self.assertEqual(45, control.tcp.with_timeouts(self.config.read_text(), self.timeouts.read_text())["ports"][0]["idle_timeout_minutes"])
+        self.assertEqual(45, result["config"]["ports"][0]["idle_timeout_minutes"])
         self.assertNotIn("password_hash", json.dumps(result))
         service.assert_any_call("stop", control.UNIT)
+
+    def test_saving_without_a_timeout_preserves_the_existing_value(self):
+        stored = copy.deepcopy(self.original)
+        stored["ports"][0]["idle_timeout_minutes"] = 12
+
+        updated = control.effective_config(copy.deepcopy(self.original), json.dumps(stored))
+
+        self.assertEqual(12, updated.ports[0].idle_timeout_minutes)
 
     def test_failed_listener_restart_recovers_previous_raw_service(self):
         candidate = copy.deepcopy(self.original)

@@ -24,6 +24,7 @@ def load_tcp():
 tcp = load_tcp()
 UNIT = "cmprovision-serial-tcp.service"
 LOCK = Path("/run/cmprovision-serial-tcp-control.lock")
+BINDING = Path("/etc/default/cmprovision-console-binding.json")
 MAX_BYTES = 65536
 
 
@@ -56,15 +57,19 @@ def service_state():
     return fields["ActiveState"], fields["UnitFileState"]
 
 
-def config_text():
+def optional_text(path, limit):
     try:
-        return tcp.read_root_text(tcp.CONFIG, MAX_BYTES)
+        return tcp.read_root_text(path, limit)
     except FileNotFoundError:
         return ""
 
 
-def revision(raw, state):
-    return hashlib.sha256("\n".join((*state, raw)).encode()).hexdigest()
+def config_text():
+    return optional_text(tcp.CONFIG, MAX_BYTES)
+
+
+def revision(raw, state, selection="", timeouts=""):
+    return hashlib.sha256(json.dumps([*state, raw, selection, timeouts]).encode()).hexdigest()
 
 
 def management_addresses():
@@ -82,9 +87,51 @@ def management_addresses():
     return result
 
 
+def read_binding(raw, selection):
+    if raw:
+        config = json.loads(raw)
+        tcp.parse_config(config)
+        return {"interface": config["interface"], "address": config["address"]}
+    if not selection:
+        return None
+    value = json.loads(selection)
+    if value == "web_only":
+        return value
+    if not isinstance(value, dict) or set(value) != {"interface", "address"}:
+        raise ValueError("Invalid management binding.")
+    return tcp.binding.pair(value["interface"], value["address"])
+
+
+def binding_status(raw, selection, addresses, timeouts):
+    try:
+        pair = read_binding(raw, selection)
+    except (ValueError, KeyError, TypeError):
+        return {"state": "invalid", "pair": None, "reason": "The saved console configuration is invalid."}
+    if pair is None:
+        return {"state": "unset", "pair": None}
+    if pair == "web_only":
+        return {"state": "web_only", "pair": None}
+    if pair not in addresses:
+        return {"state": "unavailable", "pair": pair, "reason": "The saved management address is unavailable."}
+    if raw:
+        try:
+            tcp.check_management(tcp.parse_config(tcp.with_timeouts(raw, timeouts)))
+        except (ValueError, OSError, tcp.cli.Unavailable) as error:
+            return {"state": "unavailable", "pair": pair, "reason": str(error)}
+    return {"state": "selected", "pair": pair}
+
+
 def status():
     raw, state = config_text(), service_state()
-    config = json.loads(raw) if raw else None
+    selection = optional_text(BINDING, 1024)
+    timeouts = tcp.read_timeouts()
+    addresses = management_addresses()
+    binding_info = binding_status(raw, selection, addresses, timeouts)
+    try:
+        config = tcp.with_timeouts(raw, timeouts) if raw and binding_info["state"] != "invalid" else None
+    except (ValueError, KeyError, TypeError):
+        config = None
+        binding_info = {"state": "invalid", "pair": None, "reason": "The saved console configuration is invalid."}
     fingerprint = None
     if config is not None:
         tcp.parse_config(config)
@@ -93,24 +140,31 @@ def status():
         with suppress(FileNotFoundError):
             ssh = tcp.ssh_module()
             fingerprint = ssh.host_identity(tcp.read_root_text).fingerprint
-    return {"config": config, "revision": revision(raw, state), "active": state[0] == "active",
-            "enabled": state[1] in ("enabled", "enabled-runtime"), "addresses": management_addresses(),
-            "ssh_fingerprint": fingerprint}
+    return {"config": config, "revision": revision(raw, state, selection, timeouts),
+            "active": state[0] == "active" and binding_info["state"] == "selected",
+            "enabled": state[1] in ("enabled", "enabled-runtime"), "addresses": addresses,
+            "ssh_fingerprint": fingerprint, "binding": binding_info}
 
 
-def effective_config(document, raw):
+def effective_config(document, raw, timeouts=""):
     if not isinstance(document, dict) or not isinstance(document.get("ports"), list) or len(document["ports"]) > 16:
         raise ValueError("Configure up to 16 USB consoles.")
-    existing = tcp.parse_config(json.loads(raw)).ports if raw else ()
-    old_passwords = {entry.adapter: entry.password_hash for entry in existing}
-    old_ids = set(old_passwords)
+    try:
+        existing = tcp.parse_config(tcp.with_timeouts(raw, timeouts)).ports if raw else ()
+    except (ValueError, TypeError, KeyError):
+        existing = ()
+    old_ports = {entry.adapter: entry for entry in existing}
     current_ids = {name for device in tcp.cli.inventory() for name in (device.by_id, device.by_path) if name}
+    known_ids = old_ports.keys() | current_ids
     for endpoint in document["ports"]:
         if not isinstance(endpoint, dict) or "password_hash" in endpoint:
             raise ValueError("Invalid network console entry.")
         adapter = endpoint.get("adapter")
-        if not isinstance(adapter, str) or adapter not in old_ids | current_ids:
+        if not isinstance(adapter, str) or adapter not in known_ids:
             raise ValueError("Choose a connected USB adapter.")
+        previous = old_ports.get(adapter)
+        if previous is not None:
+            endpoint.setdefault("idle_timeout_minutes", previous.idle_timeout_minutes)
         password = endpoint.pop("password", "")
         keep = endpoint.pop("keep_password", False)
         if not isinstance(password, str) or type(keep) is not bool or (keep and password):
@@ -118,7 +172,7 @@ def effective_config(document, raw):
         if endpoint.get("protocol") == "ssh":
             ssh = tcp.ssh_module()
             if keep:
-                endpoint["password_hash"] = old_passwords.get(adapter, "")
+                endpoint["password_hash"] = previous.password_hash if previous is not None else ""
                 if not endpoint["password_hash"]:
                     raise ValueError("There is no saved password for this adapter.")
             if password:
@@ -158,16 +212,54 @@ def ensure_host_key(config):
                 write_atomic(ssh.HOST_KEY, candidate.read_bytes())
 
 
-def change(enabled, document, raw, previous):
+def station_documents(document, raw, timeouts):
+    # Keep the existing file readable by older packages during a station rollback.
+    legacy = {**document, "ports": [dict(port) for port in document["ports"]]}
+    requested = {}
+    for port in legacy["ports"]:
+        minutes = port.pop("idle_timeout_minutes", None)
+        if minutes is not None and minutes != tcp.DEFAULT_IDLE_TIMEOUT_MINUTES:
+            requested[port["adapter"]] = minutes
+    current = json.dumps(legacy) + "\n"
+    previous_values = {}
+    try:
+        if raw:
+            previous_values = {port["adapter"]: port["idle_timeout_minutes"]
+                               for port in tcp.with_timeouts(raw, timeouts)["ports"] if "idle_timeout_minutes" in port}
+    except (ValueError, TypeError, KeyError):
+        pass
+    entries = {}
+    if previous_values and raw != current:
+        entries[tcp.config_digest(raw)] = previous_values
+    if requested:
+        entries[tcp.config_digest(current)] = requested
+    return current, (json.dumps(entries) + "\n") if entries else ""
+
+
+def restore_file(path, contents):
+    if contents:
+        write_atomic(path, contents.encode())
+    else:
+        path.unlink(missing_ok=True)
+
+
+def change(enabled, document, raw, previous, timeouts=""):
+    current, next_timeouts = raw, timeouts
     if document is not None:
-        config = effective_config(document, raw)
+        config = effective_config(document, raw, timeouts)
         if enabled:
             tcp.check_management(config)
         ensure_host_key(config)
-    changed = document is not None and (not raw or document != json.loads(raw))
-    if changed:
-        write_atomic(tcp.CONFIG, (json.dumps(document) + "\n").encode())
+        if tcp.profile() == "station":
+            current, next_timeouts = station_documents(document, raw, timeouts)
+        else:
+            current = json.dumps(document) + "\n"
+    changed = (current, next_timeouts) != (raw, timeouts)
     try:
+        if next_timeouts != timeouts:
+            restore_file(tcp.TIMEOUTS, next_timeouts)
+        if current != raw:
+            write_atomic(tcp.CONFIG, current.encode())
         if enabled:
             systemctl("enable", UNIT)
             systemctl("restart" if changed and previous[0] == "active" else "start", UNIT)
@@ -177,11 +269,10 @@ def change(enabled, document, raw, previous):
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         try:
             systemctl("stop", UNIT)
-            if changed:
-                if raw:
-                    write_atomic(tcp.CONFIG, raw.encode())
-                else:
-                    tcp.CONFIG.unlink(missing_ok=True)
+            if current != raw:
+                restore_file(tcp.CONFIG, raw)
+            if next_timeouts != timeouts:
+                restore_file(tcp.TIMEOUTS, timeouts)
             if previous[1] == "enabled-runtime":
                 systemctl("disable", UNIT)
                 systemctl("enable", "--runtime", UNIT)
@@ -202,14 +293,23 @@ def request(value):
     if action == "status" and value.keys() == {"action"}:
         return status()
     raw, previous = config_text(), service_state()
-    if value.get("revision") != revision(raw, previous):
+    selection = optional_text(BINDING, 1024)
+    timeouts = tcp.read_timeouts()
+    if value.get("revision") != revision(raw, previous, selection, timeouts):
         raise ValueError("Console settings changed. Reload the page before saving.")
     if action == "disable" and value.keys() == {"action", "revision"}:
         change(False, None, raw, previous)
     elif action == "save" and value.keys() == {"action", "revision", "enabled", "config"}:
         if type(value["enabled"]) is not bool or not isinstance(value["config"], dict):
             raise ValueError("Invalid network console request.")
-        change(value["enabled"], value["config"], raw, previous)
+        change(value["enabled"], value["config"], raw, previous, timeouts)
+    elif action == "set-binding" and value.keys() == {"action", "revision", "choice"}:
+        if raw:
+            raise ValueError("Change the binding in the existing remote console settings.")
+        choice = value["choice"]
+        if choice != "web_only" and choice not in management_addresses():
+            raise ValueError("Choose an available management address.")
+        write_atomic(BINDING, (json.dumps(choice) + "\n").encode())
     else:
         raise ValueError("Invalid network console request.")
     return status()
