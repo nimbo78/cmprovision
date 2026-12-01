@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\NetworkStatus;
 use App\Services\SerialTcpControl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -30,7 +31,47 @@ class SerialTcpSettingsTest extends TestCase
     {
         $this->mock(SerialTcpControl::class)->shouldNotReceive('request');
         $this->actingAs($this->account(false))->post('/console/remote-access', $this->form())->assertForbidden();
+        $this->post('/console/remote-access/binding', ['revision' => str_repeat('a', 64), 'choice' => 'web_only'])
+            ->assertForbidden();
         $this->actingAs($this->account(true))->get('/console/remote-access')->assertRedirect(route('password.confirm'));
+    }
+
+    public function test_first_console_visit_offers_binding_until_web_only_is_saved(): void
+    {
+        $network = $this->mock(NetworkStatus::class);
+        $network->shouldReceive('read')->once()->andReturn(null);
+        $network->shouldReceive('current')->andReturn(null);
+        $revision = str_repeat('a', 64);
+        $result = ['revision' => $revision, 'addresses' => [['address' => '192.0.2.20', 'interface' => 'wlan1']]];
+        $control = $this->mock(SerialTcpControl::class);
+        $control->shouldReceive('request')->once()->with(['action' => 'status'])
+            ->andReturn(['ok' => true, 'result' => $result + ['binding' => ['state' => 'unset', 'pair' => null]]]);
+        $control->shouldReceive('request')->once()->with(['action' => 'set-binding', 'revision' => $revision, 'choice' => 'web_only'])
+            ->andReturn(['ok' => true]);
+        $control->shouldReceive('request')->once()->with(['action' => 'status'])
+            ->andReturn(['ok' => true, 'result' => $result + ['binding' => ['state' => 'web_only', 'pair' => null]]]);
+
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()]);
+        $this->get('/console')->assertOk()->assertSee('Use web terminal only')->assertSee('wlan1|192.0.2.20');
+        $this->post('/console/remote-access/binding', ['revision' => $revision, 'choice' => 'web_only', 'return_to' => 'console'])
+            ->assertRedirect(route('serial-console.index'));
+        $this->get('/console')->assertOk()->assertDontSee('Use web terminal only');
+    }
+
+    public function test_first_console_visit_skips_setup_for_one_unambiguous_management_uplink(): void
+    {
+        $network = $this->mock(NetworkStatus::class);
+        $network->shouldReceive('current')->andReturn(null);
+        $network->shouldReceive('read')->once()->andReturn([
+            'uplink' => ['name' => 'wlan1'], 'backups' => [], 'preferred_down' => null,
+        ]);
+        $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()->with(['action' => 'status'])
+            ->andReturn(['ok' => true, 'result' => [
+                'binding' => ['state' => 'unset', 'pair' => null],
+                'addresses' => [['address' => '192.0.2.20', 'interface' => 'wlan1']],
+            ]]);
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
+            ->get('/console')->assertOk()->assertDontSee('Use web terminal only');
     }
 
     public function test_manager_saves_and_disables_without_flashing_ssh_passwords(): void
@@ -52,6 +93,37 @@ class SerialTcpSettingsTest extends TestCase
             ->assertRedirect()->assertSessionHas('status');
     }
 
+    public function test_manager_can_save_different_idle_timeouts_for_ssh_and_raw_ports(): void
+    {
+        $form = $this->form();
+        $form['ports'][0]['idle_timeout_minutes'] = '12';
+        $form['ports'][] = [
+            'adapter' => 'by-id/raw', 'port' => '17702', 'baud' => '9600', 'frame' => '8n1',
+            'protocol' => 'raw', 'idle_timeout_minutes' => '45',
+        ];
+        $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()->withArgs(function (array $input) {
+            $ports = $input['config']['ports'];
+
+            return array_column($ports, 'protocol') === ['ssh', 'raw']
+                && array_column($ports, 'idle_timeout_minutes') === [12, 45];
+        })->andReturn(['ok' => true]);
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
+            ->post('/console/remote-access', $form)->assertRedirect()->assertSessionHas('status');
+    }
+
+    public function test_idle_timeout_must_be_a_positive_whole_number_of_minutes(): void
+    {
+        $this->mock(SerialTcpControl::class)->shouldNotReceive('request');
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()]);
+        foreach (['0', '-1', '1.5', ''] as $invalid) {
+            $form = $this->form();
+            $form['ports'][0]['idle_timeout_minutes'] = $invalid;
+
+            $this->post('/console/remote-access', $form)->assertRedirect()
+                ->assertSessionHasErrors(['ports.0.idle_timeout_minutes'])->assertSessionMissing('_old_input');
+        }
+    }
+
     public function test_status_page_keeps_existing_raw_adapters_editable(): void
     {
         $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()->with(['action' => 'status'])->andReturn([
@@ -61,6 +133,7 @@ class SerialTcpSettingsTest extends TestCase
                         'frame' => '8n1', 'has_password' => false]]]],
         ]);
         $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
-            ->get('/console/remote-access')->assertOk()->assertSee('192.0.2.20:17701')->assertSee('Disable access');
+            ->get('/console/remote-access')->assertOk()->assertSee('192.0.2.20:17701')->assertSee('Disable access')
+            ->assertSee('Idle timeout (min)');
     }
 }

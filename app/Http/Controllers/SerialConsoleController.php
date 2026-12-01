@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Services\SerialConsoleBinding;
 use App\Services\SerialConsoleBroker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,9 +18,11 @@ class SerialConsoleController extends Controller
     private const PORT = ['required', 'string', 'regex:~\Aby-(?:path|id)/(?!\.{1,2}\z)[\x20-\x2e\x30-\x7e]{1,255}\z~'];
     private const SEQUENCE = 'required|integer:strict|min:1|max:2147483647';
 
-    public function index()
+    public function index(Request $request, SerialConsoleBinding $binding)
     {
-        return response()->view('serial-console')->header('Cache-Control', 'no-store, private')
+        $status = $request->user()->can('manage-serial-console') ? $binding->status() : ['ok' => false];
+        return response()->view('serial-console', ['consoleNetwork' => $status['ok'] ? $status['result'] : null])
+            ->header('Cache-Control', 'no-store, private')
             ->header('X-Frame-Options', 'DENY')->header('Referrer-Policy', 'same-origin');
     }
 

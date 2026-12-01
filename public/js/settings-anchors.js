@@ -29,6 +29,7 @@
         'station-power': 'system',
         'station-setup': 'system',
         'station-access': 'system',
+        'remote-console': 'system',
         'time': 'system',
         'storage': 'system',
         'wifi': 'network',

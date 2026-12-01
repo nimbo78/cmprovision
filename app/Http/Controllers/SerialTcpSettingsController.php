@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\SerialConsoleBinding;
 use App\Services\SerialConsoleBroker;
 use App\Services\SerialTcpControl;
 use Illuminate\Http\Request;
@@ -10,9 +11,9 @@ use Illuminate\Support\Facades\Validator;
 
 class SerialTcpSettingsController extends Controller
 {
-    public function show(SerialTcpControl $control, SerialConsoleBroker $broker)
+    public function show(SerialConsoleBinding $binding, SerialConsoleBroker $broker)
     {
-        $status = $control->request(['action' => 'status']);
+        $status = $binding->status();
         $inventory = $broker->ports();
         return response()->view('serial-tcp-settings', [
             'status' => $status,
@@ -20,20 +21,41 @@ class SerialTcpSettingsController extends Controller
         ])->header('Cache-Control', 'no-store, private')->header('X-Frame-Options', 'DENY');
     }
 
-    public function save(Request $request, SerialTcpControl $control)
+    public function binding(Request $request, SerialTcpControl $control)
+    {
+        $form = $request->validate([
+            'revision' => 'required|regex:/\A[a-f0-9]{64}\z/',
+            'choice' => ['required', 'regex:/\A(?:web_only|[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\|[0-9.]{7,15})\z/'],
+            'return_to' => 'nullable|in:console',
+        ]);
+        $choice = $form['choice'];
+        if ($choice !== 'web_only') {
+            [$interface, $address] = explode('|', $choice, 2);
+            $choice = compact('interface', 'address');
+        }
+        $result = $control->request(['action' => 'set-binding', 'revision' => $form['revision'], 'choice' => $choice]);
+        $redirect = redirect()->route(($form['return_to'] ?? '') === 'console'
+            ? 'serial-console.index' : 'serial-console.remote-access');
+        return $result['ok'] ? $redirect->with('status', 'Console access preference saved.')
+            : $redirect->withErrors(['console' => $result['error'] ?? 'Could not save the management address.']);
+    }
+
+    public function save(Request $request, SerialTcpControl $control, SerialConsoleBinding $binding)
     {
         $validator = Validator::make($request->post(), [
             'revision' => 'required|regex:/\A[a-f0-9]{64}\z/',
             'enabled' => 'sometimes|boolean',
             'bind' => ['required', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\|[0-9.]{7,15}\z/'],
+            'inherited' => 'sometimes|boolean',
             'clients' => 'required|string|max:640',
             'ports' => 'required|list|min:1|max:16',
-            'ports.*' => 'required|array:adapter,port,baud,frame,protocol,keys,password,keep_password',
+            'ports.*' => 'required|array:adapter,port,baud,frame,protocol,idle_timeout_minutes,keys,password,keep_password',
             'ports.*.adapter' => 'required|string|max:263',
             'ports.*.port' => 'required|integer|min:1024|max:65535|distinct',
             'ports.*.baud' => 'required|integer|in:9600,19200,38400,57600,115200',
             'ports.*.frame' => 'required|in:8n1,8n2,7e1,8e1,7o1,8o1',
             'ports.*.protocol' => 'required|in:raw,ssh',
+            'ports.*.idle_timeout_minutes' => 'sometimes|required|integer|min:1',
             'ports.*.keys' => 'nullable|string|max:8192',
             'ports.*.password' => 'nullable|string|min:12|max:128',
             'ports.*.keep_password' => 'sometimes|boolean',
@@ -43,12 +65,23 @@ class SerialTcpSettingsController extends Controller
         }
         $form = $validator->validated();
         [$interface, $address] = explode('|', $form['bind']);
+        if (!empty($form['inherited'])) {
+            $status = $binding->status();
+            if (($status['result']['binding']['source'] ?? null) !== 'cmprovision'
+                    || $status['result']['binding']['pair'] !== compact('interface', 'address')) {
+                return redirect()->route('serial-console.remote-access')
+                    ->withErrors(['console' => 'The management uplink changed. Choose the address again.']);
+            }
+        }
         $ports = [];
         foreach ($form['ports'] as $entry) {
             $endpoint = [
                 'adapter' => $entry['adapter'], 'port' => (int) $entry['port'], 'baud' => (int) $entry['baud'],
                 'frame' => $entry['frame'], 'protocol' => $entry['protocol'],
             ];
+            if (isset($entry['idle_timeout_minutes'])) {
+                $endpoint['idle_timeout_minutes'] = (int) $entry['idle_timeout_minutes'];
+            }
             if ($entry['protocol'] === 'ssh') {
                 $endpoint += ['ssh_keys' => preg_split('/\R/', trim($entry['keys'] ?? ''), -1, PREG_SPLIT_NO_EMPTY),
                     'password' => $entry['password'] ?? '', 'keep_password' => (bool) ($entry['keep_password'] ?? false)];

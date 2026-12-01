@@ -5,6 +5,9 @@
     <x-slot name="help">
         Changes are temporary until confirmed. If access is lost, the provisioner restores the previous profile automatically.
         The interface carrying the provisioning network is protected and cannot be edited here.
+        @can('manage-serial-console')
+            <a class="text-link" href="{{ route('serial-console.remote-access') }}">Remote console access</a>
+        @endcan
     </x-slot>
     @endif
     @if ($notice)

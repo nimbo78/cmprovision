@@ -82,6 +82,7 @@ Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'ca
     ->controller(\App\Http\Controllers\SerialTcpSettingsController::class)->group(function () {
         Route::get('/', 'show');
         Route::post('/', 'save')->name('.save')->middleware('throttle:10,1');
+        Route::post('binding', 'binding')->name('.binding')->middleware('throttle:10,1');
         Route::post('disable', 'disable')->name('.disable')->middleware('throttle:10,1');
     });
 Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified'])->get('/reprovision', \App\Http\Livewire\ReprovisionPage::class)->name('reprovision');
