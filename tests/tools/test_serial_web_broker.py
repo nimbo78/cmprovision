@@ -407,6 +407,30 @@ class BrokerTest(unittest.TestCase):
         self.ports[:] = [replace(self.line, generation="5")]
         self.assertIsNone(self.request("ports")["ports"][0]["seen_at"])
 
+    def test_last_seen_pairs_serial_with_the_device_that_returned_it(self):
+        lease = self.open()["session"]
+        self.until(lease, "connected")
+        os.write(self.master, b"\r\n<switch-test>")
+        for _ in range(100):
+            if self.request("poll", session=lease, cursor=0)["ready"]:
+                break
+            time.sleep(.01)
+        command = b"display device elabel brief\r"
+        self.assertTrue(self.request("write", session=lease, seq=1,
+                                     data=base64.b64encode(command).decode())["ok"])
+        self.assertEqual(self.read_peer(len(command)), command)
+        os.write(self.master, command + b"\nEquipment SN(ESN): 4E23TEST8387\r\n<switch-test>")
+        for _ in range(100):
+            port, = self.request("ports")["ports"]
+            if port.get("device_serial"):
+                break
+            time.sleep(.01)
+        self.assertEqual((port["hostname"], port.get("device_serial")), ("switch-test", "4E23TEST8387"))
+        self.request("close", session=lease)
+        self.assertEqual(self.request("ports")["ports"][0]["device_serial"], "4E23TEST8387")
+        self.ports[:] = [replace(self.line, generation="5")]
+        self.assertIsNone(self.request("ports")["ports"][0]["device_serial"])
+
     def test_audit_correlates_hardware_transitions_without_session_or_terminal_data(self):
         with self.assertLogs("cmprovision.serial", level="INFO") as log:
             key = self.open()["session"]

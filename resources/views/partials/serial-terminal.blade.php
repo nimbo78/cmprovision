@@ -77,6 +77,7 @@
                             <dt>USB connection</dt><dd id="sc-connection"></dd>
                             <dt>Stable port</dt><dd><code id="sc-path"></code></dd>
                             <dt>Observed hostname</dt><dd id="sc-hostname"></dd>
+                            <dt>Device serial</dt><dd><span id="sc-device-serial"></span> <button type="button" id="sc-read-serial" class="cmp-btn cmp-btn-secondary" hidden>Read serial number</button></dd>
                             <dt>Platform</dt><dd><span id="sc-platform"></span> <button type="button" id="sc-version" class="cmp-btn cmp-btn-secondary" hidden>Read version</button></dd>
                         </dl>
                         <form id="sc-form" class="sc-settings">

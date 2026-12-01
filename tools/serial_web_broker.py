@@ -215,7 +215,8 @@ class Lease:
             self.observations = self.engine.prompt_observations
             self.hostname = self.engine.hostname
             self.seen_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-            self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame)
+            self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame,
+                                self.engine.device_serial)
         self.platform = self.engine.platform
 
     def settings(self, fd):
@@ -465,11 +466,13 @@ class Lease:
             self.cursor = cursor
         data = self.rx[:32768]
         return dict(state=self.state, message=self.message, hostname=self.hostname, seen_at=self.seen_at,
+                    device_serial=self.engine.device_serial if self.engine else None,
                     platform=self.platform, baud=self.baud, frame=self.frame,
                     ready=bool(self.engine and self.engine.ready and self.state == "connected"),
                     smart_ready=bool(self.engine and self.engine.smart_ready and self.state == "connected"),
                     final_progress=self.final_progress,
                     version_command=self.engine.version_command if self.engine else None,
+                    serial_command=self.engine.serial_command if self.engine else None,
                     transfer=self.engine.snapshot() if self.engine else None,
                     next_cursor=cursor + len(data), data=base64.b64encode(data).decode("ascii"))
 
@@ -594,7 +597,7 @@ class Broker:
         with self.observed_lock:
             previous = self.observed.get(generation(line))
             if previous:
-                return previous[2:]
+                return previous[3:]
         if line.by_id:
             with suppress(OSError, ValueError, cli.Unavailable):
                 cli.private_directory(cli.CACHE)
@@ -606,16 +609,16 @@ class Broker:
                         return baud, frame
         return 9600, "8n1"
 
-    def observe(self, line, host, seen, baud, frame):
+    def observe(self, line, host, seen, baud, frame, device_serial=None):
         with self.observed_lock:
             gen = generation(line)
             previous = self.observed.pop(gen, None)
             if host is None and previous:
-                host, seen = previous[:2]
-            self.observed[gen] = host, seen, baud, frame
+                host, seen, device_serial = previous[:3]
+            self.observed[gen] = host, seen, device_serial, baud, frame
             if len(self.observed) > 128:
                 del self.observed[next(iter(self.observed))]
-            if line.by_id and (not previous or previous[2:] != (baud, frame)):
+            if line.by_id and (not previous or previous[3:] != (baud, frame)):
                 with suppress(OSError, cli.Unavailable):
                     cli.write_cache_entry(cli.CACHE, self.hint_key(line), {"baud": baud, "frame": frame})
 
@@ -642,9 +645,10 @@ class Broker:
                     with lease.lock:
                         occupied |= not lease.released.is_set()
             with self.observed_lock:
-                host, seen = self.observed.get(gen, (None, None))[:2]
+                host, seen, device_serial = self.observed.get(gen, (None, None, None))[:3]
             ports.append(dict(id=port, generation=gen, wake_scope=self.wake_scope if line.by_id else gen, usb=Path(line.usb_path).name,
-                              driver=line.driver, busy=occupied or self.busy(line), hostname=host, seen_at=seen))
+                              driver=line.driver, busy=occupied or self.busy(line), hostname=host, seen_at=seen,
+                              device_serial=device_serial))
         return {"ports": ports}
 
     def open(self, owner, body):

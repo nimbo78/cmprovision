@@ -179,6 +179,8 @@
     const request = consoleRequest(root.dataset.base, document.querySelector('meta[name=csrf-token]').content);
     const session = new SerialSession(request, bytes => terminal().write(bytes));
     const stateLabels = { connected: 'Connected', detecting: 'Detecting', listening: 'Listening', waiting: 'Waiting for data', busy: 'In use', available: 'Available' };
+    const versionCommands = ['show version', 'display version'];
+    const serialCommands = ['show version', 'display device elabel brief', 'display esn'];
     const settings = new Map();
     let ports = [], selected = null, snapshot = null, pane = 'terminal', portListKey;
     let screen, pollTimer, inventoryTimer, inventoryRun = 0, revision = 0, suspended = false, authExpired = false;
@@ -204,6 +206,10 @@
         return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
     };
     const usb = p => [p.usb ? 'USB ' + p.usb : p.id, p.driver].filter(Boolean).join(' · ');
+    const lastSeen = p => {
+        const device = [p.hostname, p.device_serial && 'S/N ' + p.device_serial].filter(Boolean).join(' · ');
+        return [device, stamp(p.seen_at)].filter(Boolean).join(' · last seen ');
+    };
     const portName = p => (p.id === selected && snapshot?.hostname) || p.label ||
         (p.id === selected && session.active ? '' : p.hostname) || usb(p);
     const lineSettings = () => settings.get(selected) || { baud: 'auto', frame: '8n1' };
@@ -307,7 +313,7 @@
     }
 
     function listPorts() {
-        const key = JSON.stringify(ports.map(p => [p.id, p.generation, p.label, p.hostname, p.seen_at, usb(p), state(p), p.id === selected, portName(p)]));
+        const key = JSON.stringify(ports.map(p => [p.id, p.generation, p.label, lastSeen(p), usb(p), state(p), p.id === selected, portName(p)]));
         if (portListKey === key) return;
         portListKey = key;
         const focusId = document.activeElement?.dataset.port;
@@ -325,7 +331,7 @@
             const status = document.createElement('span');
             status.className = 'sc-status'; status.dataset.state = state(p); status.textContent = stateLabels[state(p)] || 'Unavailable';
             const seen = document.createElement('small');
-            seen.textContent = p.hostname ? [p.hostname, stamp(p.seen_at)].filter(Boolean).join(' · last seen ') : 'Hostname unknown';
+            seen.textContent = lastSeen(p) || 'Hostname unknown';
             b.append(name, meta, status, seen);
             item.append(b); el('list').append(item);
             if (focusId === p.id) b.focus();
@@ -342,7 +348,7 @@
         const status = state(p), available = status === 'available' && !authExpired && Boolean(window.Terminal);
         const waiting = status === 'waiting';
         put('target', portName(p));
-        const past = p.hostname && !snapshot?.hostname ? ' · ' + p.hostname + ' last seen ' + stamp(p.seen_at) : '';
+        const past = p.hostname && !snapshot?.hostname ? ' · ' + lastSeen(p) : '';
         put('meta', usb(p) + past);
         put('badge', stateLabels[status] || status);
         el('badge').dataset.state = status;
@@ -365,8 +371,10 @@
         const observedAt = stamp(snapshot?.hostname ? snapshot.seen_at : p.seen_at);
         put('connection', usb(p)); put('path', p.id);
         put('hostname', observed ? observed + (snapshot?.hostname ? ' · prompt received' : ' · last seen') + ' ' + observedAt : 'Unknown');
+        put('device-serial', (snapshot?.hostname ? snapshot.device_serial : p.device_serial) || 'Unknown');
         put('platform', snapshot?.platform || 'Unknown');
-        show('version', manualAllowed() && !working && ['show version', 'display version'].includes(snapshot?.version_command));
+        show('version', manualAllowed() && !working && versionCommands.includes(snapshot?.version_command));
+        show('read-serial', manualAllowed() && !working && serialCommands.includes(snapshot?.serial_command));
         const settings = lineSettings();
         const baud = snapshot?.baud || settings.baud;
         put('settings-summary', baud === 'auto' ? 'Baud & format · Auto' : baud + ' baud · ' + String(snapshot?.frame || settings.frame).toUpperCase());
@@ -611,12 +619,13 @@
         reset().then(inventory); put('message', 'Session disconnected.');
     };
     el('redetect').onclick = () => reconnect(true);
-    el('version').onclick = () => {
-        const command = snapshot?.version_command;
-        if (!manualAllowed() || !['show version', 'display version'].includes(command)) return;
+    function readDevice(command, allowed) {
+        if (!manualAllowed() || working || !allowed.includes(command)) return;
         pane = 'terminal'; render(); terminal().focus();
         handle(() => session.write(command + '\r'));
-    };
+    }
+    el('version').onclick = () => readDevice(snapshot?.version_command, versionCommands);
+    el('read-serial').onclick = () => readDevice(snapshot?.serial_command, serialCommands);
     el('baud').onchange = () => { el('frame').disabled = el('baud').value === 'auto'; };
     el('form').onsubmit = event => {
         event.preventDefault();

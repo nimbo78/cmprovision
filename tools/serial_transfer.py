@@ -31,6 +31,14 @@ IOS_VERSION_NOTICE = "A summary of U.S. laws governing Cisco cryptographic produ
 IOS_VERSION_URLS = ("http://www.cisco.com/wwl/export/crypto/tool/stqrg.html",
                     "https://www.cisco.com/wwl/export/crypto/tool/stqrg.html")
 HUAWEI_VERSION_HEADING = "S5735I-S8U4XN-V2 version information:"
+VERSION_QUERIES = {"ios": "show version", "huawei": "display version"}
+HUAWEI_ELABEL = "display device elabel brief"
+HUAWEI_ESN = "display esn"
+SERIAL_FIELDS = {
+    "show version": r"System serial number",
+    HUAWEI_ELABEL: r"Equipment SN\(ESN\)",
+    HUAWEI_ESN: r"ESN(?: of slot [0-9/]+)?",
+}
 
 
 @dataclass(frozen=True)
@@ -139,6 +147,15 @@ def has_control(line):
     return any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for ch in line)
 
 
+def serial_number(command, output):
+    field = SERIAL_FIELDS.get(command)
+    if not field or re.search(r"^[ \t]*(?:%|(?:Error|Password|Username|Login)\s*:)", output, re.I | re.M):
+        return None
+    pattern = rf"^[ \t]*{field}[ \t]*:[ \t]*([A-Z0-9][A-Z0-9-]{{4,63}})[ \t]*$"
+    numbers = {number.upper() for number in re.findall(pattern, output, re.I | re.M)}
+    return numbers.pop() if len(numbers) == 1 else None
+
+
 class FileRows:
     """Retain one text buffer and two integers per executable line."""
 
@@ -239,12 +256,12 @@ def looks_interactive(line):
 
 class ConsoleProtocol:
     def __init__(self):
-        self.hostname = self.platform = self._prompt = None
+        self.hostname = self.platform = self.device_serial = self._prompt = None
         self.prompt_observations = 0
         self._counted_line = False
-        self._context = self._version_context = None
-        self._version_typed = None
-        self._version_seen = False
+        self._context = self._query_context = self._query_command = None
+        self._query_candidates = ()
+        self._query_position = 0
         self._manual_rx = bytearray()
         self._manual_input = False
         self._hw_anchor = None
@@ -266,9 +283,15 @@ class ConsoleProtocol:
 
     @property
     def version_command(self):
-        if self.ready:
-            return "display version" if self._prompt.family == "huawei" else "show version"
-        return None
+        return VERSION_QUERIES[self._prompt.family] if self.ready else None
+
+    @property
+    def serial_command(self):
+        if not self.ready:
+            return None
+        if self._prompt.family == "ios":
+            return VERSION_QUERIES["ios"]
+        return HUAWEI_ESN if " · VRP " in (self.platform or "") else HUAWEI_ELABEL
 
     def _owns(self):
         return self._stage not in (None, "review", "done", "stopped")
@@ -331,7 +354,8 @@ class ConsoleProtocol:
 
     def transport_lost(self, reason):
         self._lost = True
-        self._prompt = self.platform = self._version_context = None
+        self._prompt = self.platform = self._query_context = self._query_command = None
+        self._query_candidates = ()
         self._hw_anchor = None
         self._manual_rx.clear()
         if self._stage is not None:
@@ -340,28 +364,35 @@ class ConsoleProtocol:
     def manual(self, data):
         if self._lost or self._owns():
             raise ValueError("Manual input is unavailable.")
-        # Compare only the read-version command. Never accumulate arbitrary
-        # typed text (which could be a password).
+        # Match only known read commands as bytes arrive. Keep no typed text.
         if self.ready:
-            self._version_context = self._prompt
-            self._version_typed = self.version_command.encode()
-            self._version_seen = False
+            self._query_context = self._prompt
+            queries = (self.version_command,)
+            if self._prompt.family == "huawei":
+                queries += (HUAWEI_ELABEL, HUAWEI_ESN)
+            self._query_candidates = tuple(command.encode() for command in queries)
+            self._query_position = 0
+            self._query_command = None
             self._manual_rx.clear()
         self._manual_input = True
-        if self._version_typed is not None:
+        if self._query_candidates:
             for position, byte in enumerate(data.lower()):
-                if not self._version_typed and byte in (10, 13):
-                    self.platform = None
-                    self._version_seen = data[position:] in (b"\r", b"\n", b"\r\n")
-                    self._version_typed = None
+                offset = self._query_position
+                if byte in (10, 13):
+                    command = next((candidate.decode() for candidate in self._query_candidates if len(candidate) == offset), None)
+                    if command == VERSION_QUERIES[self._query_context.family]:
+                        self.platform = None
+                    if data[position:] in (b"\r", b"\n", b"\r\n"):
+                        self._query_command = command
+                    self._query_candidates = ()
                     break
-                if not self._version_typed or byte != self._version_typed[0]:
-                    self._version_context = self._version_typed = None
-                    self._version_seen = False
+                self._query_candidates = tuple(candidate for candidate in self._query_candidates
+                                               if offset < len(candidate) and candidate[offset] == byte)
+                if not self._query_candidates:
                     break
-                self._version_typed = self._version_typed[1:]
-        elif self._version_seen and data != b" ":
-            self._version_seen = False
+                self._query_position += 1
+        elif self._query_command and data != b" ":
+            self._query_command = None
         self._prompt = None
 
     def _observe_manual(self):
@@ -370,37 +401,40 @@ class ConsoleProtocol:
         if self._manual_input and len(lines) == 1:
             return
         identity_changed = False
-        if self._hw_anchor or self._stage == "review":
+        if self._hw_anchor or self.device_serial or self._stage == "review":
             for line in lines:
                 candidate = parse_prompt(line.rstrip(" "), self._hw_anchor)
                 if ((candidate and (candidate.host != self.hostname or
                                     (candidate.family == "huawei") != bool(self._hw_anchor)))
                     or re.fullmatch(r"(?:[\w.-]+\s+login|login|username|password):\s*|\[[~*].+\]", line, re.I)):
                     identity_changed = True
-                    self.platform = None
-                    self._version_seen = False
+                    self.platform = self.device_serial = None
+                    self._query_command = None
                     break
         p = parse_prompt(tail, self._hw_anchor)
         if p and p.family == "ios" and p.host == self._linux_host:
             p = None
         if p:
             if p.host != self.hostname or (p.family == "huawei") != bool(self._hw_anchor):
-                self.platform = None
+                self.platform = self.device_serial = None
             self.hostname = p.host
             self._linux_host = None
             self._hw_anchor = p.host if p.family == "huawei" else None
             self._manual_input = False
-            if self._version_seen and p == self._version_context:
-                cmd = "display version" if p.family == "huawei" else "show version"
-                if lines[0].strip().lower() == cmd:
-                    self.platform = version_label("\n".join(lines[1:-1]), p.family)
-            self._version_context = self._version_typed = None
-            self._version_seen = False
+            command = self._query_command
+            if command and p == self._query_context and lines[0].strip().lower() == command:
+                output = "\n".join(lines[1:-1])
+                if command == VERSION_QUERIES[p.family]:
+                    self.platform = version_label(output, p.family)
+                self.device_serial = serial_number(command, output) or self.device_serial
+            self._query_context = self._query_command = None
+            self._query_candidates = ()
             self._note_prompt(tail)
         else:
             linux = re.fullmatch(rf"({IOS_NAME}) login:", tail) or re.fullmatch(rf"[\w.-]+@({IOS_NAME}):[^\r\n]*[$#]", tail)
             if linux:
-                self.hostname, self.platform, self._hw_anchor = linux[1], None, None
+                self.hostname = linux[1]
+                self.platform = self.device_serial = self._hw_anchor = None
                 self._linux_host = linux[1]
                 self._note_prompt(tail)
         if self._stage == "review":
@@ -424,7 +458,7 @@ class ConsoleProtocol:
             self._prompt = None
             self._manual_rx.extend(data)
             if len(self._manual_rx) > MAX_REPLY:
-                self._version_seen = False
+                self._query_command = None
                 # Preserve only complete received lines after truncation.
                 tail = self._manual_rx[-MAX_REPLY:]
                 self._manual_rx[:] = b"\x00" + tail
@@ -613,7 +647,7 @@ class ConsoleProtocol:
             self._note_prompt(tail)
             old_platform = self.platform
             if after.host != self.hostname:
-                self.platform = None
+                self.platform = self.device_serial = None
             self._prompt = self._context = after
             self.hostname = after.host
             self._hw_anchor = after.host if family == "huawei" else None
