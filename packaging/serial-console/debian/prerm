@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop cmprovision-console-https.service cmprovision-console-web.service \
+        cmprovision-console-control.socket cmprovision-serial-tcp.service \
+        cmprovision-serial-web.socket cmprovision-serial-web.service
+fi

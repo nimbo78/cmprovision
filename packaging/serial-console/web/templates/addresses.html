@@ -1,0 +1,8 @@
+<select class="cmp-field" name="{{ address_field|default('choice') }}">
+    {% if network.addresses|length != 1 %}<option value="">Choose an address</option>{% endif %}
+    {% for candidate in network.addresses %}
+        <option value="{{ candidate.interface }}|{{ candidate.address }}" {% if candidate == pair %}selected{% endif %}>
+            {{ candidate.interface }} · {{ candidate.address }}
+        </option>
+    {% endfor %}
+</select>

@@ -242,6 +242,7 @@ esac
 # Refresh active readers after debhelper has restarted their consumers, without starting an unused display.
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke try-restart cmprovision-wallboard-data.service || true
+    deb-systemd-invoke try-restart cmprovision-serial-web.service || true
     deb-systemd-invoke try-restart cmprovision-serial-tcp.service || true
 fi
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ session.csrf }}">
+    <title>{% block title %}Serial console{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm/xterm.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/standalone.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/serial-console.css') }}">
+</head>
+<body>
+    <header class="console-header">
+        <a href="{{ url_for('console') }}">cmprovision · Console</a>
+        {% if g.user %}
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <button class="cmp-btn cmp-btn-secondary">Sign out</button>
+            </form>
+        {% endif %}
+    </header>
+    <main>{% block body %}{% endblock %}</main>
+</body>
+</html>

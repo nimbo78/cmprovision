@@ -1,0 +1,12 @@
+[Unit]
+Description=cmprovision standalone console settings request
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision-console/admin.py control
+StandardInput=socket
+StandardOutput=socket
+RuntimeMaxSec=110s
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077

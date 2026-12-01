@@ -1,0 +1,25 @@
+[Unit]
+Description=cmprovision local HTTPS console panel
+Requires=cmprovision-serial-web.socket cmprovision-console-control.socket
+After=cmprovision-serial-web.socket cmprovision-console-control.socket
+
+[Service]
+Type=exec
+User=cmconsole-web
+Group=cmconsole-web
+StateDirectory=cmprovision-console-web
+StateDirectoryMode=0700
+WorkingDirectory=/usr/lib/cmprovision-console/web
+ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --timeout 120 --bind 127.0.0.1:8443 --certfile /etc/cmprovision-console/tls/cert.pem --keyfile /etc/cmprovision-console/tls/key.pem --forwarded-allow-ips= app:create_app()
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

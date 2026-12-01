@@ -1,11 +1,13 @@
 #!/usr/bin/python3 -I
-"""Opt-in raw TCP access to selected USB console cables on a management interface."""
+"""Opt-in network access to selected USB console cables on a management interface."""
 import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import fcntl
+from functools import cache
+import hashlib
 import importlib.util
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
 import json
 import logging
 import os
@@ -23,25 +25,30 @@ import time
 
 
 CONFIG = Path("/etc/default/cmprovision-serial-tcp.json")
+TIMEOUTS = Path("/etc/default/cmprovision-console-timeouts.json")
 STAND_INTERFACE = Path("/etc/default/cmprovision-stand-interface")
 RESCUE_STATUS = Path("/run/cmprovision/rescue-wifi.json")
-STAND_AND_RESCUE = (IPv4Network("172.20.0.0/16"), IPv4Network("192.168.240.0/24"))
-IFNAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}")
+PROFILE = Path("/usr/lib/cmprovision/serial-web/profile")
 BUFFER_LIMIT = 64 * 1024
-IDLE_SECONDS = 15 * 60
+DEFAULT_IDLE_TIMEOUT_MINUTES = 30
 EOF_QUIET_SECONDS = 2
 EOF_MAX_SECONDS = 30
 POLL_MILLISECONDS = 500
 NETWORK_CHECK_SECONDS = 2
 LOG = logging.getLogger("cmprovision-serial-tcp")
 
-# Isolated Python only loads the same root-installed USB inventory and lease as the web broker.
-spec = importlib.util.spec_from_file_location(
-    "cmprovision_serial_console_tcp", Path(__file__).resolve().with_name("serial-console.py"),
-)
-cli = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = cli
-spec.loader.exec_module(cli)
+# Isolated Python loads its dependencies from the same root-installed directory.
+def sibling(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cli = sibling("cmprovision_serial_console_tcp", "serial-console.py")
+binding = sibling("cmprovision_serial_binding", "serial_binding.py")
+BindingUnavailable = binding.BindingUnavailable
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,10 @@ class Endpoint:
     adapter: str
     baud: int
     frame: str
+    protocol: str = "raw"
+    ssh_keys: tuple[str, ...] = ()
+    password_hash: str = ""
+    idle_timeout_minutes: int = DEFAULT_IDLE_TIMEOUT_MINUTES
 
 
 @dataclass(frozen=True)
@@ -61,21 +72,14 @@ class Config:
 
 
 def unicast(value):
-    if not isinstance(value, str):
-        raise ValueError("Use explicit IPv4 addresses.")
-    address = IPv4Address(value)
-    if (address.is_unspecified or address.is_loopback or address.is_link_local
-            or address.is_multicast or address.is_reserved or any(address in net for net in STAND_AND_RESCUE)):
-        raise ValueError("Use unicast management addresses outside the stand and rescue networks.")
-    return str(address)
+    return binding.unicast(value, binding.STAND_AND_RESCUE if profile() == "station" else ())
 
 
 def parse_config(data):
     if not isinstance(data, dict) or set(data) != {"interface", "address", "clients", "ports"}:
         raise ValueError("Expected interface, address, clients and ports.")
     interface = data["interface"]
-    if not isinstance(interface, str) or not IFNAME.fullmatch(interface) or interface == "lo":
-        raise ValueError("Choose a management interface.")
+    binding.pair(interface, data["address"])
     address = unicast(data["address"])
     if not isinstance(data["clients"], list) or not 1 <= len(data["clients"]) <= 32:
         raise ValueError("List 1–32 allowed client IPv4 addresses.")
@@ -87,7 +91,9 @@ def parse_config(data):
 
     ports = []
     for entry in data["ports"]:
-        if not isinstance(entry, dict) or set(entry) != {"port", "adapter", "baud", "frame"}:
+        fields = {"port", "adapter", "baud", "frame"}
+        if (not isinstance(entry, dict) or not fields <= entry.keys()
+                or entry.keys() - fields - {"protocol", "ssh_keys", "password_hash", "idle_timeout_minutes"}):
             raise ValueError("Each port requires port, adapter, baud and frame.")
         port, adapter, baud, frame = (entry[k] for k in ("port", "adapter", "baud", "frame"))
         if type(port) is not int or not 1024 <= port <= 65535:
@@ -99,7 +105,21 @@ def parse_config(data):
             raise ValueError("Choose a stable USB ID from cmprovision-console list.")
         if type(baud) is not int or baud not in cli.RATES or frame not in cli.AUTO_FRAMES:
             raise ValueError("Choose a supported baud rate and a fixed frame.")
-        ports.append(Endpoint(port, adapter, baud, frame))
+        idle_timeout = entry.get("idle_timeout_minutes", DEFAULT_IDLE_TIMEOUT_MINUTES)
+        if type(idle_timeout) is not int or idle_timeout < 1:
+            raise ValueError("The idle timeout must be a positive whole number of minutes.")
+        protocol = entry.get("protocol", "raw")
+        keys, password = entry.get("ssh_keys", []), entry.get("password_hash", "")
+        if protocol not in ("raw", "ssh") or not isinstance(keys, list) or len(keys) > 8:
+            raise ValueError("Choose Raw TCP or SSH with up to eight public keys.")
+        if any(not isinstance(key, str) or not 1 <= len(key) <= 1024
+               or not key.isascii() or not key.isprintable() for key in keys):
+            raise ValueError("Use one OpenSSH public key per line.")
+        if not isinstance(password, str) or (password and not re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{64}", password)):
+            raise ValueError("Invalid SSH password hash.")
+        if (protocol == "ssh") != bool(keys or password):
+            raise ValueError("SSH requires a password or public key. Raw TCP uses the IP allowlist.")
+        ports.append(Endpoint(port, adapter, baud, frame, protocol, tuple(keys), password, idle_timeout))
     if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
         raise ValueError("Each TCP port and USB identifier must be unique.")
     return Config(interface, address, clients, tuple(ports))
@@ -123,12 +143,49 @@ def read_root_text(path, limit):
         os.close(fd)
 
 
+def read_timeouts():
+    try:
+        return read_root_text(TIMEOUTS, 65536)
+    except FileNotFoundError:
+        return ""
+
+
+def config_digest(raw):
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def with_timeouts(raw, timeouts):
+    document = json.loads(raw)
+    if timeouts and isinstance(document, dict) and isinstance(document.get("ports"), list):
+        labels = json.loads(timeouts)
+        if not isinstance(labels, dict):
+            raise ValueError("Invalid console timeout settings.")
+        values = labels.get(config_digest(raw), {})
+        if not isinstance(values, dict):
+            raise ValueError("Invalid console timeout values.")
+        for port in document["ports"]:
+            if isinstance(port, dict) and isinstance(port.get("adapter"), str) and port["adapter"] in values:
+                port["idle_timeout_minutes"] = values[port["adapter"]]
+    return document
+
+
+def profile():
+    try:
+        value = read_root_text(PROFILE, 64).strip()
+    except FileNotFoundError:
+        # Older station packages shipped no marker. Keep the station restrictions.
+        return "station"
+    if value not in ("station", "standalone"):
+        raise ValueError("Invalid console installation profile.")
+    return value
+
+
 def stand_interface():
     try:
         interface = read_root_text(STAND_INTERFACE, 64).strip()
     except FileNotFoundError:
         return "eth0"
-    if not IFNAME.fullmatch(interface):
+    if not binding.IFNAME.fullmatch(interface):
         raise ValueError("Invalid stand interface.")
     return interface
 
@@ -144,22 +201,16 @@ def rescue_status():
 
 
 def check_management(config):
-    if config.interface == stand_interface():
-        raise ValueError("The provisioning interface cannot host TCP consoles.")
-    interfaces = json.loads(cli.command(["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", config.interface]))
+    try:
+        interfaces = json.loads(cli.command(
+            ["/usr/sbin/ip", "-j", "-4", "address", "show", "up", "dev", config.interface]))
+    except cli.Unavailable as exc:
+        raise BindingUnavailable("The management interface is unavailable.") from exc
     addresses = {IPv4Address(addr["local"]) for iface in interfaces for addr in iface.get("addr_info", [])}
     if IPv4Address(config.address) not in addresses:
-        raise ValueError("The bind address is not assigned to the management interface.")
-    rescue = rescue_status()
-    if rescue.get("active") and rescue.get("device") == config.interface:
-        raise ValueError("The rescue access point interface cannot host TCP consoles.")
-    blocked = STAND_AND_RESCUE
-    if rescue.get("address"):
-        blocked += (IPv4Network(f"{rescue['address']}/24", strict=False),)
-    if any(address in network for address in addresses for network in blocked):
-        raise ValueError("The interface also carries a provisioning or rescue network.")
-    if any(IPv4Address(client) in network for client in config.clients for network in blocked):
-        raise ValueError("The client allowlist overlaps a provisioning or rescue network.")
+        raise BindingUnavailable("The bind address is not assigned to the management interface.")
+    if profile() == "station":
+        binding.check_station(config.interface, addresses, config.clients, stand_interface(), rescue_status())
 
 
 def open_listener(config, endpoint):
@@ -195,7 +246,7 @@ def serial_drained(fd):
     return struct.unpack("i", pending)[0] == 0
 
 
-def bridge(client, serial, stop):
+def bridge(client, serial, stop, idle_seconds):
     client.setblocking(False)
     network = client.fileno()
     to_serial, to_network = bytearray(), bytearray()
@@ -206,7 +257,7 @@ def bridge(client, serial, stop):
     last_io = time.monotonic()
     while not stop.is_set():
         now = time.monotonic()
-        if now - last_io >= IDLE_SECONDS:
+        if now - last_io >= idle_seconds:
             return
         if client_eof is not None:
             if now - client_eof >= EOF_MAX_SECONDS:
@@ -259,7 +310,7 @@ def serve_client(client, peer, endpoint, stop):
         try:
             with open_console(endpoint) as fd:
                 LOG.info("TCP %d opened by %s", endpoint.port, peer)
-                bridge(client, fd, stop)
+                bridge(client, fd, stop, endpoint.idle_timeout_minutes * 60)
         except cli.Busy:
             LOG.info("TCP %d cable is busy", endpoint.port)
         except (OSError, termios.error, cli.Unavailable):
@@ -268,13 +319,35 @@ def serve_client(client, peer, endpoint, stop):
             LOG.info("TCP %d closed for %s", endpoint.port, peer)
 
 
+@cache
+def ssh_module():
+    spec = importlib.util.spec_from_file_location(
+        "cmprovision_serial_ssh", Path(__file__).resolve().with_name("serial_ssh.py"),
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def notify_ready():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if address:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+            sender.connect("\0" + address[1:] if address.startswith("@") else address)
+            sender.sendall(b"READY=1")
+
+
 def serve(config, stop):
     sessions = {}
+    stop_sessions = threading.Event()
     try:
         check_management(config)
+        ssh_ports = [endpoint for endpoint in config.ports if endpoint.protocol == "ssh"]
+        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_console, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
         with ExitStack() as stack:
             listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
             LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
+            notify_ready()
             next_network_check = time.monotonic() + NETWORK_CHECK_SECONDS
             while not stop.is_set():
                 ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
@@ -294,16 +367,32 @@ def serve(config, stop):
                         continue
                     try:
                         check_management(config)
-                        thread = threading.Thread(target=serve_client, args=(client, peer, endpoint, stop))
+                        handler = handlers.get(endpoint, serve_client)
+                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, stop_sessions))
                         thread.start()
                     except (OSError, ValueError, RuntimeError, cli.Unavailable):
                         client.close()
                         raise
                     sessions[endpoint] = thread
     finally:
-        stop.set()
+        stop_sessions.set()
         for thread in sessions.values():
             thread.join()
+
+
+def watch_binding(config, stop):
+    unavailable = None
+    while not stop.is_set():
+        try:
+            serve(config, stop)
+            return
+        except BindingUnavailable as exc:
+            message = str(exc)
+            if message != unavailable:
+                LOG.warning("Waiting for management binding: %s", message)
+                unavailable = message
+                notify_ready()
+            stop.wait(NETWORK_CHECK_SECONDS)
 
 
 def main():
@@ -312,7 +401,7 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        config = parse_config(json.loads(read_root_text(CONFIG, 65536)))
+        config = parse_config(with_timeouts(read_root_text(CONFIG, 65536), read_timeouts()))
         if args.check:
             check_management(config)
             print(f"{len(config.ports)} TCP consoles configured on {config.address} via {config.interface}")
@@ -321,9 +410,9 @@ def main():
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
-        serve(config, stop)
+        watch_binding(config, stop)
         return 0
-    except (ValueError, OSError, cli.Unavailable) as exc:
+    except (ValueError, OSError, ImportError, cli.Unavailable) as exc:
         LOG.error("TCP consoles: %s", exc)
         return 1
 

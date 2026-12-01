@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -55,10 +56,38 @@ class ConfigurationTest(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 tcp.parse_config(dict(self.document, ports=[entry, other]))
 
+    def test_idle_timeouts_default_to_thirty_minutes_and_accept_per_port_values(self):
+        first = self.document["ports"][0]
+        second = dict(first, port=7702, adapter="by-id/second", idle_timeout_minutes=5)
+
+        config = tcp.parse_config(dict(self.document, ports=[first, second]))
+
+        self.assertEqual([30, 5], [port.idle_timeout_minutes for port in config.ports])
+        for value in (0, -1, 1.5, "5", True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "idle timeout"):
+                tcp.parse_config(dict(self.document, ports=[dict(first, idle_timeout_minutes=value)]))
+
     def test_refuses_a_provisioning_interface_even_on_a_different_ip(self):
         config = tcp.parse_config(dict(self.document, interface="eth0.62"))
         with patch.object(tcp, "stand_interface", return_value="eth0.62"), self.assertRaises(ValueError):
             tcp.check_management(config)
+
+    def test_standalone_accepts_single_eth0_even_on_the_station_private_range(self):
+        document = dict(self.document, interface="eth0", address="172.20.5.6", clients=["172.20.5.7"])
+        addresses = json.dumps([{"addr_info": [{"local": document["address"]}]}])
+        with (patch.object(tcp, "profile", return_value="standalone"),
+              patch.object(tcp.cli, "command", return_value=addresses),
+              patch.object(tcp, "stand_interface") as stand):
+            tcp.check_management(tcp.parse_config(document))
+            stand.assert_not_called()
+
+    def test_missing_address_keeps_service_available_to_reopen_same_binding(self):
+        config = tcp.parse_config(self.document)
+        stop = threading.Event()
+        with (patch.object(tcp, "serve", side_effect=[tcp.BindingUnavailable("IPv4 went away"), None]) as serve,
+              patch.object(tcp, "notify_ready"), patch.object(stop, "wait", return_value=False)):
+            tcp.watch_binding(config, stop)
+        self.assertEqual([config, config], [call.args[0] for call in serve.call_args_list])
 
     def test_rejects_a_stand_alias_and_either_form_of_rescue_access(self):
         config = tcp.parse_config(self.document)
@@ -78,6 +107,51 @@ class ConfigurationTest(unittest.TestCase):
 
 
 class RelayTest(unittest.TestCase):
+    def test_raw_idle_timeout_closes_only_the_expired_port(self):
+        clock = SimpleNamespace(now=0)
+        stop = threading.Event()
+        with ExitStack() as stack:
+            clients = []
+            lines = {}
+            for index, minutes in enumerate((1, 2), 1):
+                client, accepted = socket.socketpair()
+                stack.enter_context(client)
+                stack.enter_context(accepted)
+                serial, device = socket.socketpair()
+                stack.enter_context(serial)
+                stack.enter_context(device)
+                config = tcp.Endpoint(7700 + index, f"by-id/test-{index}", 9600, "8n1",
+                                      idle_timeout_minutes=minutes)
+                clients.append((config, client, accepted, device))
+                lines[config] = serial.fileno()
+
+            @contextmanager
+            def open_console(endpoint):
+                yield lines[endpoint]
+
+            threads = []
+            with (patch.object(tcp, "time", SimpleNamespace(monotonic=lambda: clock.now)),
+                  patch.object(tcp, "open_console", side_effect=open_console)):
+                try:
+                    for endpoint, client, accepted, device in clients:
+                        thread = threading.Thread(target=tcp.serve_client,
+                                                  args=(accepted, "test", endpoint, stop))
+                        thread.start()
+                        threads.append(thread)
+                        client.sendall(b"ready")
+                        self.expect_bytes(device.fileno(), b"ready")
+                    clock.now = 61
+                    first, second = clients
+                    first[1].settimeout(3)
+                    self.assertEqual(b"", first[1].recv(1))
+                    second[3].sendall(b"still active")
+                    self.expect_bytes(second[1].fileno(), b"still active")
+                finally:
+                    stop.set()
+                    for thread in threads:
+                        thread.join(3)
+                        self.assertFalse(thread.is_alive())
+
     def test_tcp_respects_the_same_operator_reservation_as_the_web_broker(self):
         with tempfile.TemporaryDirectory() as folder:
             endpoint = tcp.Endpoint(7701, "by-id/test-operator", 9600, "8n1")

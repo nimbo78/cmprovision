@@ -6,6 +6,8 @@ Use a local FTDI or PL2303 USB adapter to reach a switch or a board from the web
 
 ## Use the browser terminal
 
+On the first visit, a console manager can save the management interface and IPv4 address or select **Use web terminal only**. A previously selected address or a single unambiguous management uplink set by cmprovision skips this step. **Remote access** opens the same settings later. Saving an address leaves the console ports stopped until you enable them.
+
 1. Plug the USB adapter into the station. An operator with console access will see **Console** beside **Ports** on the next inventory refresh. A busy adapter stays visible. Open **Console** and confirm your web password.
 2. Choose a cable by USB port, label or last observed hostname. **Connect** listens for one second and opens the keyboard even on a quiet line. Auto starts with the last settings that produced a device prompt for that cable, or 9600 8N1 on first use. If you move the cable to another device, **Re-detect** listens for repeated output. You can also choose a known baud rate and format in **Port details**.
 3. Type into the terminal. Only one session can own the port. Disconnect, leave the tab or sign out to release it. If the browser loses contact, automatic sending pauses after two seconds and the station releases the port after twelve. Use HTTPS on the management network when entering device credentials.
@@ -56,6 +58,25 @@ Copy a complete `by-id/…` or `by-path/…` identifier from the output. The lis
 
 ## Connect from a PC over TCP
 
+Open **Console → Remote access** or **Settings → System → Remote console access**. Choose the station's management
+address, list the allowed client IPv4 addresses and add a port for each USB cable. Choose **SSH** and set a password,
+paste Ed25519 public keys, or configure both. Apply with **Enable access and start at boot** checked. Use **Disable access**
+to close the listeners and retain the saved port definitions.
+
+Set **Idle timeout (min)** separately for each port. In either SSH or Raw TCP, the station closes the session and
+releases the cable after that many minutes without console traffic. Cable configurations without an explicit timeout
+use 30 minutes.
+
+Connect with your SSH client, for example `ssh -p 17701 console@192.0.2.20`. The station shows the host-key fingerprint
+in the form. Compare it before accepting a new host key. After authentication, the session goes straight to the
+assigned serial cable. The connected device can still ask for its own login.
+
+The station's web administrator can manage remote access. To grant this capability to another web account, run
+`auth:serial-console <email> --grant --manage` as the application user on the station. The list of allowed addresses
+applies to both protocols. For existing Raw TCP clients, select **Raw TCP**.
+
+### Configure Raw TCP from the station shell
+
 An administrator can map each cable to a distinct TCP port. Use a trusted management network. The connections carry raw serial bytes without encryption and are restricted to the configured client IPv4 addresses.
 
 1. Run `cmprovision-console list` and copy the identifier of each cable.
@@ -68,7 +89,7 @@ An administrator can map each cable to a distinct TCP port. Use a trusted manage
      "clients": ["192.0.2.10"],
      "ports": [
        {"port": 7701, "adapter": "by-id/usb-switch-a-if00-port0", "baud": 9600, "frame": "8n1"},
-       {"port": 7702, "adapter": "by-path/pci-usb-switch-b-port0", "baud": 115200, "frame": "8n1"}
+       {"port": 7702, "adapter": "by-path/pci-usb-switch-b-port0", "baud": 115200, "frame": "8n1", "idle_timeout_minutes": 10}
      ]
    }
    ```
@@ -76,9 +97,30 @@ An administrator can map each cable to a distinct TCP port. Use a trusted manage
 3. Run `sudo cmprovision-console-tcp --check`, then `sudo systemctl enable --now cmprovision-serial-tcp.service`.
 4. In PuTTY choose **Raw** and enter the station address and TCP port. With Ncat, run `ncat -C 192.0.2.20 7701`.
 
-Each cable accepts one operator at a time across TCP, the web terminal and the CLI. A connection closes if the PC is outside the allowlist or the cable is occupied, absent or reserved. After a USB unplug, reconnect the cable and open a new TCP connection. Idle sessions close after 15 minutes. A client that closes its input can still read the console response for up to 30 seconds. The service uses the configured speed and framing for that cable.
+Each cable accepts one operator at a time across TCP, the web terminal and the CLI. A connection closes if the PC is outside the allowlist or the cable is occupied, absent or reserved. After a USB unplug, reconnect the cable and open a new TCP connection. A client that closes its input can still read the console response for up to 30 seconds. The service uses the configured speed and framing for that cable.
 
 Restart the service after editing the configuration. Inspect connection events with `journalctl -u cmprovision-serial-tcp.service`. To turn it off and close the network ports, run `sudo systemctl disable --now cmprovision-serial-tcp.service`.
+
+## Install the standalone console on Raspberry Pi OS
+
+`cmprovision-console` runs on Raspberry Pi OS Lite Trixie with an `arm64` userspace. Verify the release with the trusted cmprovision publisher public key before installing it. Run the following in the directory containing the downloaded files and replace `X.Y.Z` with the release version.
+
+```sh
+minisign -V -p publisher.pub -m SHA256SUMS
+sha256sum -c SHA256SUMS
+sudo apt --no-remove install ./cmprovision-console_X.Y.Z_arm64.deb
+sudo cmprovision-console-admin bootstrap
+```
+
+The command prints a 15-minute setup code and the HTTPS certificate fingerprint. With the Pi's normal SSH service already running, open a local tunnel from your PC.
+
+```sh
+ssh -L 18443:127.0.0.1:8443 user@pi
+```
+
+Open [the local console](https://localhost:18443/console), check the certificate fingerprint and use the code to create the first administrator. From the Pi's local shell, you can instead add `--interface eth0 --address <IPv4>` to the bootstrap command to enable setup over HTTPS on that address for 15 minutes. On the console page, select the management address. Use **Remote access** to publish the HTTPS panel or to configure separate SSH and Raw TCP ports.
+
+Use `sudo cmprovision-console-admin user <name> --role operator` to create an operator. Use `--role admin` to reset a web administrator's password locally. The commands prompt for the password in the terminal.
 
 ## Move between devices in one SSH session
 

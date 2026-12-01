@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+
+if ! id cmconsole-web >/dev/null 2>&1; then
+    adduser --system --group --no-create-home --home /var/lib/cmprovision-console-web cmconsole-web
+fi
+install -d -o cmconsole-web -g cmconsole-web -m 0700 /var/lib/cmprovision-console-web
+install -d -o root -g cmconsole-web -m 0750 /etc/cmprovision-console
+if [ ! -e /etc/cmprovision-console/tls ]; then
+    tmp=$(mktemp -d /etc/cmprovision-console/.tls.XXXXXXXX)
+    trap 'rm -f -- "$tmp/cert.pem" "$tmp/key.pem"; rmdir -- "$tmp" 2>/dev/null || true' EXIT
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -days 825 -subj '/CN=cmprovision-console' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+        -keyout "$tmp/key.pem" -out "$tmp/cert.pem"
+    chown root:cmconsole-web "$tmp" "$tmp/key.pem"
+    chmod 0750 "$tmp"
+    chmod 0640 "$tmp/key.pem"
+    chmod 0644 "$tmp/cert.pem"
+    mv -T -- "$tmp" /etc/cmprovision-console/tls
+fi
+deb-systemd-helper enable cmprovision-serial-web.socket cmprovision-console-control.socket \
+    cmprovision-console-web.service cmprovision-console-https.service >/dev/null
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    deb-systemd-invoke start cmprovision-serial-web.socket cmprovision-console-control.socket
+    deb-systemd-invoke try-restart cmprovision-serial-web.service
+    deb-systemd-invoke restart cmprovision-console-web.service
+    deb-systemd-invoke restart cmprovision-console-https.service
+    deb-systemd-invoke try-restart cmprovision-serial-tcp.service
+fi
