@@ -1,3 +1,11 @@
+cmprovision4 (2.30.20) trixie; urgency=medium
+
+  * Capture the Huawei ESN in the embedded web console after a successful
+    display device esn command that returns one distinct serial number.
+  * Document the operator workflow for the embedded and standalone consoles.
+
+ -- cmprovision contributors <cmprovision@localhost>  Wed, 02 Dec 2026 01:38:06 +0300
+
 cmprovision4 (2.30.19) trixie; urgency=medium
 
   * Configure remote USB consoles from the web interface.
