@@ -1,0 +1,10 @@
+Package: cmprovision-console
+Architecture: arm64
+Section: admin
+Priority: optional
+Maintainer: cmprovision maintainers <nimbo78@users.noreply.github.com>
+Depends: adduser, gunicorn, iproute2, openssh-client, openssl, python3 (>= 3.11), python3-flask (>= 3.1), python3-paramiko (>= 3.5.1), systemd, util-linux
+Recommends: picocom
+Conflicts: cmprovision4
+Description: Browser, SSH and Raw TCP access to USB serial consoles
+ A standalone serial console server for Raspberry Pi OS Trixie.

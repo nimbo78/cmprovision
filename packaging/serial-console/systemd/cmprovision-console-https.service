@@ -1,0 +1,22 @@
+[Unit]
+Description=cmprovision HTTPS on the selected management address
+Requires=cmprovision-console-web.service
+After=cmprovision-console-web.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/default/cmprovision-console-web.json
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision-console/web/exposure.py
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+TimeoutStartSec=10s
+
+[Install]
+WantedBy=multi-user.target

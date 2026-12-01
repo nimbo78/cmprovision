@@ -114,6 +114,13 @@ class TransportTest(unittest.TestCase):
         source, _ = self.source()
         self.assertIsNone(source.check('application', dict(CONTEXT, cmprovision='2.29.0')))
 
+    def test_newer_standalone_console_tag_does_not_replace_the_station_release(self):
+        console = dict(self.release(), tag_name='console-v9.0.0', assets=[])
+        source, opener = self.source([console, self.release()])
+        candidate = source.check('application', CONTEXT)
+        self.assertEqual(self.value, candidate['manifest'])
+        self.assertEqual([self.list_url, self.asset_url + MANIFEST_NAME, self.asset_url + SIGNATURE_NAME], opener.requests)
+
     def test_bad_signature_or_mismatched_asset_metadata_is_visible_failure(self):
         source, opener = self.source()
         opener.responses[self.asset_url+SIGNATURE_NAME] = b'bad signature'
