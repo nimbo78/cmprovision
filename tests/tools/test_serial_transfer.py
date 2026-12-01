@@ -63,6 +63,34 @@ class SerialTransferTest(unittest.TestCase):
         self.rx(b"\r\nswitch#")
         self.assertEqual(self.p.snapshot()["stage"], "done")
 
+    def test_device_serial_comes_from_completed_identity_query(self):
+        self.rx(b"<core-sw>")
+        self.p.manual(b"display device ")
+        self.rx(b"display device ")
+        self.p.manual(b"elabel brief\r")
+        self.rx(b"elabel brief\r\nEquipment SN(ESN): 4E23TEST8387\r\n")
+        self.assertIsNone(getattr(self.p, "device_serial", None))
+        self.rx(b"License ESN: DOESNOTMATCH\r\n<core-sw>")
+        self.assertEqual(getattr(self.p, "device_serial", None), "4E23TEST8387")
+        self.rx(b"\r\n<spare-sw>")
+        self.assertIsNone(self.p.device_serial)
+
+        self.rx(b"\r\naccess-sw#")
+        self.p.manual(b"show version\r")
+        self.rx(b"show version\r\nCisco IOS Software\r\n"
+                b"Motherboard serial number : FOC01234567\r\n"
+                b"System serial number : FOC98765432\r\naccess-sw#")
+        self.assertEqual(self.p.device_serial, "FOC98765432")
+        self.assertEqual(self.p.platform, "Cisco IOS")
+
+    def test_unsolicited_or_ambiguous_serial_is_not_observed(self):
+        self.rx(b"Equipment SN(ESN): 4E23TEST8387\r\n<core-sw>")
+        self.assertIsNone(getattr(self.p, "device_serial", None))
+        self.p.manual(b"display esn\r")
+        self.rx(b"display esn\r\nESN of slot 1: TEST00001\r\n"
+                b"ESN of slot 2: TEST00002\r\n<core-sw>")
+        self.assertIsNone(getattr(self.p, "device_serial", None))
+
     def test_huawei_display_version_header_stays_output_across_reads(self):
         heading = b"S5735I-S8U4XN-V2 version information:"
         for split in (False, True):
