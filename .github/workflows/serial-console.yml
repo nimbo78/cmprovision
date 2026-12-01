@@ -9,6 +9,10 @@ on:
       - 'debian/*serial*'
       - 'resources/views/partials/serial-terminal.blade.php'
       - 'public/**/serial-console.*'
+      - 'public/css/app.css'
+      - 'public/js/appearance.js'
+      - 'public/favicon.svg'
+      - 'public/fonts/**'
       - 'public/vendor/xterm/**'
       - 'tests/standalone_console/**'
   workflow_dispatch:
@@ -46,6 +50,12 @@ jobs:
           python3 -m unittest discover -s tests/standalone_console
           dpkg -i "dist/$deb"
           cmp public/js/serial-console.js /usr/lib/cmprovision-console/web/assets/js/serial-console.js
+          cmp public/css/app.css /usr/lib/cmprovision-console/web/assets/css/app.css
+          cmp public/js/appearance.js /usr/lib/cmprovision-console/web/assets/js/appearance.js
+          cmp public/favicon.svg /usr/lib/cmprovision-console/web/assets/favicon.svg
+          for asset in public/fonts/*; do
+            cmp "$asset" "/usr/lib/cmprovision-console/web/assets/fonts/${asset##*/}"
+          done
           test "$(cat /usr/lib/cmprovision/serial-web/profile)" = standalone
           test "$(dpkg-deb -f "dist/$deb" Architecture)" = arm64
           for unwanted in cmprovision4 nginx rpiboot php-fpm; do
@@ -102,6 +112,8 @@ jobs:
 
           Install `cmprovision-console` on 64-bit Raspberry Pi OS Lite Trixie for browser, SSH and Raw TCP access to USB serial consoles.
 
+          The web console uses the cmprovision Premium theme, with matching buttons, fields, light and dark modes, and a compact Remote access layout.
+
           Open **Port details → Read serial number** to show the Cisco system serial number or Huawei ESN in **Last seen**. The [operator guide](@DOCS@/operator-guide.md) covers browser and SSH access, cable selection and troubleshooting.
 
           Verify `SHA256SUMS.minisig` with the trusted cmprovision publisher key, then verify the package against `SHA256SUMS`.
@@ -111,6 +123,8 @@ jobs:
           # 🇷🇺 Русский
 
           Пакет `cmprovision-console` для 64-битной Raspberry Pi OS Lite Trixie даёт доступ к USB-консоли из браузера, по SSH и Raw TCP.
+
+          Веб-консоль использует общую тему Premium из cmprovision. Обновлены кнопки, поля, светлый и тёмный режимы и компоновка Remote access.
 
           В **Port details → Read serial number** можно считать системный серийный номер Cisco или ESN Huawei. Номер появится в **Last seen**. [Руководство оператора](@DOCS@/ru/operator-guide.md) описывает вход, выбор кабеля и диагностику подключения.
 

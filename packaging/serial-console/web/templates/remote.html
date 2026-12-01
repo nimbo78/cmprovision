@@ -9,97 +9,107 @@
     {% if error %}<p class="sc-remote-notice" data-state="error" role="alert">{{ error }}</p>{% endif %}
     {% if network %}
         {% if network.binding.reason %}<p role="status">{{ network.binding.reason }}</p>{% endif %}
-        {% if not network.config %}{% include 'binding.html' %}{% endif %}
-        <section class="cmp-card sc-remote-card">
-            <h2>Web panel</h2>
-            {% if network.web.pair %}<p>{{ network.web.pair.interface }} · {{ network.web.pair.address }}:8443</p>{% endif %}
-            {% if network.web.reason %}<p role="status">{{ network.web.reason }}</p>{% endif %}
-            <form method="post" class="sc-field">
-                <input type="hidden" name="csrf" value="{{ session.csrf }}">
-                <input type="hidden" name="revision" value="{{ network.revision }}">
-                <input type="hidden" name="web_revision" value="{{ network.web.revision }}">
-                {% set pair = network.web.pair or network.binding.pair %}
-                {% set address_field = 'bind' %}
-                {% if network.addresses %}
-                    <label class="sc-field">HTTPS address{% include 'addresses.html' %}</label>
-                    <button class="cmp-btn" name="action" value="publish-web">Enable network web access</button>
-                {% endif %}
-                {% if network.web.pair %}
-                    <button class="cmp-btn cmp-btn-secondary" name="action" value="local-web">Use local web access only</button>
-                {% endif %}
-            </form>
-        </section>
-        <section class="cmp-card sc-remote-card">
-            <h2>SSH and Raw TCP ports</h2>
-            <p role="status">{{ 'Listening' if network.active else 'Waiting for address or service' if network.enabled else 'Stopped' }}</p>
-            {% if network.ssh_fingerprint %}<p>SSH host key <code>{{ network.ssh_fingerprint }}</code></p>{% endif %}
-            {% if network.active or network.enabled %}
-                <form method="post">
-                    <input type="hidden" name="csrf" value="{{ session.csrf }}">
-                    <input type="hidden" name="revision" value="{{ network.revision }}">
-                    <button class="cmp-btn cmp-btn-secondary" name="action" value="disable">Disable all console ports</button>
-                </form>
-            {% endif %}
-            {% set configured = network.config.ports if network.config else [] %}
-            {% set configured_ids = configured|map(attribute='adapter')|list %}
-            {% set candidates = adapters|rejectattr('id', 'in', configured_ids)|list %}
-            {% set blank = [{'port': 17701, 'baud':9600, 'frame':'8n1', 'protocol':'ssh', 'idle_timeout_minutes':30}] if candidates and configured|length < 16 else [] %}
-            {% for entry in configured + blank %}
-                <details {% if not configured %}open{% endif %}>
-                    <summary>{{ ('TCP ' ~ entry.port ~ ' · ' ~ entry.adapter) if entry.adapter else 'Add console port' }}</summary>
+        <div class="sc-remote-grid">
+            <div class="sc-standalone-network">
+                {% if not network.config %}{% include 'binding.html' %}{% endif %}
+                <section class="cmp-card sc-remote-card">
+                    <h2>Web panel</h2>
+                    {% if network.web.pair %}<p>{{ network.web.pair.interface }} · {{ network.web.pair.address }}:8443</p>{% endif %}
+                    {% if network.web.reason %}<p role="status">{{ network.web.reason }}</p>{% endif %}
                     <form method="post" class="sc-field">
                         <input type="hidden" name="csrf" value="{{ session.csrf }}">
                         <input type="hidden" name="revision" value="{{ network.revision }}">
-                        <input type="hidden" name="saved_adapter" value="{{ entry.adapter|default('') }}">
-                        {% set pair = network.binding.pair %}
-                        <label class="sc-field">Management address{% include 'addresses.html' %}</label>
-                        <label class="sc-field">Allowed client IPv4 addresses
-                            <textarea name="clients" class="cmp-field" required>{{ network.config.clients|join(', ') if network.config else '' }}</textarea>
-                        </label>
-                        <label class="sc-field">USB cable
-                            <select class="cmp-field" name="adapter">
-                                {% if entry.adapter %}<option value="{{ entry.adapter }}">{{ entry.adapter }}</option>{% endif %}
-                                {% for cable in candidates %}<option value="{{ cable.id }}">{{ cable.label or cable.hostname or cable.id }}</option>{% endfor %}
-                            </select>
-                        </label>
-                        <label class="sc-field">TCP port<input class="cmp-field" name="port" type="number" min="1024" max="65535" value="{{ entry.port }}" required></label>
-                        <label class="sc-field">Protocol
-                            <select class="cmp-field" name="protocol">
-                                <option value="ssh">SSH</option>
-                                <option value="raw" {% if entry.protocol == 'raw' %}selected{% endif %}>Raw TCP</option>
-                            </select>
-                        </label>
-                        <label class="sc-field">Baud
-                            <select class="cmp-field" name="baud">
-                                {% for baud in (9600,19200,38400,57600,115200) %}
-                                    <option {% if entry.baud == baud %}selected{% endif %}>{{ baud }}</option>
-                                {% endfor %}
-                            </select>
-                        </label>
-                        <label class="sc-field">Format
-                            <select class="cmp-field" name="frame">
-                                {% for frame in ('8n1','8n2','7e1','8e1','7o1','8o1') %}
-                                    <option value="{{ frame }}" {% if entry.frame == frame %}selected{% endif %}>{{ frame|upper }}</option>
-                                {% endfor %}
-                            </select>
-                        </label>
-                        <label class="sc-field">Idle timeout (min)
-                            <input class="cmp-field" name="idle_timeout_minutes" type="number" min="1" value="{{ entry.idle_timeout_minutes|default(30) }}" required>
-                        </label>
-                        <label class="sc-field">SSH public keys<textarea class="cmp-field" name="keys">{{ entry.ssh_keys|default([])|join('\n') }}</textarea></label>
-                        <label class="sc-field">SSH password<input class="cmp-field" name="password" type="password" autocomplete="new-password"></label>
-                        {% if entry.has_password %}<label><input name="keep_password" type="checkbox" value="1" checked> Keep saved SSH password</label>{% endif %}
-                        <label><input name="enabled" type="checkbox" value="1" {% if network.enabled or network.active %}checked{% endif %}> Enable configured ports and start at boot</label>
-                        <div class="sc-actions">
-                            <button class="cmp-btn" name="action" value="save">Apply</button>
-                            {% if entry.adapter and configured|length > 1 %}
-                                <button class="cmp-btn cmp-btn-secondary" name="action" value="remove-port" formnovalidate>Remove port</button>
-                            {% endif %}
-                        </div>
+                        <input type="hidden" name="web_revision" value="{{ network.web.revision }}">
+                        {% set pair = network.web.pair or network.binding.pair %}
+                        {% set address_field = 'bind' %}
+                        {% if network.addresses %}<label class="sc-field">HTTPS address{% include 'addresses.html' %}</label>{% endif %}
+                        {% if network.addresses or network.web.pair %}
+                            <div class="sc-actions">
+                                {% if network.addresses %}<button class="cmp-btn" name="action" value="publish-web">Enable network web access</button>{% endif %}
+                                {% if network.web.pair %}<button class="cmp-btn cmp-btn-secondary" name="action" value="local-web">Use local web access only</button>{% endif %}
+                            </div>
+                        {% endif %}
                     </form>
-                </details>
-            {% endfor %}
-        </section>
+                </section>
+            </div>
+            <section class="cmp-card sc-remote-card">
+                <div class="sc-remote-card-header">
+                    <h2>SSH and Raw TCP ports</h2>
+                    <p class="sc-status" data-state="{{ 'connected' if network.active else 'waiting' if network.enabled else 'available' }}" role="status">{{ 'Listening' if network.active else 'Waiting for address or service' if network.enabled else 'Stopped' }}</p>
+                </div>
+                {% if network.ssh_fingerprint %}<p>SSH host key <code>{{ network.ssh_fingerprint }}</code></p>{% endif %}
+                {% if network.active or network.enabled %}
+                    <form method="post">
+                        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                        <input type="hidden" name="revision" value="{{ network.revision }}">
+                        <button class="cmp-btn cmp-btn-secondary" name="action" value="disable">Disable all console ports</button>
+                    </form>
+                {% endif %}
+                {% set configured = network.config.ports if network.config else [] %}
+                {% set configured_ids = configured|map(attribute='adapter')|list %}
+                {% set candidates = adapters|rejectattr('id', 'in', configured_ids)|list %}
+                {% set blank = [{'port': 17701, 'baud':9600, 'frame':'8n1', 'protocol':'ssh', 'idle_timeout_minutes':30}] if candidates and configured|length < 16 else [] %}
+                {% for entry in configured + blank %}
+                    <details class="sc-remote-disclosure" {% if not configured %}open{% endif %}>
+                        <summary>{{ ('TCP ' ~ entry.port ~ ' · ' ~ entry.adapter) if entry.adapter else 'Add console port' }}</summary>
+                        <form method="post" class="sc-remote-disclosure-body">
+                            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                            <input type="hidden" name="revision" value="{{ network.revision }}">
+                            <input type="hidden" name="saved_adapter" value="{{ entry.adapter|default('') }}">
+                            {% set pair = network.binding.pair %}
+                            <label class="sc-field">Management address{% include 'addresses.html' %}</label>
+                            <label class="sc-field">Allowed client IPv4 addresses
+                                <textarea name="clients" class="cmp-field" required>{{ network.config.clients|join(', ') if network.config else '' }}</textarea>
+                            </label>
+                            <div class="sc-remote-port-fields">
+                                <label class="sc-field">USB cable
+                                    <select class="cmp-field" name="adapter">
+                                        {% if entry.adapter %}<option value="{{ entry.adapter }}">{{ entry.adapter }}</option>{% endif %}
+                                        {% for cable in candidates %}<option value="{{ cable.id }}">{{ cable.label or cable.hostname or cable.id }}</option>{% endfor %}
+                                    </select>
+                                </label>
+                                <label class="sc-field">TCP port<input class="cmp-field" name="port" type="number" min="1024" max="65535" value="{{ entry.port }}" required></label>
+                                <label class="sc-field">Protocol
+                                    <select class="cmp-field" name="protocol">
+                                        <option value="ssh">SSH</option>
+                                        <option value="raw" {% if entry.protocol == 'raw' %}selected{% endif %}>Raw TCP</option>
+                                    </select>
+                                </label>
+                                <label class="sc-field">Idle timeout (min)
+                                    <input class="cmp-field" name="idle_timeout_minutes" type="number" min="1" value="{{ entry.idle_timeout_minutes|default(30) }}" required>
+                                </label>
+                            </div>
+                            <div class="sc-remote-line-fields">
+                                <label class="sc-field">Baud
+                                    <select class="cmp-field" name="baud">
+                                        {% for baud in (9600,19200,38400,57600,115200) %}
+                                            <option {% if entry.baud == baud %}selected{% endif %}>{{ baud }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </label>
+                                <label class="sc-field">Format
+                                    <select class="cmp-field" name="frame">
+                                        {% for frame in ('8n1','8n2','7e1','8e1','7o1','8o1') %}
+                                            <option value="{{ frame }}" {% if entry.frame == frame %}selected{% endif %}>{{ frame|upper }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </label>
+                            </div>
+                            <label class="sc-field">SSH public keys<textarea class="cmp-field" name="keys">{{ entry.ssh_keys|default([])|join('\n') }}</textarea></label>
+                            <label class="sc-field">SSH password<input class="cmp-field" name="password" type="password" autocomplete="new-password"></label>
+                            {% if entry.has_password %}<label class="sc-remote-toggle"><input name="keep_password" type="checkbox" value="1" checked> Keep saved SSH password</label>{% endif %}
+                            <label class="sc-remote-toggle"><input name="enabled" type="checkbox" value="1" {% if network.enabled or network.active %}checked{% endif %}> Enable configured ports and start at boot</label>
+                            <div class="sc-remote-actions">
+                                <button class="cmp-btn" name="action" value="save">Apply</button>
+                                {% if entry.adapter and configured|length > 1 %}
+                                    <button class="cmp-btn cmp-btn-secondary" name="action" value="remove-port" formnovalidate>Remove port</button>
+                                {% endif %}
+                            </div>
+                        </form>
+                    </details>
+                {% endfor %}
+            </section>
+        </div>
     {% endif %}
 </div>
 {% endblock %}

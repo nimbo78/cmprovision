@@ -67,6 +67,8 @@ class FirstAccessTest(unittest.TestCase):
         self.assertEqual(302, self.get("/console").status_code)
         self.assertEqual(302, self.register().status_code)
         console = self.get("/console")
+        for asset in (b'/assets/css/app.css', b'/assets/js/appearance.js', b'/assets/favicon.svg'):
+            self.assertTrue(asset in console.data, f"Missing shared appearance asset {asset!r}")
         self.assertIn(b'Management address', console.data)
         self.assertIn(b'eth0|192.0.2.20', console.data)
         self.assertIn(b'id="sc-screen"', console.data)
