@@ -144,6 +144,7 @@ sudo apt install ./cmprovision4_*_all.deb
 
 | Задача | Руководство |
 | --- | --- |
+| Работать с провижинером, передней панелью или автономной USB-консолью | [Руководство оператора](docs/ru/operator-guide.md) |
 | Обзор всех вкладок, тем и режимов интерфейса | [Галерея скриншотов](docs/ru/gallery.md) |
 | Проверка ОС при первой загрузке, пакеты и скрипты | [Проверка ОС](docs/ru/operations.md#проверка-ос-при-первой-загрузке) |
 | Скачивание образов с GitHub, Raspberry Pi OS или по ссылке | [Образы из интернета](docs/ru/operations.md#образы-из-интернета) |
@@ -152,8 +153,9 @@ sudo apt install ./cmprovision4_*_all.deb
 | Поиск порта модуля и перезапуск по PoE | [Коммутаторы и PoE](docs/ru/operations.md#коммутаторы-и-перезапуск-по-poe) |
 | Прошивка CM4 через сервисный порт USB | [Прошивка по USB](docs/ru/usb-provisioning.md) |
 | Диагностика модуля с монитором и клавиатурой | [Локальная консоль (tty2)](docs/ru/local-console.md) |
+| Подключиться к USB-консольнику из браузера или SSH-клиента | [USB-консоль](docs/ru/serial-console.md) |
 | Вывод статуса стенда на HDMI-монитор провижинера | [HDMI-дисплей](docs/ru/hdmi-display.md) |
-| Компактная передняя панель FPMS (preview) | [Дисплей FPMS](docs/ru/fpms-display.md) |
+| Компактная передняя панель FPMS | [Дисплей FPMS](docs/ru/fpms-display.md) |
 | Часовой пояс и NTP-серверы провижинера | [Системное время](docs/ru/system-time.md) |
 | Пошагово настроить станцию и её web/SSH-доступ | [Мастер настройки станции](docs/ru/station-setup.md) |
 | Готовый образ станции и подключение через VLAN | [Варианты развёртывания](docs/ru/deployment-options.md) |

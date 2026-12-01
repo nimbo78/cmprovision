@@ -2,6 +2,8 @@
 
 # Connect to a USB serial console
 
+Start with the [operator guide](operator-guide.md) for access and troubleshooting on the station or the standalone Pi.
+
 Use a local FTDI or PL2303 USB adapter to reach a switch or a board from the web interface or an SSH session on the station. Choose a cable with the voltage levels and pinout required by the target. A Catalyst RJ45 console takes RS-232. A CM4 GPIO UART uses 3.3 V logic. Power off the carrier before changing an OTG jumper.
 
 ## Use the browser terminal
@@ -11,6 +13,12 @@ On the first visit, a console manager can save the management interface and IPv4
 1. Plug the USB adapter into the station. An operator with console access will see **Console** beside **Ports** on the next inventory refresh. A busy adapter stays visible. Open **Console** and confirm your web password.
 2. Choose a cable by USB port, label or last observed hostname. **Connect** listens for one second and opens the keyboard even on a quiet line. Auto starts with the last settings that produced a device prompt for that cable, or 9600 8N1 on first use. If you move the cable to another device, **Re-detect** listens for repeated output. You can also choose a known baud rate and format in **Port details**.
 3. Type into the terminal. Only one session can own the port. Disconnect, leave the tab or sign out to release it. If the browser loses contact, automatic sending pauses after two seconds and the station releases the port after twelve. Use HTTPS on the management network when entering device credentials.
+
+### Read the device serial number
+
+After you see the authenticated device prompt, open **Port details → Read serial number**. The result appears under **Device serial** and in **Last seen** beside the hostname. Cisco IOS supplies `System serial number` in `show version`. On Huawei YunShan the console reads `Equipment SN(ESN)` with `display device elabel brief`. For identified Huawei VRP devices the button uses `display esn`. The console records a serial only when the response identifies a single number.
+
+The browser retains **Last seen** after **Disconnect**. If you move the serial end to a different device, connect and read the number again. **Stable port** identifies the USB adapter.
 
 ### Wake a quiet device
 

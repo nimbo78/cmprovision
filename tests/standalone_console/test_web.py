@@ -38,7 +38,9 @@ class FirstAccessTest(unittest.TestCase):
     def broker(self, data):
         self.messages.append(data)
         if data["op"] == "ports":
-            return {"ok": True, "ports": [{"id": "by-id/huawei", "generation": "1", "wake_scope": "fake"}]}
+            return {"ok": True, "ports": [{"id": "by-id/huawei", "generation": "1", "wake_scope": "fake",
+                                           "hostname": "test-switch", "device_serial": "4E23TEST8387",
+                                           "seen_at": "2026-12-01T10:00:00+00:00"}]}
         return {"ok": True, "session": "lease"}
 
     def control(self, data):
@@ -100,6 +102,9 @@ class FirstAccessTest(unittest.TestCase):
         self.accounts.put_user("operator", PASSWORD, "operator")
         self.post("/logout", {}, self.csrf("/console"))
         self.post("/login", {"name": "operator", "password": PASSWORD}, self.csrf("/login"))
+        port, = self.get("/console/ports").get_json()["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"]), ("test-switch", "4E23TEST8387"))
+        self.assertIn(b'id="sc-read-serial"', self.get("/console").data)
         self.assertEqual(403, self.get("/console/remote-access").status_code)
         csrf = self.csrf("/console")
         self.assertEqual(403, self.post("/console/remote-access",
