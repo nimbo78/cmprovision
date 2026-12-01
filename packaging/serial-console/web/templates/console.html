@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="sc-page" id="serial-console" data-base="{{ url_for('console') }}">
+    <h1 class="sc-page-title">Serial console</h1>
+    {% if network and network.binding.state == 'unset' and network.addresses %}
+        {% set inline = true %}{% include 'binding.html' %}
+    {% endif %}
+    {% if network and network.web.temporary %}
+        <section class="cmp-card sc-remote-card">
+            <h2>Temporary web access</h2>
+            <p>The setup address expires 15 minutes after the setup code was issued.</p>
+            <form method="post" action="{{ url_for('remote') }}" class="sc-actions">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <input type="hidden" name="revision" value="{{ network.revision }}">
+                <input type="hidden" name="web_revision" value="{{ network.web.revision }}">
+                <input type="hidden" name="return_to" value="console">
+                <input type="hidden" name="bind" value="{{ network.web.pair.interface }}|{{ network.web.pair.address }}">
+                <button class="cmp-btn" name="action" value="publish-web">Keep HTTPS on {{ network.web.pair.address }}</button>
+            </form>
+        </section>
+    {% endif %}
+    <noscript>Enable JavaScript to use the serial console.</noscript>
+    <div id="sc-message" role="status" aria-live="polite"></div>
+    <a class="text-link" id="sc-auth" href="{{ url_for('confirm') }}" hidden>Confirm password</a>
+    <div class="sc-workspace">
+        {% include 'terminal.html' %}
+        {% if g.user[1] == 'admin' %}
+            <a class="sc-remote-entry" href="{{ url_for('remote') }}">Remote access <span aria-hidden="true">›</span></a>
+        {% endif %}
+    </div>
+</div>
+<script defer src="{{ url_for('static', filename='vendor/xterm/xterm.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/serial-console.js') }}"></script>
+{% endblock %}

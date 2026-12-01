@@ -1,0 +1,19 @@
+<section class="cmp-card sc-remote-card">
+    <h2>Management address</h2>
+    <form method="post" action="{{ url_for('remote') }}" class="sc-field">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <input type="hidden" name="revision" value="{{ network.revision }}">
+        <input type="hidden" name="action" value="set-binding">
+        {% if inline %}<input type="hidden" name="return_to" value="console">{% endif %}
+        {% if network.addresses %}
+            {% set pair = network.binding.pair %}
+            <label class="sc-field">Interface and IPv4{% include 'addresses.html' %}</label>
+        {% else %}
+            <p class="sc-help">There is no management IPv4 address available.</p>
+        {% endif %}
+        <div class="sc-actions">
+            {% if network.addresses %}<button class="cmp-btn">Save address</button>{% endif %}
+            <button class="cmp-btn cmp-btn-secondary" name="choice" value="web_only">Use web terminal only</button>
+        </div>
+    </form>
+</section>
