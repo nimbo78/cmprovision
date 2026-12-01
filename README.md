@@ -150,6 +150,7 @@ The [upgrade and restore guide](docs/upgrading.md) covers snapshots, rollback, P
 
 | Task | Guide |
 | --- | --- |
+| Operate the station, front panel or standalone USB console | [Operator guide](docs/operator-guide.md) |
 | Tour every tab, theme and UI mode | [Screenshot gallery](docs/gallery.md) |
 | Configure a station step by step, including web/SSH access | [Station setup wizard](docs/station-setup.md) |
 | First-boot checks, packages and scripts | [OS check](docs/operations.md#first-boot-os-check) |
@@ -159,6 +160,7 @@ The [upgrade and restore guide](docs/upgrading.md) covers snapshots, rollback, P
 | Find a module's port or restart it | [Switches and PoE](docs/operations.md#switches-and-poe-restart) |
 | Start CM4 provisioning through its USB port | [USB provisioning](docs/usb-provisioning.md) |
 | Diagnose a target with a monitor and keyboard | [Local console (tty2)](docs/local-console.md) |
+| Connect a USB serial cable from a browser or SSH client | [USB serial console](docs/serial-console.md) |
 | Show stand progress on the provisioner's monitor | [HDMI display](docs/hdmi-display.md) |
 | Use a small front panel display | [FPMS display](docs/fpms-display.md) |
 | Set station time zone and NTP servers | [System time settings](docs/system-time.md) |
