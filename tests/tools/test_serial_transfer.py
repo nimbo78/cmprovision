@@ -91,6 +91,23 @@ class SerialTransferTest(unittest.TestCase):
                 b"ESN of slot 2: TEST00002\r\n<core-sw>")
         self.assertIsNone(getattr(self.p, "device_serial", None))
 
+    def test_huawei_display_device_esn_records_one_serial_at_the_return_prompt(self):
+        self.rx(b"<core-sw>")
+        self.p.manual(b"display device ")
+        self.rx(b"display device ")
+        self.p.manual(b"esn\r")
+        self.rx(b"esn\r\n ESN of slot 1: 4E23TEST8387\r\n")
+        self.assertIsNone(self.p.device_serial)
+        self.rx(b"<core-sw>")
+        self.assertEqual(self.p.device_serial, "4E23TEST8387")
+
+    def test_huawei_display_device_esn_does_not_choose_a_slot_in_a_stack(self):
+        self.rx(b"<core-sw>")
+        self.p.manual(b"display device esn\r")
+        self.rx(b"display device esn\r\nESN of slot 1: TEST00001\r\n"
+                b"ESN of slot 2: TEST00002\r\n<core-sw>")
+        self.assertIsNone(self.p.device_serial)
+
     def test_huawei_display_version_header_stays_output_across_reads(self):
         heading = b"S5735I-S8U4XN-V2 version information:"
         for split in (False, True):

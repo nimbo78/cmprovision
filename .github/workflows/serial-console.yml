@@ -114,7 +114,7 @@ jobs:
 
           The web console uses the cmprovision Premium theme, with matching buttons, fields, light and dark modes, and a compact Remote access layout.
 
-          Open **Port details → Read serial number** to show the Cisco system serial number or Huawei ESN in **Last seen**. The [operator guide](@DOCS@/operator-guide.md) covers browser and SSH access, cable selection and troubleshooting.
+          Open **Port details → Read serial number** to show the Cisco system serial number or Huawei ESN in **Last seen**. Entering the full `display device esn` command on a supported Huawei also records the ESN when the response contains one distinct number. The [operator guide](@DOCS@/operator-guide.md) covers browser and SSH access, cable selection and troubleshooting.
 
           Verify `SHA256SUMS.minisig` with the trusted cmprovision publisher key, then verify the package against `SHA256SUMS`.
 
@@ -126,7 +126,7 @@ jobs:
 
           Веб-консоль использует общую тему Premium из cmprovision. Обновлены кнопки, поля, светлый и тёмный режимы и компоновка Remote access.
 
-          В **Port details → Read serial number** можно считать системный серийный номер Cisco или ESN Huawei. Номер появится в **Last seen**. [Руководство оператора](@DOCS@/ru/operator-guide.md) описывает вход, выбор кабеля и диагностику подключения.
+          В **Port details → Read serial number** можно считать системный серийный номер Cisco или ESN Huawei. Номер появится в **Last seen**. На поддерживаемых моделях Huawei можно также ввести полную команду `display device esn`. Консоль сохраняет ESN, если в ответе один уникальный номер. [Руководство оператора](@DOCS@/ru/operator-guide.md) описывает вход, выбор кабеля и диагностику подключения.
 
           Сверьте подпись `SHA256SUMS.minisig` доверенным ключом издателя cmprovision, затем проверьте сумму пакета по `SHA256SUMS`.
           NOTES

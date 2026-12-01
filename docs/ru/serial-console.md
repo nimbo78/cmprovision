@@ -16,7 +16,7 @@
 
 ### Чтение серийного номера устройства
 
-После входа в консоль устройства откройте **Port details → Read serial number**. Номер появится в **Device serial** и рядом с hostname в **Last seen**. У Cisco IOS команда `show version` возвращает `System serial number`. У Huawei YunShan команда `display device elabel brief` возвращает `Equipment SN(ESN)`. Для опознанного устройства Huawei VRP кнопка использует `display esn`. Консоль сохраняет номер, если из ответа можно однозначно определить один номер.
+После входа в консоль устройства откройте **Port details → Read serial number**. Номер появится в **Device serial** и рядом с hostname в **Last seen**. У Cisco IOS команда `show version` возвращает `System serial number`. У Huawei YunShan команда `display device elabel brief` возвращает `Equipment SN(ESN)`. Для опознанного устройства Huawei VRP кнопка использует `display esn`. На моделях Huawei, которые поддерживают `display device esn`, эту команду можно ввести целиком вручную. Консоль сохраняет номер, если из ответа можно однозначно определить один номер.
 
 После **Disconnect** отметка **Last seen** остаётся в интерфейсе. Если переставили второй конец кабеля, подключитесь к новому устройству и считайте номер снова. Поле **Stable port** идентифицирует USB-адаптер.
 
