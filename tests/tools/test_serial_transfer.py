@@ -63,6 +63,35 @@ class SerialTransferTest(unittest.TestCase):
         self.rx(b"\r\nswitch#")
         self.assertEqual(self.p.snapshot()["stage"], "done")
 
+    def test_huawei_display_version_header_stays_output_across_reads(self):
+        heading = b"S5735I-S8U4XN-V2 version information:"
+        for split in (False, True):
+            with self.subTest(split=split):
+                self.setUp()
+                self.start("display version\ndisplay clock", b"<core-sw>")
+                self.submit(b"display version")
+                output = b"\r\n" + YUN_INDUSTRIAL_VERSION + b"\r\n" + heading
+                rest = b"\r\n1.PCB Version : ES5D2V12S036 VER A\r\n<core-sw>"
+                if split:
+                    self.rx(output)
+                    self.assertEqual(self.p.snapshot()["stage"], "awaiting")
+                    self.assertEqual(self.p.take_output(), b"")
+                    self.rx(rest)
+                else:
+                    self.rx(output + rest)
+                self.assertEqual((self.p.snapshot()["stage"], self.p.snapshot()["done"]), ("between", 1))
+                self.p.action("next", self.now)
+                self.submit(b"display clock")
+                self.rx(b"\r\n07:50:30\r\n<core-sw>")
+                self.assertEqual((self.p.snapshot()["stage"], self.p.snapshot()["done"]), ("done", 2))
+
+    def test_huawei_version_header_is_not_special_for_other_commands(self):
+        self.start("display clock", b"<core-sw>")
+        self.submit(b"display clock")
+        self.rx(b"\r\nS5735I-S8U4XN-V2 version information:\r\n<core-sw>")
+        self.assertEqual(self.p.snapshot()["stage"], "uncertain")
+        self.assertEqual(self.p.take_output(), b"")
+
     def test_preflight_whole_file_and_source_numbers(self):
         self.rx(b"<core-sw>")
         for bad in ["bad\tline", "header login information ^", "# text", "!Software Version 2",

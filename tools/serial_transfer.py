@@ -30,6 +30,7 @@ READ_ONLY = {"ios": r"show\s+(?:interfaces\s+status|version)",
 IOS_VERSION_NOTICE = "A summary of U.S. laws governing Cisco cryptographic products may be found at:"
 IOS_VERSION_URLS = ("http://www.cisco.com/wwl/export/crypto/tool/stqrg.html",
                     "https://www.cisco.com/wwl/export/crypto/tool/stqrg.html")
+HUAWEI_VERSION_HEADING = "S5735I-S8U4XN-V2 version information:"
 
 
 @dataclass(frozen=True)
@@ -547,6 +548,7 @@ class ConsoleProtocol:
         family = self._context.family
         bulk = self._mode == "bulk"
         ios_version = family == "ios" and cmd.lower().split() == ["show", "version"]
+        huawei_version = family == "huawei" and cmd.lower().split() == ["display", "version"]
         if bulk and any(NEW_SESSION.search(s) for s in lines):
             self._halt("uncertain", "The device requested login or initial setup. Inspect the terminal.")
             return
@@ -560,6 +562,8 @@ class ConsoleProtocol:
                     continue
                 if index + 2 == len(lines) and any(url.startswith(link) for url in IOS_VERSION_URLS):
                     return  # The USB read ended in the middle of the printed link.
+            if huawei_version and earlier == HUAWEI_VERSION_HEADING:
+                continue
             if earlier != "[OK]" and (question(earlier, family) or looks_interactive(earlier)):
                 self._halt("uncertain", "Multiple device prompts arrived in one response.")
                 return
@@ -627,7 +631,9 @@ class ConsoleProtocol:
                 self._stage, self._advance = "between", now + .090
         elif bulk and WARNING_LINE.match(tail.lstrip()):
             return  # Wait for the rest of the warning or its question.
-        elif looks_interactive(tail) and not (ios_version and tail == IOS_VERSION_NOTICE):
+        elif looks_interactive(tail) and not (
+            (ios_version and tail == IOS_VERSION_NOTICE) or (huawei_version and tail == HUAWEI_VERSION_HEADING)
+        ):
             self._halt("uncertain", "Unexpected prompt. Inspect the terminal before continuing.")
 
     def _bulk_answer(self, kind, tail, lines, cmd, now):
