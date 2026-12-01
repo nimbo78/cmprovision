@@ -62,6 +62,7 @@ class SerialPackageTest(unittest.TestCase):
                     and unit in line.split()]
         self.assertEqual(1, len(installs))
         self.assertIn("--no-enable --no-start", installs[0])
+        self.assertIn("--no-stop-on-upgrade", installs[0])
         self.assertIn(f"-X{unit}", "\n".join(rules))
         service = (ROOT / "debian" / unit).read_text()
         self.assertIn("ConditionPathExists=/etc/default/cmprovision-serial-tcp.json", service)
