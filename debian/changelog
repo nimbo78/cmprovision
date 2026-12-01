@@ -1,12 +1,13 @@
-cmprovision4 (2.30.19~dev2) trixie; urgency=medium
+cmprovision4 (2.30.19) trixie; urgency=medium
 
   * Configure remote USB consoles from the web interface.
   * Offer encrypted per-cable SSH connections with password or Ed25519
     authentication alongside existing Raw TCP access.
+  * Set the management address and per-cable idle timeout in the web UI.
   * Show the last observed Cisco system serial number or Huawei ESN in
     the web console after a successful identity query.
 
- -- cmprovision contributors <cmprovision@localhost>  Tue, 01 Dec 2026 15:19:27 +0300
+ -- cmprovision contributors <cmprovision@localhost>  Tue, 01 Dec 2026 15:29:00 +0300
 
 cmprovision4 (2.30.18) trixie; urgency=medium
 
