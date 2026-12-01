@@ -5,19 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ session.csrf }}">
     <title>{% block title %}Serial console{% endblock %}</title>
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+    <script src="{{ url_for('static', filename='js/appearance.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm/xterm.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/standalone.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/serial-console.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/standalone.css') }}">
 </head>
-<body>
+<body class="font-sans antialiased">
     <header class="console-header">
-        <a href="{{ url_for('console') }}">cmprovision · Console</a>
-        {% if g.user %}
-            <form method="post" action="{{ url_for('logout') }}">
-                <input type="hidden" name="csrf" value="{{ session.csrf }}">
-                <button class="cmp-btn cmp-btn-secondary">Sign out</button>
-            </form>
-        {% endif %}
+        <div class="console-header-inner">
+            <a class="console-brand" href="{{ url_for('console') }}">
+                <img class="cmp-mark" src="{{ url_for('static', filename='favicon.svg') }}" alt="">
+                <span>cmprovision</span>
+            </a>
+            {% if g.user %}
+                <form method="post" action="{{ url_for('logout') }}">
+                    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                    <button class="cmp-btn cmp-btn-secondary">Sign out</button>
+                </form>
+            {% endif %}
+        </div>
     </header>
     <main>{% block body %}{% endblock %}</main>
 </body>
