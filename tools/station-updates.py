@@ -12,7 +12,7 @@ from types import SimpleNamespace
 # -I intentionally omits the script directory: only this root-owned package directory is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from update_broker import Broker, decode_request, reconcile
-from update_manifest import UpdateError
+from update_manifest import UpdateError, is_minisign_public_key
 from update_store import UpdateStore
 from update_system import LinuxSystem
 from update_transport import ReleaseSource
@@ -20,16 +20,24 @@ from update_worker import Worker
 from update_diagnostics import journal
 
 
-def source():
+def source(*, repair_key=False):
     config = Path('/etc/cmprovision-updates/publisher.json')
-    for path in (config.parent, config, config.parent/'publisher.pub'):
+    key = config.with_name('publisher.pub')
+    for path, expected in ((config.parent, stat.S_ISDIR), (config, stat.S_ISREG), (key, stat.S_ISREG)):
         info = path.lstat()
-        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+        if info.st_uid != 0 or info.st_mode & 0o022 or not expected(info.st_mode):
             raise UpdateError('The publisher configuration is not root-owned and protected.')
     value = json.loads(config.read_text())
     if set(value) != {'repository'} or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value['repository']):
         raise UpdateError('The publisher configuration is invalid.')
-    return ReleaseSource(value['repository'], config.parent/'publisher.pub')
+    if repair_key:
+        # Older full restores installed this conffile as root:root 0600. Keep custom publisher keys.
+        with os.fdopen(os.open(key, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if (info.st_mode == (stat.S_IFREG | 0o600) and (info.st_uid, info.st_gid, info.st_nlink) == (0, 0, 1)
+                    and is_minisign_public_key(stream)):
+                os.fchmod(stream.fileno(), 0o644)
+    return ReleaseSource(value['repository'], key)
 
 
 def main():
@@ -44,7 +52,7 @@ def main():
         elif args == ['--initialize']:
             from update_recovery import install_dispatcher
             install_dispatcher(store)
-            publisher = source()
+            publisher = source(repair_key=True)
             system = LinuxSystem(store)
             if not store.snapshot()['pending']:
                 try: context = system.context()

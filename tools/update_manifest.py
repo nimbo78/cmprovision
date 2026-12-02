@@ -1,4 +1,5 @@
 """Versioned, signed update contract shared by the publisher and station executor."""
+import base64
 from datetime import datetime
 import json
 from pathlib import Path
@@ -23,6 +24,21 @@ SHA_RE = r'[0-9a-f]{64}'
 
 class UpdateError(ValueError):
     """A safe operator-facing rejection. Never include credentials or private file contents."""
+
+
+def is_minisign_public_key(stream):
+    """Recognize a public key before allowing unprivileged readers to see its contents."""
+    data = stream.read(4097)
+    # minisign ignores the first (comment) line. Refuse files with any additional payload.
+    lines = data.rstrip(b'\r\n').splitlines()
+    if len(data) > 4096 or len(lines) != 2:
+        return False
+    try:
+        key = base64.b64decode(lines[1], validate=True)
+    except ValueError:
+        return False
+    # Algorithm tag, 8-byte key ID and 32-byte Ed25519 public key.
+    return len(key) == 42 and key.startswith(b'Ed')
 
 
 def canonical_bytes(value):

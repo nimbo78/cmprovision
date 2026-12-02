@@ -1,21 +1,13 @@
-import base64
-import hashlib
-import io
 import os
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
 
-from support import manifest, signed, CONTEXT
+from support import CONTEXT, signed_utility_archive, utility_files
 from update_manifest import UpdateError
 from update_store import UpdateStore
-from update_utility import ManagedUtility, verify_tree
-
-
-FILES = ['kernel8.img', 'scriptexecute.img', 'config.txt', 'cmdline.txt', 'start4.elf', 'fixup4.dat',
-         'bcm2711-rpi-cm4.dtb', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb',
-         'overlays/dwc2.dtbo', 'overlays/spi-gpio40-45.dtbo', 'usb/bootfiles.bin', 'usb/boot.img', 'usb/config.txt']
+from update_utility import ManagedUtility
 
 
 class UtilityTest(unittest.TestCase):
@@ -24,26 +16,10 @@ class UtilityTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.store = UpdateStore(self.root/'updates', self.root/'run', owner=os.getuid())
-        self.files = {name: ('payload '+name).encode() for name in FILES}
-        lines = ['version=2026.11.1', 'bits=64', 'kernel=6.18.50-cmprovision']
-        lines += [f'file={hashlib.sha256(data).hexdigest()} {len(data)} {name}' for name, data in self.files.items()]
-        self.files['MANIFEST'] = ('\n'.join(lines)+'\n').encode()
-        self.value = manifest('utility-os')
+        self.files = utility_files()
 
     def archive(self, extra=None):
-        archive = self.root/'payload.tar.gz'
-        with tarfile.open(archive, 'w:gz') as output:
-            for name, data in self.files.items():
-                member = tarfile.TarInfo('boot/'+name)
-                member.size = len(data)
-                output.addfile(member, io.BytesIO(data))
-            if extra: output.addfile(extra, io.BytesIO(b'x'*extra.size))
-        asset = self.value['assets'][0]
-        asset.update(size=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
-        raw, signature, key = signed(self.root/('signing-'+str(len(list(self.root.glob('signing-*'))))), self.value)
-        envelope = {'id': hashlib.sha256(raw).hexdigest(), 'raw': base64.b64encode(raw).decode(),
-            'signature': base64.b64encode(signature).decode(), 'manifest': self.value}
-        return archive, envelope, key
+        return signed_utility_archive(self.root, self.files, extra)
 
     def test_checked_archive_is_installed_without_changing_active_link(self):
         archive, envelope, key = self.archive()
