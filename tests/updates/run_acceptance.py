@@ -170,14 +170,23 @@ def run():
     inventory = boot/'MANIFEST'
     lines = inventory.read_text().splitlines()
     old_version = next(line for line in lines if line.startswith('version='))
-    inventory.write_text('\n'.join('version=2026.11.1' if line == old_version else line for line in lines)+'\n')
-    archive = fixture/'utility-os-2026.11.1.tar.gz'
+    bundled_version = old_version.split('=', 1)[1]
+    if bundled_version.count('.') == 1:
+        bundled_version += '.0'
+    utility_version = candidate_version(bundled_version)
+    utility_tag = f'utility-os-{utility_version}'
+    selector = f'managed:{utility_version}'
+    kernel_line = next(line for line in lines if line.startswith('kernel='))
+    kernel = re.search(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]+)?', kernel_line)
+    assert kernel, 'Utility OS boot inventory must identify the kernel.'
+    inventory.write_text('\n'.join(f'version={utility_version}' if line == old_version else line for line in lines)+'\n')
+    archive = fixture/f'{utility_tag}.tar.gz'
     with tarfile.open(archive, 'w:gz') as output: output.add(boot, arcname='boot')
-    uos = dict(value, component='utility-os', version='2026.11.1', tag='utility-os-2026.11.1',
+    uos = dict(value, component='utility-os', version=utility_version, tag=utility_tag,
         compatibility=dict(value['compatibility'], min_cmprovision=version),
         assets=[{'name': archive.name, 'size': archive.stat().st_size, 'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}],
-        sources={'name': 'utility-os-2026.11.1-legal-info.tar.gz', 'size': 1, 'sha256': 'a'*64},
-        utility={'architecture': 'aarch64', 'bits': 64, 'kernel': '6.18.50'})
+        sources={'name': f'{utility_tag}-legal-info.tar.gz', 'size': 1, 'sha256': 'a'*64},
+        utility={'architecture': 'aarch64', 'bits': 64, 'kernel': kernel[0]})
     raw_uos = canonical_bytes(uos)
     metadata_uos = fixture/'uos.json'
     metadata_uos.write_bytes(raw_uos)
@@ -187,7 +196,7 @@ def run():
     source.selected = utility_envelope
     source.files[archive.name] = archive
     before = system.context()['utility_selector']
-    entry = operation('download', component='utility-os', tag='utility-os-2026.11.1')
+    entry = operation('download', component='utility-os', tag=utility_tag)
     assert entry['state'] == 'ready', entry
     assert system.context()['utility_selector'] == before
     # Preparing an OS is read-only. Roll back the application while its snapshot
@@ -209,7 +218,7 @@ def run():
     entry = operation('rollback', operation=application_result['id'])
     assert entry['state'] == 'succeeded', entry
     assert system.package('cmprovision4') == original
-    try: system.validate_utility('managed:2026.11.1')
+    try: system.validate_utility(selector)
     except UpdateError: pass
     else: raise AssertionError('Incompatible managed Utility OS accepted after application rollback.')
     print('PASS: real application rollback and prepared Utility OS compatibility rejection after downgrade.')
@@ -254,16 +263,16 @@ def run():
     assert application_result['state'] == 'succeeded', application_result
     assert system.package('cmprovision4') == version
     source.selected = utility_envelope
-    entry = operation('download', component='utility-os', tag='utility-os-2026.11.1')
+    entry = operation('download', component='utility-os', tag=utility_tag)
     assert entry['state'] == 'ready', entry
     ready_uos = next(item for item in store.snapshot()['ready'] if item['release']['component'] == 'utility-os')
     entry = operation('apply', candidate=ready_uos['id'], receipt=ready_uos['receipt'])
     assert entry['state'] == 'succeeded', entry
-    assert system.context()['utility_selector'] == 'managed:2026.11.1'
+    assert system.context()['utility_selector'] == selector
     entry = operation('rollback', operation=entry['id'])
     assert entry['state'] == 'succeeded', entry
     assert system.context()['utility_selector'] == before
-    entry = operation('activate', selector='managed:2026.11.1')
+    entry = operation('activate', selector=selector)
     assert entry['state'] == 'succeeded', entry
     assert [item['id'] for item in store.snapshot()['recoveries']] == [entry['id']]
     assert not Path(application_result['backup']['directory']).exists(), 'obsolete application snapshot was not reclaimed'
@@ -271,7 +280,7 @@ def run():
     assert stale['state'] == 'failed', stale
     assert stale['message'] == 'The selected recovery snapshot is no longer retained.', stale
     assert system.package('cmprovision4') == version
-    assert system.context()['utility_selector'] == 'managed:2026.11.1'
+    assert system.context()['utility_selector'] == selector
     assert not store.snapshot()['pending']
     print('PASS: signed Utility OS apply/rollback, one retained point and rejection of a retired application snapshot.')
 
