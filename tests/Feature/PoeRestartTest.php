@@ -455,11 +455,13 @@ class PoeRestartTest extends TestCase
 
     public function test_the_lock_outlasts_a_restart_of_a_whole_stand_whose_switch_stops_answering()
     {
-        // 48 ports, every SNMP request times out after 2 s (PhpSnmpClient: 1 s and one retry): each switch-off once,
-        // then each switch-on three times a second apart, the ports half a second apart
+        // A slow Huawei may answer each write just before its timeout and make the readback run as well.
         $timeout = 2;
-        $worst = 48 * $timeout + PoeRestart::OFF_SECONDS
-            + 48 * (PoeControl::TRIES * $timeout + (PoeControl::TRIES - 1) + PoeRestart::STAGGER_MS / 1000);
-        $this->assertGreaterThan($worst, PoeRestart::LOCK_SECONDS);
+        $requests = 1 + 2 + 2 * PoeControl::TRIES; // preflight, switch-off and readback, switch-on attempts and readbacks
+        $perPort = $requests * $timeout + (PoeControl::TRIES - 1) + PoeRestart::STAGGER_MS / 1000;
+        foreach ([1, 2] as $switches) {
+            $ports = 48 * $switches;
+            $this->assertGreaterThan($ports * $perPort + PoeRestart::OFF_SECONDS, PoeRestart::lockSeconds($ports, $switches));
+        }
     }
 }

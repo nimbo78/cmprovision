@@ -28,7 +28,7 @@ class PoeRestart
     const STAGGER_MS = 500;
     /* The lock of switch N is LOCK.':'.N; Check write access takes it too */
     const LOCK = 'poe-restart';
-    // a whole 48-port stand whose switch stops answering: about 8.5 minutes of 2 s timeouts (PoeRestartTest)
+    // Minimum lease for small batches. Large batches hold all switch locks until the last readback.
     const LOCK_SECONDS = 600;
     const SNAPSHOT_SECONDS = 30;   // a restart decides on a snapshot at most this old
 
@@ -39,6 +39,15 @@ class PoeRestart
         $this->control = $control;
         $this->switch = $switch;
         $this->user = $user;
+    }
+
+    public static function lockSeconds(int $ports, int $switches): int
+    {
+        // Allow three seconds per SNMP request including its retry. Huawei adds a preflight GET;
+        // both the off write and each on attempt can be followed by a slow readback.
+        $requestsPerPort = 3 + 2 * PoeControl::TRIES;
+        $secondsPerPort = $requestsPerPort * 3 + (PoeControl::TRIES - 1) + self::STAGGER_MS / 1000;
+        return max(self::LOCK_SECONDS, (int) ceil(60 * $switches + self::OFF_SECONDS + $ports * $secondsPerPort));
     }
 
     /** Restart the ports these modules are on now */
@@ -181,10 +190,11 @@ class PoeRestart
             return $result;
 
         ksort($groups);   // locks are always taken in the same order
+        $lockSeconds = self::lockSeconds(array_sum(array_map('count', $groups)), count($groups));
         $locks = [];
         foreach (array_keys($groups) as $id)
         {
-            $lock = Cache::lock(self::LOCK.':'.$id, self::LOCK_SECONDS);
+            $lock = Cache::lock(self::LOCK.':'.$id, $lockSeconds);
             if (!$lock->get())
             {
                 foreach ($locks as $held)
@@ -195,7 +205,7 @@ class PoeRestart
         }
         try
         {
-            @set_time_limit(self::LOCK_SECONDS);
+            @set_time_limit($lockSeconds);
             $runs = [];
             foreach ($groups as $id => $group)
             {
@@ -219,7 +229,7 @@ class PoeRestart
                 foreach ($group as $tile)
                     if (!empty($tile['serial'])) $serials[] = $tile['serial'];
             try {
-                return \App\Services\ModuleOperationLock::run($serials, fn () => self::runAll($runs, $result), self::LOCK_SECONDS + 30);
+                return \App\Services\ModuleOperationLock::run($serials, fn () => self::runAll($runs, $result), $lockSeconds + 30);
             } catch (\RuntimeException $e) {
                 return ['error' => $e->getMessage()] + $result;
             }
