@@ -281,6 +281,12 @@ class PoeRestart
                 self::skip($result['skipped'], $tile['label'], 'no PoE object to write on '.$tile['label'], $this->switch->host);
                 continue;
             }
+            $blocker = $this->control->restartBlocker($oid);
+            if ($blocker !== null)
+            {
+                self::skip($result['skipped'], $tile['label'], $blocker, $this->switch->host);
+                continue;
+            }
             // the snapshot may be half a minute old and the ports go off one by one: a module that began writing its
             // bootloader since then would be left with one that no longer boots from the network
             try

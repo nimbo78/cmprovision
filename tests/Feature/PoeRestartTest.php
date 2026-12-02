@@ -60,6 +60,37 @@ class PoeRestartTest extends TestCase
             PoeRestart::message($result));
     }
 
+    public function test_huawei_restart_preserves_a_port_disabled_after_the_snapshot()
+    {
+        $cm = $this->stand();
+        $table = &$this->fake->tables[''];
+        unset($table[Poe::OID_HW_POWER_STATUS.'.8']);   // S5735I reports draw without the text status
+        $table[Poe::OID_HW_CONSUMING.'.8'] = 7000;
+        $this->assertSame('delivering', Stand::current()['map']['tiles']['s1p8']['poe']['state']);
+
+        $table[self::OID8] = 2;
+        $table[Poe::OID_HW_CONSUMING.'.8'] = 0;
+        $result = PoeRestart::modules([$cm], 'igor');
+
+        $this->assertSame(2, $this->fake->get(self::OID8));
+        $this->assertSame([], $this->fake->sets);
+        $this->assertNotEmpty($result['skipped']);
+        $this->assertSame(0, PoeOutage::count());
+    }
+
+    public function test_unreadable_huawei_enable_state_leaves_the_port_and_its_recovery_alone()
+    {
+        $cm = $this->stand();
+        unset($this->fake->tables[''][self::OID8]);
+
+        $result = PoeRestart::modules([$cm], 'igor');
+
+        $this->assertSame([], $this->fake->sets);
+        $this->assertStringNotContainsString('No Such Instance', PoeRestart::message($result)['text']);
+        $this->assertStringContainsString('write access', $result['skipped']['sw01 GE0/0/3']);
+        $this->assertSame(0, PoeOutage::count());
+    }
+
     public function test_a_port_shared_with_another_device_is_left_alone()
     {
         $cm = $this->stand();

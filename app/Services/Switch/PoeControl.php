@@ -41,6 +41,26 @@ class PoeControl
         return new self(app(SnmpClient::class, ['config' => array_merge($config, $config['write'])]));
     }
 
+    /* A Huawei S5735I can report watts without a power status. Read the selected port's
+       administrative state before recording an outage that would later enable it. */
+    public function restartBlocker(string $oid): ?string
+    {
+        if (!str_starts_with($oid, Poe::OID_HW_ENABLE.'.'))
+            return null;
+        try
+        {
+            return match ($this->value($oid)) {
+                self::ON => null,
+                self::OFF => 'PoE is disabled on the switch',
+                default => 'the switch returned an unknown PoE enable state',
+            };
+        }
+        catch (\Throwable)
+        {
+            return 'could not read the PoE enable state with the configured write access';
+        }
+    }
+
     public function switchOff(string $oid): void
     {
         $this->snmp->set($oid, 'i', self::OFF);
