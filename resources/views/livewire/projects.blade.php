@@ -32,7 +32,10 @@
                     <tbody>
                         @forelse($projects as $p)
                         <tr>
-                            <td>@if ($activeProject == $p->id) <b>{{ $p->name }}</b> (active project) @else {{ $p->name }} @endif</td>
+                            <td>
+                                @if ($activeProject == $p->id) <b>{{ $p->name }}</b> (active project) @else {{ $p->name }} @endif
+                                <x-project-boot-warning :resumable="$p->split_image && $p->image_id" :firmware="$p->eeprom_firmware" :settings="$p->eeprom_settings" />
+                            </td>
                             <td>@if ($p->image) {{ $p->image->filename }} @else - @endif</td>
                             <td>
                                 <button wire:click="edit({{ $p->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Edit</button>
