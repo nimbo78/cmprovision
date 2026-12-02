@@ -1,3 +1,15 @@
+cmprovision4 (2.30.21) trixie; urgency=medium
+
+  * Bundle Utility OS 2026.12 for CM4 and Raspberry Pi 4.
+  * Warn before activating a split-image project whose EEPROM settings
+    can prevent recovery over Ethernet after an interrupted write.
+  * Check the selected Huawei port's live PoE state before a restart and
+    hold the switch locks through all power-on attempts in a batch.
+  * Restore web-verifier access to valid public publisher keys after
+    full restore and repair permissions during package configuration.
+
+ -- cmprovision contributors <cmprovision@localhost>  Wed, 02 Dec 2026 22:45:50 +0300
+
 cmprovision4 (2.30.20) trixie; urgency=medium
 
   * Capture the Huawei ESN in the embedded web console after a successful
