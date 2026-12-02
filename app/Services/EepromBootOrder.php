@@ -9,30 +9,71 @@ class EepromBootOrder
 
     public static function allowsEthernet(string $settings): bool
     {
+        $settings = EepromImage::normalizeConfig($settings);
+        if (strlen($settings) > EepromImage::MAX_BOOTCONF_SIZE) return false;
         $filters = [];
-        // Without an explicit BOOT_ORDER, Ethernet is absent from the firmware default.
-        $withoutEthernet = array_map(fn ($model) => ['model' => $model], self::MODELS);
+        $settingsByName = [
+            'BOOT_ORDER' => [['when' => [], 'value' => '0xf41']],
+            'SD_BOOT_MAX_RETRIES' => [['when' => [], 'value' => '0']],
+        ];
 
-        foreach (explode("\n", EepromImage::normalizeConfig($settings)) as $line) {
+        foreach (explode("\n", $settings) as $line) {
             $line = rtrim($line);
             if (preg_match('/^\[([^\]]+)\]$/D', $line, $section)) {
                 $filters = self::applyFilter($filters, $section[1]);
                 continue;
             }
-            if (!str_starts_with($line, 'BOOT_ORDER=') || isset($filters['none'])) continue;
-
-            $reachable = self::reachesEthernet(substr($line, strlen('BOOT_ORDER=')));
-            foreach (self::MODELS as $model) {
-                if (isset($filters['model']) && $filters['model'] !== $model) continue;
-                $scope = ['model' => $model] + $filters;
-                // A later order replaces earlier ones on every board covered by this filter.
-                $withoutEthernet = array_filter($withoutEthernet,
-                    fn ($earlier) => array_diff_assoc($scope, $earlier) !== []);
-                if (!$reachable) $withoutEthernet[] = $scope;
+            if (isset($filters['none']) || !preg_match('/^(BOOT_ORDER|SD_BOOT_MAX_RETRIES)=(.*)$/D', $line, $setting)) continue;
+            $when = $filters;
+            if (preg_match('/^gpio(\d+)=([01])$/D', $when['gpio'] ?? '', $pin)) {
+                unset($when['gpio']);
+                $when['pin:'.(int) $pin[1]] = $pin[2];
             }
+            if (isset($when['expression'])) {
+                $expression = $when['expression'];
+                if (preg_match('/^([a-z_0-9]+)=(0[xX][[:xdigit:]]+|[0-9]+)$/D', $expression, $equals)) {
+                    $when['register:'.$equals[1]] = intval($equals[2], str_starts_with(strtolower($equals[2]), '0x') ? 16 : 10);
+                } else {
+                    $when['expr:'.$expression] = true;
+                }
+                unset($when['expression']);
+            }
+            $settingsByName[$setting[1]][] = ['when' => $when, 'value' => $setting[2]];
         }
 
-        return $withoutEthernet === [];
+        $orders = $settingsByName['BOOT_ORDER'];
+        $retries = $settingsByName['SD_BOOT_MAX_RETRIES'];
+        foreach ($orders as $i => $order) {
+            foreach ($retries as $j => $retry) {
+                if (self::reachesEthernet($order['value'], trim($retry['value']) === '-1')) continue;
+                $when = $order['when'] + $retry['when'];
+                if (array_diff_assoc($retry['when'], $when)) continue; // the settings require conflicting values
+
+                // Only the last matching assignment to each property takes effect on a given board.
+                $later = array_merge(array_slice($orders, $i + 1), array_slice($retries, $j + 1));
+                foreach (self::MODELS as $model) {
+                    if (isset($when['model']) && $when['model'] !== $model) continue;
+                    if (self::canStillApply($when + ['model' => $model], $later)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static function canStillApply(array $board, array $later): bool
+    {
+        $overriddenLevels = [];
+        foreach ($later as $assignment) {
+            $remaining = array_diff_assoc($assignment['when'], $board);
+            if (!$remaining) return false; // every board in this scope takes the later value
+            if (count($remaining) !== 1) continue;
+            $pin = array_key_first($remaining);
+            if (!str_starts_with($pin, 'pin:') || isset($board[$pin])) continue;
+            // Each section can filter on one GPIO. Two later assignments can cover both levels.
+            if (isset($overriddenLevels[$pin]) && $overriddenLevels[$pin] !== $remaining[$pin]) return false;
+            $overriddenLevels[$pin] = $remaining[$pin];
+        }
+        return true;
     }
 
     private static function applyFilter(array $filters, string $section): array
@@ -61,11 +102,12 @@ class EepromBootOrder
         return $filters;
     }
 
-    private static function reachesEthernet(string $order): bool
+    private static function reachesEthernet(string $order, bool $retrySdForever): bool
     {
         if (!preg_match('/^0x([0-9a-f]{1,8})$/iD', $order, $digits)) return false;
         foreach (str_split(strrev($digits[1])) as $mode) {
             if ($mode === '2') return true;
+            if ($mode === '1' && $retrySdForever) return false;
             // eMMC, USB storage, NVMe and HTTP can fall through. Card detect, RPIBOOT,
             // STOP and RESTART wait or loop before the next mode.
             if (!str_contains('14567', $mode)) return false;

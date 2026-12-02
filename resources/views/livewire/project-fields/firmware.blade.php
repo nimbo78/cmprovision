@@ -40,7 +40,7 @@
               @endif
               <div class="mb-4">
                   <label for="eeprom_settings" class="block text-fg text-sm font-bold mb-2">EEPROM settings:</label>
-                  <textarea type="text" id="eeprom_settings" name="eeprom_settings" wire:model.blur="eeprom_settings" class="h-28 cmp-field w-full font-mono"></textarea>
+                  <textarea id="eeprom_settings" name="eeprom_settings" wire:model.live="eeprom_settings" class="h-28 cmp-field w-full font-mono"></textarea>
                   @error('eeprom_settings') <span class="text-neg">{{ $message }}</span>@enderror
               </div>
               @endif

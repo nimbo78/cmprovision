@@ -91,6 +91,10 @@ class ProjectActivationTest extends TestCase
         $image = $this->image();
         $form = Livewire::test(Projects::class)->call($editor)->set('name', 'Sensor')
             ->set('image_id', $image->id)->set('split_image', true)->set('firmware', 'default/pieeprom-2026-09-23.bin');
+        if ($editor === 'create') {
+            $form->assertSeeHtml('wire:model.live="eeprom_settings"')
+                ->assertSeeHtml('x-bind:disabled="($wire.eeprom_settings ??');
+        }
         if ($editor === 'createWizard') {
             while ($form->get('wizardStep') < 7) $form->call('nextWizardStep')->assertHasNoErrors();
         }
@@ -132,6 +136,15 @@ class ProjectActivationTest extends TestCase
             'firmware default with no explicit order' => ['', true],
             'only a commented order' => ["[all]\n# BOOT_ORDER=0xf21", true],
             'eMMC then Ethernet' => ['BOOT_ORDER=0xf21', false],
+            'eMMC retries forever before Ethernet' => ["BOOT_ORDER=0xf21\nSD_BOOT_MAX_RETRIES=-1", true],
+            'Ethernet is first even with infinite retries' => ["SD_BOOT_MAX_RETRIES=-1\nBOOT_ORDER=0xf12", false],
+            'finite retries override infinite retries' => ["SD_BOOT_MAX_RETRIES=-1\nBOOT_ORDER=0xf21\nSD_BOOT_MAX_RETRIES=3", false],
+            'only the CM4 retries forever' => ["BOOT_ORDER=0xf21\n[cm4]\nSD_BOOT_MAX_RETRIES=-1", true],
+            'conditional retries and order on opposite pin levels' => ["BOOT_ORDER=0xf12\n[gpio4=0]\nBOOT_ORDER=0xf21\n[gpio4=1]\nSD_BOOT_MAX_RETRIES=-1", false],
+            'conditional retries and order on independent pins' => ["BOOT_ORDER=0xf12\n[gpio4=0]\nBOOT_ORDER=0xf21\n[gpio5=1]\nSD_BOOT_MAX_RETRIES=-1", true],
+            'both GPIO levels cover the default' => ["[gpio4=0]\nBOOT_ORDER=0xf21\n[gpio4=1]\nBOOT_ORDER=0xf12", false],
+            'different values of the same EEPROM register' => ["BOOT_ORDER=0xf12\n[bootvar0=1]\nBOOT_ORDER=0xf21\n[bootvar0=2]\nSD_BOOT_MAX_RETRIES=-1", false],
+            'the same partition in hex and decimal' => ["BOOT_ORDER=0xf12\n[partition=0x3e]\nBOOT_ORDER=0xf21\n[partition=62]\nSD_BOOT_MAX_RETRIES=-1", true],
             'Ethernet first' => ['BOOT_ORDER=0xf12', false],
             'other storage before Ethernet and uppercase hex' => ["[pi4]\r\n# eMMC, USB, Ethernet\r\nBOOT_ORDER=0XF241", false],
             'property names are case-sensitive' => ['boot_order=0xf21', true],

@@ -279,7 +279,7 @@ The disk of the provisioner is small (29 GB on the stand's M4+), and the Images 
 
 A broken connection no longer fails the write. The module downloads, decompresses and writes the image in one stream; when the connection breaks (a switch hiccup, an nginx restart, a re-plugged cable), curl starts again from the byte it got to while the decompressor and `dd` keep running. Server errors (5xx) and lost connections are retried every 5 seconds; after 10 minutes without a byte the write fails, and an answer like 404 (the image was deleted) fails it at once.
 
-The writer clears the partition table (the first MiB of the image) and restores it last. After a power cut during writing, the CM4 can return to the provisioner if its EEPROM boot order includes Ethernet. For example, `BOOT_ORDER=0xf21` tries eMMC first, then Ethernet. With an eMMC-only boot order, the CM4 can need USB Prep to get back on the network even when the provisioner has saved its progress.
+The writer clears the partition table (the first MiB of the image) and restores it last. After a power cut during writing, `BOOT_ORDER=0xf21` lets the CM4 try eMMC first, then return to the provisioner over Ethernet. This requires a finite `SD_BOOT_MAX_RETRIES` (the default is `0`). With infinite retries (`-1`) or an eMMC-only boot order, the CM4 can need USB Prep even when the provisioner has saved its progress.
 
 A project with **Split the image into 512 MB pieces** goes further: a module restarted during the write, or after a failed write, continues from its last verified piece and downloads only the rest.
 
