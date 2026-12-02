@@ -24,7 +24,8 @@
       </div>
   
       <div class="bg-head px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
-        <span class="flex w-full rounded-md shadow-sm sm:ml-3 sm:w-auto">
+        <fieldset class="flex w-full rounded-md shadow-sm sm:ml-3 sm:w-auto"
+                  x-bind:disabled="($wire.eeprom_settings ?? '') !== @js((string) $eeprom_settings)">
           @if ($stationEnabled || $savedStationSetup)
           <x-confirms-password wire:then="store"><button type="button" class="cmp-btn w-full">Save</button></x-confirms-password>
           @else
@@ -32,7 +33,7 @@
             Save
           </button>
           @endif
-        </span>
+        </fieldset>
         <span class="mt-3 flex w-full rounded-md shadow-sm sm:mt-0 sm:w-auto">
             
           <button wire:click="closeModal()" type="button" class="inline-flex justify-center w-full rounded-md border border-pline px-4 py-2 bg-panel text-base leading-6 font-medium text-fg shadow-sm hover:text-fg focus:outline-none focus:border-accent focus:ring focus:ring-accent transition ease-in-out duration-150 sm:text-sm sm:leading-5">

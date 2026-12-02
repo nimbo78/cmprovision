@@ -298,18 +298,11 @@ class RestoreTest(unittest.TestCase):
         self.assertLess(calls.index('unpack'), calls.index('database'))
         self.assertLess(calls.index('database'), calls.index('configure'))
 
-    def test_restored_public_display_and_ntp_settings_are_readable_but_secrets_stay_private(self):
+    def apply_staged_settings(self, stage, names):
         import subprocess
         from types import SimpleNamespace
         from backup_store import BackupStore
         from backup_restore_system import LinuxRestoreSystem
-        public = ['etc/default/cmprovision-fpms.json', 'etc/default/cmprovision-wallboard.json',
-                  'etc/systemd/timesyncd.conf', 'etc/systemd/timesyncd.conf.d/90-cmprovision.conf']
-        private = ['etc/NetworkManager/system-connections/stand.nmconnection', 'etc/ssh/ssh_host_ed25519_key']
-        stage = self.root/'stage'
-        for name in public + private:
-            path = stage/'system'/name; path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b'fixture'); path.chmod(0o777)
         store = BackupStore(self.root/'state', self.root/'run', owner=os.getuid())
         job, _ = store.begin('e'*64, 'download', {'images': False, 'packages': False}, action='restore')
         store.mark_pending(job['id'], {})
@@ -320,12 +313,79 @@ class RestoreTest(unittest.TestCase):
             def www(inner, *args): return {'ok': True}
             def _restore_utility(inner, archive, plan, stage): pass
         system = Effects(store, root=self.root, runner=lambda argv, **options: subprocess.CompletedProcess(argv, 0, stdout='', stderr=''))
-        plan = {'install': [], 'system': public + private, 'remove': [], 'accounts': [], 'groups': []}
+        plan = {'install': [], 'system': names, 'remove': [], 'accounts': [], 'groups': []}
         system.apply_restore(SimpleNamespace(manifest={'options': {'images': False, 'packages': False}}), plan, stage)
+
+    def test_restored_public_display_and_ntp_settings_are_readable_but_secrets_stay_private(self):
+        public = ['etc/default/cmprovision-fpms.json', 'etc/default/cmprovision-wallboard.json',
+                  'etc/systemd/timesyncd.conf', 'etc/systemd/timesyncd.conf.d/90-cmprovision.conf']
+        private = ['etc/NetworkManager/system-connections/stand.nmconnection', 'etc/ssh/ssh_host_ed25519_key',
+                   'etc/cmprovision-updates/publisher.json']
+        stage = self.root/'stage'
+        for name in public + private:
+            path = stage/'system'/name; path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture'); path.chmod(0o777)
+        self.apply_staged_settings(stage, public + private)
         for name in public:
             self.assertEqual(0o644, (self.root/name).stat().st_mode & 0o777, name)
         for name in private:
             self.assertEqual(0o600, (self.root/name).stat().st_mode & 0o777, name)
+
+    def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
+        import shutil
+        import subprocess
+        import sys
+        from update_store import UpdateStore
+        from update_utility import ManagedUtility
+        from updates.support import signed_utility_archive
+
+        if os.geteuid() != 0:
+            self.skipTest('the www-data validator requires root to switch users')
+        self.root.chmod(0o755)
+        archive, envelope, public = signed_utility_archive(self.root)
+        # minisign accepts an operator's own comment and trailing blank lines.
+        public.write_bytes(b'Local station publisher\r\n'+public.read_bytes().splitlines()[1]+b'\r\n\r\n')
+        managed = self.root/'managed'
+        updates = UpdateStore(self.root/'updates', self.root/'updates-run')
+        selector = ManagedUtility(updates, managed, public).prepare(envelope, archive)
+
+        name = 'etc/cmprovision-updates/publisher.pub'
+        stage = self.root/'stage'
+        archived_key = stage/'system'/name
+        archived_key.parent.mkdir(parents=True)
+        shutil.copyfile(public, archived_key)
+        key = self.root/name
+        key.parent.mkdir(parents=True)  # This directory is installed by the package.
+        old_umask = os.umask(0o077)  # cmprovision-full-restore protects its staging files.
+        try:
+            self.apply_staged_settings(stage, [name])
+        finally:
+            os.umask(old_umask)
+
+        self.assertEqual('2026.11.1', ManagedUtility(root=managed, key=key).validate(selector)['version'])
+        tools = self.root/'lib'
+        tools.mkdir()
+        for module in ('update_utility.py', 'update_manifest.py'):
+            shutil.copyfile(ROOT/'tools'/module, tools/module)
+        check = subprocess.run(['/usr/sbin/runuser', '-u', 'www-data', '--', sys.executable, '-I', '-B', '-c',
+            'import sys; sys.path.insert(0, sys.argv[1]); from update_utility import ManagedUtility; '
+            'print(ManagedUtility(root=sys.argv[2], key=sys.argv[3]).validate(sys.argv[4])["version"])',
+            str(tools), str(managed), str(key), selector], capture_output=True, text=True)
+        self.assertEqual(0, check.returncode, check.stderr)
+        self.assertEqual('2026.11.1', check.stdout.strip())
+        self.assertEqual((0, 0, 0o644), (key.stat().st_uid, key.stat().st_gid, key.stat().st_mode & 0o777))
+
+    def test_restore_keeps_a_private_key_misfiled_as_publisher_pub_private(self):
+        from updates.support import keypair
+        _, private = keypair(self.root/'signing')
+        name = 'etc/cmprovision-updates/publisher.pub'
+        stage = self.root/'stage'
+        archived_key = stage/'system'/name
+        archived_key.parent.mkdir(parents=True)
+        archived_key.write_bytes(private.read_bytes())
+        self.apply_staged_settings(stage, [name])
+        self.assertEqual(private.read_bytes(), (self.root/name).read_bytes())
+        self.assertEqual(0o600, (self.root/name).stat().st_mode & 0o777)
 
     def test_recovery_repairs_only_its_interrupted_station_packages(self):
         import subprocess

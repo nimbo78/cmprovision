@@ -1,8 +1,12 @@
 """Signed release fixtures; generated private keys never leave temporary test directories."""
+import base64
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 
 TOOLS = Path(__file__).resolve().parents[2]/'tools'
 sys.path.insert(0, str(TOOLS))
@@ -51,3 +55,31 @@ def signed(directory, value):
     subprocess.run(['minisign', '-S', '-W', '-s', str(private), '-m', str(payload)],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return raw, (directory/'manifest.json.minisig').read_bytes(), public
+
+
+def utility_files():
+    names = ['kernel8.img', 'scriptexecute.img', 'config.txt', 'cmdline.txt', 'start4.elf', 'fixup4.dat',
+             'bcm2711-rpi-cm4.dtb', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb',
+             'overlays/dwc2.dtbo', 'overlays/spi-gpio40-45.dtbo', 'usb/bootfiles.bin', 'usb/boot.img', 'usb/config.txt']
+    files = {name: ('payload '+name).encode() for name in names}
+    lines = ['version=2026.11.1', 'bits=64', 'kernel=6.18.50-cmprovision']
+    lines += [f'file={hashlib.sha256(data).hexdigest()} {len(data)} {name}' for name, data in files.items()]
+    files['MANIFEST'] = ('\n'.join(lines)+'\n').encode()
+    return files
+
+
+def signed_utility_archive(directory, files=None, extra=None):
+    files = utility_files() if files is None else files
+    archive = directory/'payload.tar.gz'
+    with tarfile.open(archive, 'w:gz') as output:
+        for name, data in files.items():
+            member = tarfile.TarInfo('boot/'+name)
+            member.size = len(data)
+            output.addfile(member, io.BytesIO(data))
+        if extra: output.addfile(extra, io.BytesIO(b'x'*extra.size))
+    value = manifest('utility-os')
+    value['assets'][0].update(size=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+    raw, signature, key = signed(directory/('signing-'+str(len(list(directory.glob('signing-*'))))), value)
+    envelope = {'id': hashlib.sha256(raw).hexdigest(), 'raw': base64.b64encode(raw).decode(),
+                'signature': base64.b64encode(signature).decode(), 'manifest': value}
+    return archive, envelope, key

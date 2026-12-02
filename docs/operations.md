@@ -279,7 +279,7 @@ The disk of the provisioner is small (29 GB on the stand's M4+), and the Images 
 
 A broken connection no longer fails the write. The module downloads, decompresses and writes the image in one stream; when the connection breaks (a switch hiccup, an nginx restart, a re-plugged cable), curl starts again from the byte it got to while the decompressor and `dd` keep running. Server errors (5xx) and lost connections are retried every 5 seconds; after 10 minutes without a byte the write fails, and an answer like 404 (the image was deleted) fails it at once.
 
-The partition table (the first MiB of the image) is cleared before the write and written last. A module that loses power mid-write, a PoE restart included, finds no partition table on its eMMC and boots from the network again instead of a half-written image.
+The writer clears the partition table (the first MiB of the image) and restores it last. After a power cut during writing, `BOOT_ORDER=0xf21` lets the CM4 try eMMC first, then return to the provisioner over Ethernet. This requires a finite `SD_BOOT_MAX_RETRIES` (the default is `0`). With infinite retries (`-1`) or an eMMC-only boot order, the CM4 can need USB Prep even when the provisioner has saved its progress.
 
 A project with **Split the image into 512 MB pieces** goes further: a module restarted during the write, or after a failed write, continues from its last verified piece and downloads only the rest.
 
@@ -426,6 +426,8 @@ Verified switch models use the physical positions and printed port numbers of th
 Write access is optional and configured per switch: a write community for v2c, or a separate user for v3. **Check write access** writes one PoE port's current value back without cycling it. With write access, the module card, Ports and dashboard offer **Restart** for module/booting-Pi ports: PoE goes off for five seconds and then on. Ports leading to another switch or provisioner remain protected, as does a module currently writing its bootloader EEPROM. A port which fails to come back on is listed with **Power on**.
 
 On **Ports**, an explicitly selected port with Ethernet down also offers **Restart** when the switch reports PoE **delivering**. The confirmation names the port and explains that the connected device cannot be identified. No MAC or module record is required; disconnected historical modules are not added to batch restart selection. Merely enabled/searching PoE, a fault or deliberately disabled power does not qualify. Write access, fresh switch state and the last-moment EEPROM check still apply.
+
+On the Huawei S5735I-S8U4XN-V2 the SNMP write user needs read and write access to `HUAWEI-POE-MIB::hwPoePortEnable.<ifIndex>` for each port it controls. Before a restart, the station reads that port again. It proceeds only when the switch reports `enabled(1)`. The power reading in watts is a separate measurement.
 
 A device on a port that announces itself over LLDP or CDP (switches, access points, phones, WLAN Pi OS) is described on the port's details under **Says about itself**, and the line of each switch tells how many neighbors it knows; for a device that says nothing the details name the maker of its MAC address. See [what the device says about itself](unrecognized-devices.md#what-the-device-says-about-itself-lldp-and-cdp).
 

@@ -5,4 +5,5 @@
                     <span class="ml-3 text-sm">Set as active project</span>
                   </label>
                   @error('active') <span class="text-neg">{{ $message }}</span>@enderror
+                  <x-project-boot-warning :resumable="$split_image && $image_id" :firmware="$firmware" :settings="$eeprom_settings" />
               </div>     

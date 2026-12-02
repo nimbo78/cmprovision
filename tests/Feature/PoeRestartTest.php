@@ -60,6 +60,37 @@ class PoeRestartTest extends TestCase
             PoeRestart::message($result));
     }
 
+    public function test_huawei_restart_preserves_a_port_disabled_after_the_snapshot()
+    {
+        $cm = $this->stand();
+        $table = &$this->fake->tables[''];
+        unset($table[Poe::OID_HW_POWER_STATUS.'.8']);   // S5735I reports draw without the text status
+        $table[Poe::OID_HW_CONSUMING.'.8'] = 7000;
+        $this->assertSame('delivering', Stand::current()['map']['tiles']['s1p8']['poe']['state']);
+
+        $table[self::OID8] = 2;
+        $table[Poe::OID_HW_CONSUMING.'.8'] = 0;
+        $result = PoeRestart::modules([$cm], 'igor');
+
+        $this->assertSame(2, $this->fake->get(self::OID8));
+        $this->assertSame([], $this->fake->sets);
+        $this->assertNotEmpty($result['skipped']);
+        $this->assertSame(0, PoeOutage::count());
+    }
+
+    public function test_unreadable_huawei_enable_state_leaves_the_port_and_its_recovery_alone()
+    {
+        $cm = $this->stand();
+        unset($this->fake->tables[''][self::OID8]);
+
+        $result = PoeRestart::modules([$cm], 'igor');
+
+        $this->assertSame([], $this->fake->sets);
+        $this->assertStringNotContainsString('No Such Instance', PoeRestart::message($result)['text']);
+        $this->assertStringContainsString('write access', $result['skipped']['sw01 GE0/0/3']);
+        $this->assertSame(0, PoeOutage::count());
+    }
+
     public function test_a_port_shared_with_another_device_is_left_alone()
     {
         $cm = $this->stand();
@@ -424,11 +455,13 @@ class PoeRestartTest extends TestCase
 
     public function test_the_lock_outlasts_a_restart_of_a_whole_stand_whose_switch_stops_answering()
     {
-        // 48 ports, every SNMP request times out after 2 s (PhpSnmpClient: 1 s and one retry): each switch-off once,
-        // then each switch-on three times a second apart, the ports half a second apart
+        // A slow Huawei may answer each write just before its timeout and make the readback run as well.
         $timeout = 2;
-        $worst = 48 * $timeout + PoeRestart::OFF_SECONDS
-            + 48 * (PoeControl::TRIES * $timeout + (PoeControl::TRIES - 1) + PoeRestart::STAGGER_MS / 1000);
-        $this->assertGreaterThan($worst, PoeRestart::LOCK_SECONDS);
+        $requests = 1 + 2 + 2 * PoeControl::TRIES; // preflight, switch-off and readback, switch-on attempts and readbacks
+        $perPort = $requests * $timeout + (PoeControl::TRIES - 1) + PoeRestart::STAGGER_MS / 1000;
+        foreach ([1, 2] as $switches) {
+            $ports = 48 * $switches;
+            $this->assertGreaterThan($ports * $perPort + PoeRestart::OFF_SECONDS, PoeRestart::lockSeconds($ports, $switches));
+        }
     }
 }
