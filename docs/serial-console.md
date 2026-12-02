@@ -16,7 +16,7 @@ On the first visit, a console manager can save the management interface and IPv4
 
 ### Read the device serial number
 
-After you see the authenticated device prompt, open **Port details → Read serial number**. The result appears under **Device serial** and in **Last seen** beside the hostname. Cisco IOS supplies `System serial number` in `show version`. On Huawei YunShan the console reads `Equipment SN(ESN)` with `display device elabel brief`. For identified Huawei VRP devices the button uses `display esn`. The console records a serial only when the response identifies a single number.
+After you see the authenticated device prompt, open **Port details → Read serial number**. The result appears under **Device serial** and in **Last seen** beside the hostname. Cisco IOS supplies `System serial number` in `show version`. On Huawei YunShan the console reads `Equipment SN(ESN)` with `display device elabel brief`. For identified Huawei VRP devices the button uses `display esn`. You can also enter the full command `display device esn` on Huawei models that support it. The console records a serial only when the response identifies a single number.
 
 The browser retains **Last seen** after **Disconnect**. If you move the serial end to a different device, connect and read the number again. **Stable port** identifies the USB adapter.
 

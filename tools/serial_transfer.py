@@ -34,10 +34,13 @@ HUAWEI_VERSION_HEADING = "S5735I-S8U4XN-V2 version information:"
 VERSION_QUERIES = {"ios": "show version", "huawei": "display version"}
 HUAWEI_ELABEL = "display device elabel brief"
 HUAWEI_ESN = "display esn"
+HUAWEI_DEVICE_ESN = "display device esn"
+HUAWEI_ESN_FIELD = r"ESN(?: of slot [0-9/]+)?"
 SERIAL_FIELDS = {
     "show version": r"System serial number",
     HUAWEI_ELABEL: r"Equipment SN\(ESN\)",
-    HUAWEI_ESN: r"ESN(?: of slot [0-9/]+)?",
+    HUAWEI_ESN: HUAWEI_ESN_FIELD,
+    HUAWEI_DEVICE_ESN: HUAWEI_ESN_FIELD,
 }
 
 
@@ -369,7 +372,7 @@ class ConsoleProtocol:
             self._query_context = self._prompt
             queries = (self.version_command,)
             if self._prompt.family == "huawei":
-                queries += (HUAWEI_ELABEL, HUAWEI_ESN)
+                queries += (HUAWEI_ELABEL, HUAWEI_ESN, HUAWEI_DEVICE_ESN)
             self._query_candidates = tuple(command.encode() for command in queries)
             self._query_position = 0
             self._query_command = None
