@@ -166,6 +166,31 @@
                 @if ($tile)
                     <h3 class="ports-serial font-bold text-base">{{ $tile['label'] }}</h3>
                     <div class="text-fg-muted mb-3">{{ $tile['alias'] !== '' ? $tile['alias'] : 'no description' }}</div>
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mb-3">
+                        <dt class="text-fg-muted">Link</dt>
+                        <dd>
+                            @if (!$tile['up']) down
+                            @elseif ($tile['speed']) {{ $tile['speed'] >= 1000 ? ($tile['speed'] / 1000).' Gbit/s' : $tile['speed'].' Mbit/s' }}
+                            @else up
+                            @endif
+                        </dd>
+                        @if ($tile['sfp'] || $tile['combo'])
+                            {{-- what the cage holds, when the switch tells it --}}
+                            @php($connector = $tile['combo'] ? ['combo: RJ45 or SFP', ', SFP in', ', no SFP'] : [($tile['connector'] ?? 'SFP').' cage', ', module in', ', empty'])
+                            <dt class="text-fg-muted">Connector</dt>
+                            <dd>{{ $connector[0] }}{{ $tile['transceiver'] === null ? '' : $connector[$tile['transceiver'] ? 1 : 2] }}</dd>
+                        @endif
+                        <dt class="text-fg-muted">PoE</dt>
+                        <dd>
+                            @if (!$tile['poe']) none
+                            @elseif ($tile['poe']['state'] === 'delivering') delivering{{ $tile['poe']['watts'] !== null ? ' '.number_format($tile['poe']['watts'], 1).' W' : '' }}{{ $tile['poe']['class'] !== null ? ', class '.$tile['poe']['class'] : '' }}
+                            @elseif ($tile['poe']['state'] === 'searching') looking for a device
+                            @elseif ($tile['poe']['state'] === 'fault') fault
+                            @elseif ($tile['poe']['state'] === 'disabled') off
+                            @else {{ $tile['poe']['state'] }}
+                            @endif
+                        </dd>
+                    </dl>
                     @foreach ($tile['modules'] as $cm)
                         @php($advice = \App\Support\FailureAdvice::for($cm))
                         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mb-3">
@@ -196,17 +221,36 @@
                         @if ($advice)
                             <p class="mb-2 font-semibold {{ $cm->phase === 'failed' ? 'text-neg' : 'text-warn' }}">{{ $advice['advice'] }}</p>
                         @endif
-                        <div class="flex flex-wrap gap-2 mb-3">
-                            <a href="{{ route('cm', $cm->mac) }}" class="cmp-btn cmp-btn-small">Module card</a>
-                            @if ($cm->canIdentify())
-                                @if ($cm->isIdentifying())
-                                    <button type="button" wire:click="stopIdentify({{ $cm->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Stop</button>
-                                @else
-                                    <button type="button" wire:click="identify({{ $cm->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Identify</button>
-                                @endif
+                        @if ($loop->count > 1)
+                            <div class="ports-actions mb-3" role="group" aria-label="Actions for {{ $cm->mac ?: $cm->serial }}">
+                                @include('livewire.ports-module-actions', ['cm' => $cm])
+                            </div>
+                        @endif
+                    @endforeach
+                    @php($singleModule = count($tile['modules']) === 1 ? head($tile['modules']) : null)
+                    @php($canRestart = $writable && $restart['blocker'] === null)
+                    @if ($singleModule || $reprovisionUrl || $canRestart)
+                        <div class="ports-actions mb-3" role="group" aria-label="Actions for {{ $tile['label'] }}">
+                            @if ($singleModule)
+                                @include('livewire.ports-module-actions', ['cm' => $singleModule])
+                            @endif
+                            @if ($reprovisionUrl)
+                                <a href="{{ $reprovisionUrl }}" class="cmp-btn cmp-btn-secondary cmp-btn-small">Re-provision…</a>
+                            @endif
+                            @if ($canRestart)
+                                <button type="button" wire:click="restart('{{ $tile['key'] }}')" wire:confirm="{{ $restart['confirm'] }}" wire:loading.attr="disabled"
+                                        aria-describedby="ports-restart-note" class="cmp-btn cmp-btn-secondary cmp-btn-small">
+                                    <span wire:loading.remove wire:target="restart">Restart PoE</span>
+                                    <span wire:loading wire:target="restart">Restarting…</span>
+                                </button>
                             @endif
                         </div>
-                    @endforeach
+                    @endif
+                    @if ($canRestart)
+                        <p id="ports-restart-note" class="mb-3 text-xs text-fg-muted">PoE off for {{ \App\Services\Switch\PoeRestart::OFF_SECONDS }} s, then on</p>
+                    @elseif ($writable)
+                        <p class="mb-3 text-xs text-fg-muted">No PoE restart: {{ $restart['blocker'] }}</p>
+                    @endif
                     @if ($tile['state'] === 'foreign')
                         <div class="mb-3">
                             <p class="font-semibold mb-1">{{ $tile['filter'] === 'recognized' ? 'Our sensor' : 'Unrecognized device' }}</p>
@@ -254,9 +298,6 @@
                     @elseif ($tile['state'] === 'uplink')
                         <p class="mb-2">Uplink: {{ $tile['mac_count'] }} MAC {{ $tile['mac_count'] === 1 ? 'address' : 'addresses' }} behind it.</p>
                     @endif
-                    @if ($reprovisionUrl)
-                        <div class="flex justify-end mb-3"><a href="{{ $reprovisionUrl }}" class="cmp-btn cmp-btn-secondary cmp-btn-small">Re-provision…</a></div>
-                    @endif
                     @if (!empty($tile['neighbors']))
                         {{-- what the device itself says over LLDP or CDP; the texts are the device's own and escaped --}}
                         <div class="mb-3">
@@ -298,42 +339,6 @@
                             @foreach ($vendors as $mac => $vendor)<span class="ports-serial break-all">{{ $mac }}</span> {{ $vendor }}{{ $loop->last ? '' : '; ' }}@endforeach
                         </p>
                     @endif
-                    @if ($writable && $restart['blocker'] === null)
-                        <div class="mb-3">
-                            <button type="button" wire:click="restart('{{ $tile['key'] }}')" wire:confirm="{{ $restart['confirm'] }}" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">
-                                <span wire:loading.remove wire:target="restart">Restart</span>
-                                <span wire:loading wire:target="restart">Restarting…</span>
-                            </button>
-                            <span class="text-xs text-fg-muted ml-2">PoE off for 5 s, then on</span>
-                        </div>
-                    @elseif ($writable)
-                        <p class="mb-3 text-xs text-fg-muted">No PoE restart: {{ $restart['blocker'] }}</p>
-                    @endif
-                    <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                        <dt class="text-fg-muted">Link</dt>
-                        <dd>
-                            @if (!$tile['up']) down
-                            @elseif ($tile['speed']) {{ $tile['speed'] >= 1000 ? ($tile['speed'] / 1000).' Gbit/s' : $tile['speed'].' Mbit/s' }}
-                            @else up
-                            @endif
-                        </dd>
-                        @if ($tile['sfp'] || $tile['combo'])
-                            {{-- what the cage holds, when the switch tells it --}}
-                            @php($connector = $tile['combo'] ? ['combo: RJ45 or SFP', ', SFP in', ', no SFP'] : [($tile['connector'] ?? 'SFP').' cage', ', module in', ', empty'])
-                            <dt class="text-fg-muted">Connector</dt>
-                            <dd>{{ $connector[0] }}{{ $tile['transceiver'] === null ? '' : $connector[$tile['transceiver'] ? 1 : 2] }}</dd>
-                        @endif
-                        <dt class="text-fg-muted">PoE</dt>
-                        <dd>
-                            @if (!$tile['poe']) none
-                            @elseif ($tile['poe']['state'] === 'delivering') delivering{{ $tile['poe']['watts'] !== null ? ' '.number_format($tile['poe']['watts'], 1).' W' : '' }}{{ $tile['poe']['class'] !== null ? ', class '.$tile['poe']['class'] : '' }}
-                            @elseif ($tile['poe']['state'] === 'searching') looking for a device
-                            @elseif ($tile['poe']['state'] === 'fault') fault
-                            @elseif ($tile['poe']['state'] === 'disabled') off
-                            @else {{ $tile['poe']['state'] }}
-                            @endif
-                        </dd>
-                    </dl>
                 @else
                     <p class="text-fg-muted">Click a port for its details.</p>
                 @endif

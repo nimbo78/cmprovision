@@ -328,6 +328,26 @@ class PortsPageTest extends TestCase
         $this->assertTrue($cm->fresh()->isIdentifying());
     }
 
+    public function test_actions_for_one_port_share_a_group_in_keyboard_order()
+    {
+        $cm = $this->switchWithModule();
+        $this->writeAccess();
+        $page = Livewire::test(Ports::class)->call('select', 's1p8');
+        $dom = new \DOMDocument;
+        $dom->loadHTML($page->html(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($dom);
+        $actions = $xpath->query('//aside//*[@role="group"]/*[self::a or self::button]');
+
+        $this->assertCount(4, $actions);
+        $this->assertSame($actions[0]->parentNode, $actions[3]->parentNode);
+        $this->assertSame(route('cm', $cm->mac), $actions[0]->getAttribute('href'));
+        $this->assertSame('identify('.$cm->id.')', $actions[1]->getAttribute('wire:click'));
+        $this->assertSame(route('reprovision', ['mac' => $cm->mac]), $actions[2]->getAttribute('href'));
+        $this->assertSame("restart('s1p8')", $actions[3]->getAttribute('wire:click'));
+        $this->assertStringContainsString('PoE', $actions[3]->textContent);
+        $this->assertNotNull($dom->getElementById($actions[3]->getAttribute('aria-describedby')));
+    }
+
     public function test_the_switch_is_asked_once_per_freshness_window()
     {
         Carbon::setTestNow('2026-10-12 10:00:00');
@@ -388,9 +408,12 @@ class PortsPageTest extends TestCase
                 'phase' => 'done', 'timeline' => [], 'provisioning_complete_at' => now(), 'polled_at' => now()]);
         }
 
-        Livewire::test(Ports::class)
+        $page = Livewire::test(Ports::class)
             ->assertSee('4 modules on the stand')
-            ->assertSee('×4');
+            ->assertSee('×4')
+            ->call('select', 's1p8');
+        $this->assertSame(4, substr_count($page->html(), 'aria-label="Actions for e4:5f:01:62:9f:'));
+        $this->assertSame(4, substr_count($page->html(), '>Module card</a>'));
     }
 
     public function test_an_offline_stand_shows_neither_live_counts_nor_a_batch_verdict()

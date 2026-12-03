@@ -339,6 +339,10 @@ body { background: var(--page); color: var(--text); }
 
 /* Ports page: the switch's front panel (resources/views/livewire/ports.blade.php). JetBrains Mono (OFL,
    public/fonts/JetBrainsMono-OFL.txt) keeps 0/O and 1/l apart in the serial numbers. */
+.ports-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+@media (max-width: 639px), (pointer: coarse) {
+    .ports-actions > .cmp-btn { min-height: 44px; }
+}
 @font-face {
     font-family: 'JetBrains Mono';
     font-style: normal;
