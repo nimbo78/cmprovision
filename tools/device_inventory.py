@@ -3,6 +3,7 @@ import base64
 import copy
 import hashlib
 import hmac
+import ipaddress
 import logging
 import socket
 import threading
@@ -63,8 +64,15 @@ class Poller:
         self.registry_lock = threading.RLock()
 
     def set_registry(self, registered):
+        addresses = {}
+        for sid, value in registered.items():
+            try:
+                if "%" not in value:
+                    addresses[sid] = str(ipaddress.ip_address(value))
+            except ValueError:
+                continue
         with self.registry_lock:
-            self.registry = dict(registered)
+            self.registry = addresses
 
     def poll(self, registered=None):
         if registered is not None:

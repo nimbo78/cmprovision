@@ -26,19 +26,44 @@ VAULT_UNITS = ('cmprovision-device-vault.socket', 'cmprovision-device-vault.serv
 
 class LinuxRestoreSystem(LinuxBackupSystem):
     def capture_services(self):
-        return {**super().capture_services(), **self.platform.service_states(VAULT_UNITS)}
+        vault = self.platform.service_states(VAULT_UNITS)
+        # Retain this distinction across a process/power loss in dpkg.
+        return {**super().capture_services(), **{unit: vault.get(unit, {'enabled': 'absent', 'active': False})
+                                                 for unit in VAULT_UNITS}}
 
-    def resume(self, services):
+    def quiesce_restore(self, services):
+        for unit in VAULT_UNITS:
+            if services.get(unit, {}).get('enabled') == 'absent':
+                # Mask before unpack, even if the package introducing the socket is still to be installed.
+                self.command(['/usr/bin/systemctl', 'mask', '--runtime', unit])
+        super().quiesce_restore({unit: state for unit, state in services.items() if state['enabled'] != 'absent'})
+
+    def resume(self, services, *, boot=True):
         # A previously running service requires its socket to be unmasked first.
+        others = {name: state for name, state in services.items() if name not in VAULT_UNITS}
+        installed = {}
         for unit in VAULT_UNITS:
             if unit not in services:
                 continue
             state = services[unit]
             if (self.root/'usr/lib/systemd/system'/unit).is_file():
+                if state['enabled'] == 'absent':
+                    state = {'enabled': 'enabled', 'active': True} if unit.endswith('.socket') else {'enabled': 'static', 'active': False}
                 self.platform.resume({unit: state})
+                installed[unit] = state
             elif not state['enabled'].startswith('masked'):
                 self.command(['/usr/bin/systemctl', 'unmask', '--runtime', unit])
-        super().resume({name: state for name, state in services.items() if name not in VAULT_UNITS})
+        if boot:
+            super().resume(others)
+        else:
+            self.platform.resume(others, boot=False)
+        return {**others, **installed}
+
+    def _stop_package_services(self, services):
+        for unit in services:
+            if unit in VAULT_UNITS and not (self.root/'usr/lib/systemd/system'/unit).is_file():
+                continue
+            self.command(['/usr/bin/systemctl', 'stop', unit])
 
     def validate_restore_payloads(self, archive, plan=None):
         from stand_time import managed_chrony
@@ -247,16 +272,13 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if paths:
             if self.package_plan(paths, archive) != installation: raise UpdateError('The package restore plan changed before installation.')
             self.command(['/usr/bin/dpkg', '--force-confold', '--unpack', *paths], timeout=600)
-            for name in pending['services']: self.command(['/usr/bin/systemctl', 'stop', name])
+            self._stop_package_services(pending['services'])
         self._application(stage, archive)
         if paths:
             # postinst must see the matching snapshot schema, including during downgrade/recovery.
             self.command(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '-o', 'Dpkg::Options::=--force-confold', '--fix-broken', 'install',
                 *(item['package']+'='+item['version'] for item in installation)], timeout=1800)
-            for name in pending['services']: self.command(['/usr/bin/systemctl', 'stop', name])
-            # A package added by restore may have activated a fresh vault.
-            if VAULT_UNITS[1] not in pending['services'] and (self.root/'usr/lib/systemd/system'/VAULT_UNITS[1]).is_file():
-                self.command(['/usr/bin/systemctl', 'stop', VAULT_UNITS[1]])
+            self._stop_package_services(pending['services'])
             self._remove('var/lib/cmprovision-device-vault/station-binding')
         for name in plan['remove']:
             if name not in ('etc/localtime', 'etc/timezone'): self._remove(name)
@@ -369,12 +391,12 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         pending = self.store.configuration()['pending']
         services = pending['services']
         if plan['restore_role']:
-            saved = json_member(archive, 'system/service-state.json')
+            saved = {unit: state for unit, state in json_member(archive, 'system/service-state.json').items() if unit not in VAULT_UNITS}
             for name, state in saved.items():
                 if name not in services or type(state) is not dict or set(state) != {'active', 'enabled'} or type(state['active']) is not bool or state['enabled'] not in ('enabled', 'enabled-runtime', 'disabled', 'static', 'indirect', 'masked', 'masked-runtime'):
                     raise UpdateError('The saved station service role is incompatible with installed services.')
             services = dict(services, **saved)
-        self.platform.resume(services, boot=False)
+        services = self.resume(services, boot=False)
         self.platform.health({'version': archive.manifest['version'], 'component': 'application'}, services)
         self.platform.utility_health(self.context()['utility_selector'])
         self.resume({key: state for key, state in services.items() if key in BOOT_SERVICES})

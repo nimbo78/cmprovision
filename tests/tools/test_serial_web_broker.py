@@ -172,6 +172,41 @@ class BrokerTest(unittest.TestCase):
             self.assertEqual(self.read_peer(16), b"display version\r")
             vault.assert_not_called()
 
+    def test_partial_usb_inventory_drops_previous_device_serial_after_cable_move(self):
+        self.server.observe(self.line, "first", "older", 9600, "8n1", "TEST001")
+        self.server.observe(self.line, "first", "recent", 9600, "8n1", partial=True)
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"], port["seen_at"]), ("first", "TEST001", "older"))
+        self.server.observe(self.line, "second", "recent", 9600, "8n1", partial=True)
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"]), ("second", None))
+
+    def test_disconnect_before_password_response_retains_physical_lock_for_late_echo(self):
+        proof = "d"*64
+        session = self.open(proof=proof)["session"]
+        lease = self.server.leases[session][1]
+        self.until(session, "connected")
+        os.write(self.master, b"Password:")
+        for _ in range(120):
+            offer = self.request("poll", session=session, cursor=0)["saved_offer"]
+            if offer: break
+            time.sleep(.015)
+        with patch.object(web, "protect_process"), patch.object(web, "vault_request", return_value={"password":"fixture-secret"}):
+            self.assertTrue(self.request("saved_start", session=session, challenge=offer["challenge"],
+                                         ticket="e"*64, proof=proof)["ok"])
+            self.assertEqual(self.read_peer(15), b"fixture-secret\r")
+            with lease.lock:
+                # Shorten the hardware timeout for this PTY test.
+                lease.saved_login.expires = time.monotonic() + 3
+            self.request("close", session=session)
+            time.sleep(.85)
+            self.assertEqual(self.open()["error"], "busy")
+            os.write(self.master, b"fixture-secret\r\n")
+            self.assertTrue(lease.released.wait(5))
+            second = self.open()["session"]
+            state = self.until(second, "connected")
+            self.assertNotIn(b"fixture-secret", base64.b64decode(state["data"]))
+
     def test_wake_sends_one_cr_and_leaves_a_quiet_auto_console_interactive(self):
         lease = self.open(baud="auto", frame="auto", wake=True)["session"]
         self.until(lease, "listening")

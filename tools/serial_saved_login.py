@@ -25,6 +25,7 @@ class SavedLogin:
         self.stage = None
         self.family = None
         self.eligible = True
+        self.username = ""
 
     def manual(self, payload):
         self.challenge = self.kind = None
@@ -53,10 +54,11 @@ class SavedLogin:
         if challenge or prompt:
             self.kind = challenge[1].lower() if challenge else "inventory"
             self.challenge = secrets.token_hex(32)
+            self.ready_at = now + PROMPT_QUIET
             self.expires = now + 60
 
     def offer(self, now):
-        if not self.challenge or self.expires < now:
+        if not self.challenge or not self.ready_at <= now < self.expires:
             return None
         return dict(challenge=self.challenge, kind=self.kind)
 
@@ -78,6 +80,7 @@ class SavedLogin:
             self.close()
             raise ValueError("Select an account with a username.")
         self.stage = "await_password"
+        self.username = username
         return (username + "\r").encode()
 
     def _password(self):
@@ -99,6 +102,10 @@ class SavedLogin:
         if now >= self.expires:
             raise ValueError("The device did not complete the inventory exchange.")
         if self.stage == "settling_password":
+            if data and not data.strip(b" \t") and len(self.tail) + len(data) <= 8192:
+                self.tail.extend(data)
+                self.ready_at = now + PROMPT_QUIET
+                return b""
             raise ValueError("Device continued its password prompt.")
         if self.stage == "inventory":
             tx = self.reader.feed(data)
@@ -120,6 +127,8 @@ class SavedLogin:
         if challenge:
             if self.stage != "await_password" or challenge[1].lower() != "password":
                 raise ValueError("Device repeated or changed its login challenge.")
+            if any(line.strip() not in ("", self.username) for line in lines[:-1]):
+                raise ValueError("Unexpected device response after username.")
             self.tail.clear()
             self.stage = "settling_password"
             self.ready_at = now + PROMPT_QUIET
@@ -128,6 +137,8 @@ class SavedLogin:
         if prompt:
             if self.stage != "await_prompt":
                 raise ValueError("Unexpected device prompt.")
+            if re.search(r"\b(?:failed|denied|incorrect|invalid password|bad password)\b", "\n".join(lines[:-1]), re.I):
+                raise ValueError("Device rejected the login.")
             self.tail.clear()
             return self.inventory(prompt, now)
         return b""
@@ -144,4 +155,5 @@ class SavedLogin:
     def close(self):
         self.tail.clear()
         self.stage = self.challenge = self.account = self.redeem = self.reader = None
+        self.username = ""
         self.eligible = False

@@ -33,7 +33,7 @@ class DeviceVaultController extends Controller
             'confirmed' => $confirmed, 'vault' => $status, 'form' => $form,
             'switches' => $confirmed ? EthernetSwitch::orderBy('sys_name')->get(['id', 'host', 'sys_name']) : collect(),
         ])->header('Cache-Control', 'no-store, private')->header('X-Frame-Options', 'DENY')
-            ->header('Referrer-Policy', 'no-referrer');
+            ->header('Referrer-Policy', 'same-origin');
     }
 
     public function confirm(Request $request)

@@ -33,7 +33,7 @@ class DeviceVaultPageTest extends TestCase
     {
         $this->mock(DeviceVault::class)->shouldNotReceive('request');
         $this->actingAs($this->manager())->get('https://localhost/console/device-accounts')
-            ->assertOk()->assertSee('Confirm your web password');
+            ->assertOk()->assertHeader('Referrer-Policy', 'same-origin')->assertSee('Confirm your web password');
         $this->withHeader('Origin', 'https://localhost')->post('https://localhost/console/device-accounts/unlock',
             ['password' => 'dummy-device-master'])->assertForbidden()->assertSessionMissing('_old_input.password');
         $this->withHeader('Origin', 'https://bad.example')->post('https://localhost/console/device-accounts/confirm',

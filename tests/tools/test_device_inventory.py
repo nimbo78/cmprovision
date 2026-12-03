@@ -56,6 +56,14 @@ class InventoryTest(unittest.TestCase):
         self.worker.poll(self.hosts)
         self.transport.auth_password.assert_not_called()
 
+    def test_equivalent_registered_ipv6_addresses_match_without_resolving_names(self):
+        self.v.enroll("1", "2001:db8::1", 22, self.pin, self.pid, "")
+        self.worker.poll({"1": "alias.example"})
+        self.worker.poll({"1": "2001:db8::1%test"})
+        self.connect.assert_not_called()
+        self.worker.poll({"1": "2001:0DB8:0:0:0:0:0:1"})
+        self.transport.auth_password.assert_called_once()
+
     def test_partial_read_preserves_previous_complete_observation_and_timestamp(self):
         registered = {"1": self.hosts["1"]}
         self.worker.poll(registered)

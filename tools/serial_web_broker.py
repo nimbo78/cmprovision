@@ -158,6 +158,7 @@ class Lease:
         self.saved_login = SavedLogin()
         self.vault_proof = None
         self.credential_exchange = False
+        self.login_deadline = 0
         self.rx, self.pending = bytearray(), bytearray()
         self.cursor = 0
         self.file_tx = False
@@ -177,6 +178,8 @@ class Lease:
         with self.lock:
             if self.ended is not None:
                 return
+            if self.credential_exchange and self.saved_login.stage == "await_prompt":
+                self.login_deadline = self.saved_login.expires
             self.state, self.message, self.ended = state, message, time.monotonic()
             self.saved_login.close()
             self.audit(event or state)
@@ -266,8 +269,8 @@ class Lease:
                     self.platform = result["platform"]
                     self.seen_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
                     complete = complete_inventory(result)
-                    if complete or result["device_serial"]:
-                        self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame, result["device_serial"])
+                    self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame,
+                                        result["device_serial"], partial=not complete)
                     self.finish("identified", "Inventory read. Reconnect to use the device terminal." if complete
                                 else "Partial inventory. Some device details could not be read.",
                                 "inventory_read" if complete else "inventory_partial")
@@ -301,7 +304,7 @@ class Lease:
                     self.finish("closed", "USB console disconnected.", "disconnected")
                 finally:
                     if self.credential_exchange:
-                        self.drain_private(fd)
+                        self.drain_private(fd, self.login_deadline)
                     with self.lock:
                         self.fd = None
                         if not self.identify:
@@ -318,11 +321,12 @@ class Lease:
             self.released.set()
 
     @staticmethod
-    def drain_private(fd):
+    def drain_private(fd, login_deadline):
         # Keep the physical lock while late serial echo is discarded. Other
         # operators and the raw/SSH bridge cannot acquire the cable meanwhile.
-        end = time.monotonic() + 8
-        quiet = time.monotonic() + 2
+        earliest = max(time.monotonic(), login_deadline)
+        end = earliest + 8
+        quiet = earliest + 2
         with suppress(*IO_ERRORS):
             termios.tcflush(fd, termios.TCOFLUSH)
             while time.monotonic() < min(end, quiet):
@@ -331,7 +335,7 @@ class Lease:
                     break
                 if not os.read(fd, 8192):
                     break
-                quiet = time.monotonic() + 2
+                quiet = max(earliest, time.monotonic()) + 2
             termios.tcflush(fd, termios.TCIFLUSH)
 
     def listen_on_connect(self, fd):
@@ -711,11 +715,11 @@ class Broker:
                         return baud, frame
         return 9600, "8n1"
 
-    def observe(self, line, host, seen, baud, frame, device_serial=None):
+    def observe(self, line, host, seen, baud, frame, device_serial=None, *, partial=False):
         with self.observed_lock:
             gen = generation(line)
             previous = self.observed.pop(gen, None)
-            if host is None and previous:
+            if previous and (host is None or (partial and not device_serial and host == previous[0])):
                 host, seen, device_serial = previous[:3]
             self.observed[gen] = host, seen, device_serial, baud, frame
             if len(self.observed) > 128:
