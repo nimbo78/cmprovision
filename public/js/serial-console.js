@@ -358,8 +358,11 @@
         el('details-tab').setAttribute('aria-pressed', String(pane === 'details'));
         show('screen', connected()); show('placeholder', !connected());
         if (el('saved')) {
-            show('saved', connected() && !working && !job() && Boolean(snapshot?.saved_offer));
-            put('saved-start', snapshot?.saved_offer?.kind === 'inventory' ? 'Read inventory' : 'Sign in and read inventory');
+            const login = !snapshot?.read_inventory_ready && snapshot?.saved_offer && snapshot.saved_offer.kind !== 'inventory' && Boolean(el('saved-profile'));
+            show('saved', connected() && !working && !job() && !snapshot?.saved_busy && Boolean(login || snapshot?.read_inventory_ready));
+            show('saved-check', Boolean(login));
+            if (el('saved-choice')) show('saved-choice', Boolean(login));
+            put('saved-start', login ? 'Sign in and read inventory' : 'Read inventory');
         }
         const placeholder = status === 'busy' ? ['Port in use', 'The adapter will be available when the other session closes.'] :
             waiting ? ['Waiting for serial data', 'For a silent device, choose its baud rate and format to open a manual terminal.'] :
@@ -620,11 +623,14 @@
     el('details-tab').onclick = () => changePane('details');
     if (el('saved-start')) el('saved-start').onclick = () => handle(async () => {
         const offer = snapshot?.saved_offer;
-        if (!offer || working) return;
+        const readOnly = snapshot?.read_inventory_ready;
+        if ((!offer && !readOnly) || working) return;
         working = true;
         render();
         try {
-            await session.read('saved_inventory', {challenge: offer.challenge, profile: el('saved-profile').value});
+            const family = el('saved-family').value;
+            if (readOnly) await session.read('inventory_start', {family});
+            else await session.read('saved_inventory', {challenge: offer.challenge, profile: el('saved-profile').value, family});
             put('message', 'Reading switch inventory…');
         } finally {
             working = false;

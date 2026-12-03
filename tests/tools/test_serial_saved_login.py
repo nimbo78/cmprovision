@@ -34,7 +34,10 @@ class SavedLoginTest(unittest.TestCase):
         s.observe(b"LOGIN:", 1)
         self.assertEqual(s.start(s.offer(1)["challenge"], self.account, 2, "operator"), b"operator\r")
         self.account.assert_not_called()
-        self.assertEqual(s.private_rx(b"operator\r\nPASSword:", 3), b"sample-secret\r")
+        self.assertEqual(s.private_rx(b"operator\r\nPASSword:", 3), b"")
+        self.account.assert_not_called()
+        self.assertEqual(s.settled(3.1), b"")
+        self.assertEqual(s.settled(3.8), b"sample-secret\r")
         with self.assertRaises(ValueError):
             s.private_rx(b"\r\nPassword:", 4)
 
@@ -44,8 +47,19 @@ class SavedLoginTest(unittest.TestCase):
         redeem = Mock(side_effect=ValueError("Vault locked"))
         self.assertEqual(s.start(s.offer(1)["challenge"], redeem, 2, "ops"), b"ops\r")
         redeem.assert_not_called()
+        s.private_rx(b"\r\nPassword:", 3)
         with self.assertRaisesRegex(ValueError, "Vault locked"):
-            s.private_rx(b"\r\nPassword:", 3)
+            s.settled(3.8)
+
+    def test_password_prefix_followed_by_more_text_never_redeems(self):
+        s = self.login
+        s.observe(b"Username:", 1)
+        s.start(s.offer(1)["challenge"], self.account, 2, "operator")
+        s.private_rx(b"operator\r\nPassword:", 3)
+        self.assertEqual(s.settled(3.1), b"")
+        with self.assertRaises(ValueError):
+            s.private_rx(b" enter a new password", 3.2)
+        self.account.assert_not_called()
 
     def test_stale_replaced_and_command_output_prompts_send_nothing(self):
         s = self.login
@@ -66,3 +80,17 @@ class SavedLoginTest(unittest.TestCase):
         s.observe(b"<rack>", 1)
         self.assertEqual(s.start(s.offer(1)["challenge"], self.account, 2), b"display version\r")
         self.account.assert_not_called()
+
+    def test_multiple_prompts_in_one_or_several_reads_cannot_authorize_login(self):
+        for fragments in ((b"\r\nUsername:\r\nPassword:",), (b"\r\nUser", b"name:\r\nPass", b"word:"),
+                          (b"\r\n<other-switch>\r\nPassword:",)):
+            s = SavedLogin()
+            s.observe(b"Username:", 1)
+            s.start(s.offer(1)["challenge"], self.account, 2, "operator")
+            with self.assertRaises(ValueError):
+                for part in fragments:
+                    s.private_rx(part, 3)
+            self.account.assert_not_called()
+        s = SavedLogin()
+        s.observe(b"switch-a#\r\nPassword:", 1)
+        self.assertIsNone(s.offer(1))

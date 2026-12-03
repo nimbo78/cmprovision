@@ -26,7 +26,8 @@ class InventoryTest(unittest.TestCase):
         self.transport = Mock()
         self.transport.get_remote_server_key.return_value.asbytes.return_value = b"checked out of band"
         self.connect = Mock(return_value=self.transport)
-        self.reader = Mock(return_value={"hostname": "test-switch", "device_serial": "TEST001"})
+        self.reader = Mock(return_value={"hostname": "test-switch", "device_serial": "TEST001",
+                                       "model": "Test switch", "version": "1.0"})
         self.worker = Poller(self.v, self.connect, self.reader)
         self.hosts = {"1": "172.20.1.1", "2": "172.20.1.2"}
         for sid, ip in self.hosts.items():
@@ -46,6 +47,26 @@ class InventoryTest(unittest.TestCase):
         self.worker.poll(self.hosts)
         self.transport.auth_password.assert_called_once_with("ops", "test-only-device-secret", fallback=False)
         self.assertTrue(self.v.status()["profiles"][0]["paused"])
+
+    def test_registry_withdrawn_while_connecting_sends_no_password(self):
+        def withdraw(target):
+            self.worker.set_registry({})
+            return self.transport
+        self.connect.side_effect = withdraw
+        self.worker.poll(self.hosts)
+        self.transport.auth_password.assert_not_called()
+
+    def test_partial_read_preserves_previous_complete_observation_and_timestamp(self):
+        registered = {"1": self.hosts["1"]}
+        self.worker.poll(registered)
+        original = self.v.status()["targets"][0]["observation"]
+        self.reader.return_value = dict(self.reader.return_value, version="2.0", device_serial=None)
+        self.v.catalog["targets"]["1"]["next_check"] = 0
+        self.worker.poll(registered)
+        target = self.v.status()["targets"][0]
+        self.assertEqual(target["result"], "partial")
+        self.assertEqual(target["observation"], original)
+        self.assertEqual(target["partial"]["version"], "2.0")
 
     def test_registered_address_pin_lock_cadence_and_restored_binding(self):
         self.worker.poll({"3": "172.20.1.3", "1": "172.20.9.9"})

@@ -148,6 +148,29 @@ class BrokerTest(unittest.TestCase):
             self.assertEqual(self.request("ports")["ports"][0]["device_serial"], "TEST001")
             self.assertFalse(self.request("saved_start", **body, proof=proof)["ok"])
             redeem.assert_called_once()
+            os.write(self.master, b"sim-only-token\r\n")
+            with self.assertRaises(web.cli.Busy), web.cli.operator_lock(self.line, self.attr):
+                self.fail("physical line released during protected drain")
+            self.assertTrue(self.server.leases[lease][1].released.wait(4))
+            second = self.open()["session"]
+            state = self.until(second, "connected")
+            self.assertNotIn(b"sim-only-token", base64.b64decode(state["data"]))
+
+    def test_inventory_after_manual_login_does_not_consult_the_vault(self):
+        lease = self.open()["session"]
+        self.until(lease, "connected")
+        command = b"fixture-login\r"
+        self.request("write", session=lease, seq=1, data=base64.b64encode(command).decode())
+        self.assertEqual(self.read_peer(len(command)), command)
+        os.write(self.master, b"\r\n<test-switch>")
+        for _ in range(120):
+            if self.request("poll", session=lease, cursor=0)["read_inventory_ready"]:
+                break
+            time.sleep(.015)
+        with patch.object(web, "vault_request") as vault:
+            self.assertTrue(self.request("inventory_start", session=lease, family="huawei")["ok"])
+            self.assertEqual(self.read_peer(16), b"display version\r")
+            vault.assert_not_called()
 
     def test_wake_sends_one_cr_and_leaves_a_quiet_auto_console_interactive(self):
         lease = self.open(baud="auto", frame="auto", wake=True)["session"]

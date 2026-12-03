@@ -12,6 +12,7 @@ import struct
 import sys
 import threading
 import time
+import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from device_vault import Vault, VaultError, check
@@ -30,9 +31,9 @@ class Service:
         self.worker = Poller(self.v)
         self.poll_slot = threading.Lock()
 
-    def queued(self, registered):
+    def queued(self):
         try:
-            self.worker.poll(registered)
+            self.worker.poll()
         except Exception:
             logging.error("Switch inventory worker stopped.")
         finally:
@@ -82,8 +83,9 @@ class Service:
             check(isinstance(rows, dict) and len(rows) <= 128 and
                   all(re.fullmatch(r"[1-9]\d{0,16}", k) and isinstance(ip, str) and len(ip) <= 64
                       for k, ip in rows.items()), "Invalid switch registry.")
+            self.worker.set_registry(rows)
             if rows and v.key is not None and self.poll_slot.acquire(blocking=False):
-                threading.Thread(target=self.queued, args=(rows,), daemon=True).start()
+                threading.Thread(target=self.queued, daemon=True).start()
         else:
             raise VaultError("Unsupported vault operation.")
         return {}
@@ -121,6 +123,7 @@ def main():
         if op in ("initialize", "unlock"):
             if not sys.stdin.isatty():
                 raise SystemExit("An interactive administrative terminal is required.")
+            warnings.simplefilter("error", getpass.GetPassWarning)
             fields["master"] = getpass.getpass("Vault master passphrase: ")
             if op == "initialize" and fields["master"] != getpass.getpass("Repeat master passphrase: "):
                 raise SystemExit("Passphrases differ.")

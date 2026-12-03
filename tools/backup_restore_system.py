@@ -21,7 +21,25 @@ from update_manifest import UpdateError, canonical_bytes, is_minisign_public_key
 from update_system import BOOT_SERVICES, parse_plan
 
 
+VAULT_UNITS = ('cmprovision-device-vault.socket', 'cmprovision-device-vault.service')
+
+
 class LinuxRestoreSystem(LinuxBackupSystem):
+    def capture_services(self):
+        return {**super().capture_services(), **self.platform.service_states(VAULT_UNITS)}
+
+    def resume(self, services):
+        # A previously running service requires its socket to be unmasked first.
+        for unit in VAULT_UNITS:
+            if unit not in services:
+                continue
+            state = services[unit]
+            if (self.root/'usr/lib/systemd/system'/unit).is_file():
+                self.platform.resume({unit: state})
+            elif not state['enabled'].startswith('masked'):
+                self.command(['/usr/bin/systemctl', 'unmask', '--runtime', unit])
+        super().resume({name: state for name, state in services.items() if name not in VAULT_UNITS})
+
     def validate_restore_payloads(self, archive, plan=None):
         from stand_time import managed_chrony
         if plan and managed_chrony(self.root):
@@ -224,10 +242,7 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if (self.root/'usr/sbin/cmprovision-stand-ntp').is_file():
             self.command(['/usr/sbin/cmprovision-stand-ntp', 'suspend-locked'])
         self.quiesce_restore(pending['services'])
-        vault_unit = self.root/'usr/sbin/cmprovision-device-vault'
-        if vault_unit.is_file():
-            self.command(['/usr/bin/systemctl', 'stop', 'cmprovision-device-vault.socket', 'cmprovision-device-vault.service'])
-            self._remove('var/lib/cmprovision-device-vault/station-binding')
+        self._remove('var/lib/cmprovision-device-vault/station-binding')
         self.command(['/usr/sbin/cmprovision-first-admin', 'close'])
         if paths:
             if self.package_plan(paths, archive) != installation: raise UpdateError('The package restore plan changed before installation.')
@@ -239,6 +254,10 @@ class LinuxRestoreSystem(LinuxBackupSystem):
             self.command(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '-o', 'Dpkg::Options::=--force-confold', '--fix-broken', 'install',
                 *(item['package']+'='+item['version'] for item in installation)], timeout=1800)
             for name in pending['services']: self.command(['/usr/bin/systemctl', 'stop', name])
+            # A package added by restore may have activated a fresh vault.
+            if VAULT_UNITS[1] not in pending['services'] and (self.root/'usr/lib/systemd/system'/VAULT_UNITS[1]).is_file():
+                self.command(['/usr/bin/systemctl', 'stop', VAULT_UNITS[1]])
+            self._remove('var/lib/cmprovision-device-vault/station-binding')
         for name in plan['remove']:
             if name not in ('etc/localtime', 'etc/timezone'): self._remove(name)
         for name in plan['system']:
@@ -273,8 +292,6 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                     target = 'etc/locale.conf'
                 write_file(self.root, target, lambda output: shutil.copyfileobj(source, output, 1024**2), mode)
         self.restore_accounts(plan['accounts'])
-        if vault_unit.is_file():
-            self.command(['/usr/bin/systemctl', 'start', 'cmprovision-device-vault.socket'])
         if 'ssh' in plan['groups']: self.command(['/usr/sbin/sshd', '-t'])
         if 'sudo' in plan['groups']: self.command(['/usr/sbin/visudo', '-c'])
         if 'time' in plan['groups']:

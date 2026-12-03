@@ -67,6 +67,7 @@ class SerialConsoleController extends Controller
                 'baud' => ['required', Rule::in(['auto', 9600, 19200, 38400, 57600, 115200])],
                 'frame' => ['required', 'string', 'regex:/\A(?:auto|[5-8][neo][12])\z/'], 'wake' => 'sometimes|boolean:strict'],
             'poll' => ['session' => self::KEY, 'cursor' => 'required|integer:strict|min:0'],
+            'inventory_start' => ['session' => self::KEY, 'family' => 'sometimes|in:auto,ios,huawei'],
             'close' => ['session' => self::KEY],
             'write' => ['session' => self::KEY, 'seq' => self::SEQUENCE, 'data' => 'required|string|max:5464'],
             'file_preview' => ['session' => self::KEY, 'seq' => self::SEQUENCE, 'filename' => ['required', 'string', 'max:255', 'not_regex:/[\p{C}]/u'],

@@ -281,6 +281,10 @@ class ConsoleProtocol:
         return self._prompt is not None and not self._lost
 
     @property
+    def inventory_prompt(self):
+        return self._prompt if self.ready and self._prompt.view in ("user", ">", "#") else None
+
+    @property
     def smart_ready(self):
         return self.ready and (self._prompt.family == "ios" or self.platform is not None)
 

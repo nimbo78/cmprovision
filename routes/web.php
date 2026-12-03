@@ -73,7 +73,7 @@ Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'ca
             Route::post('ports/label', 'label');
             Route::post('session/open', 'operation')->defaults('operation', 'open')->middleware('throttle:30,1');
             Route::post('session/{operation}', 'operation')->whereIn('operation', [
-                'poll', 'write', 'file_preview', 'file_page', 'file_action',
+                'poll', 'write', 'file_preview', 'file_page', 'file_action', 'inventory_start',
             ]);
         });
     });

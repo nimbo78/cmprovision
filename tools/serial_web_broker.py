@@ -36,6 +36,7 @@ protocol = sibling("cmprovision_serial_transfer", "serial_transfer.py")
 # These shared modules import from the same root-owned install directory under -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from serial_saved_login import SavedLogin
+from switch_inventory_reader import complete_inventory
 from vault_socket import request as vault_request
 from vault_memory import protect_process
 IDLE_SECONDS = 12
@@ -156,6 +157,7 @@ class Lease:
         self.engine = protocol.ConsoleProtocol()
         self.saved_login = SavedLogin()
         self.vault_proof = None
+        self.credential_exchange = False
         self.rx, self.pending = bytearray(), bytearray()
         self.cursor = 0
         self.file_tx = False
@@ -263,8 +265,12 @@ class Lease:
                     self.hostname = result["hostname"]
                     self.platform = result["platform"]
                     self.seen_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-                    self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame, result["device_serial"])
-                    self.finish("identified", "Inventory read. Reconnect to use the device terminal.", "inventory_read")
+                    complete = complete_inventory(result)
+                    if complete or result["device_serial"]:
+                        self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame, result["device_serial"])
+                    self.finish("identified", "Inventory read. Reconnect to use the device terminal." if complete
+                                else "Partial inventory. Some device details could not be read.",
+                                "inventory_read" if complete else "inventory_partial")
             except ValueError:
                 self.finish("closed", "Inventory stopped. Check the physical console.", "inventory_stopped")
             return
@@ -294,6 +300,8 @@ class Lease:
                 except Disconnected:
                     self.finish("closed", "USB console disconnected.", "disconnected")
                 finally:
+                    if self.credential_exchange:
+                        self.drain_private(fd)
                     with self.lock:
                         self.fd = None
                         if not self.identify:
@@ -308,6 +316,23 @@ class Lease:
         finally:
             self.finish("closed", "Console session ended.")
             self.released.set()
+
+    @staticmethod
+    def drain_private(fd):
+        # Keep the physical lock while late serial echo is discarded. Other
+        # operators and the raw/SSH bridge cannot acquire the cable meanwhile.
+        end = time.monotonic() + 8
+        quiet = time.monotonic() + 2
+        with suppress(*IO_ERRORS):
+            termios.tcflush(fd, termios.TCOFLUSH)
+            while time.monotonic() < min(end, quiet):
+                timeout = max(0, min(end, quiet) - time.monotonic())
+                if not select.select([fd], [], [], timeout)[0]:
+                    break
+                if not os.read(fd, 8192):
+                    break
+                quiet = time.monotonic() + 2
+            termios.tcflush(fd, termios.TCIFLUSH)
 
     def listen_on_connect(self, fd):
         hint_baud, hint_frame = self.broker.line_hint(self.line)
@@ -446,6 +471,12 @@ class Lease:
                     self.record(data, now)
                     if self.ended is not None:
                         return
+                if self.saved_login.stage == "settling_password" and not select.select([fd], [], [], 0)[0]:
+                    try:
+                        self.pending.extend(self.saved_login.settled(now))
+                    except (ValueError, OSError):
+                        self.finish("closed", "The password prompt or approval expired.", "inventory_stopped")
+                        return
                 self.engine.tick(now)
                 self.note_identity()
                 if self.identify:
@@ -501,6 +532,7 @@ class Lease:
                     device_serial=(self.saved_login.result or {}).get("device_serial") or (self.engine.device_serial if self.engine else None),
                     saved_offer=self.saved_login.offer(time.monotonic()) if self.state == "connected" and not self.identify else None,
                     saved_busy=bool(self.saved_login.stage), inventory=self.saved_login.result,
+                    read_inventory_ready=bool(self.engine and self.engine.inventory_prompt and not self.saved_login.stage),
                     platform=self.platform, baud=self.baud, frame=self.frame,
                     ready=bool(self.engine and self.engine.ready and self.state == "connected"),
                     smart_ready=bool(self.engine and self.engine.smart_ready and self.state == "connected"),
@@ -534,20 +566,30 @@ class Lease:
             require(self.ended is None, "expired")
             require(self.state == "connected" and not self.identify, "conflict")
             require(not self.saved_login.stage, "busy")
-            if op == "saved_start":
-                require(token(self.vault_proof) and token(body.get("proof"))
-                        and secrets.compare_digest(self.vault_proof, body["proof"]), "conflict")
-                nonce, ticket = body.get("challenge"), body.get("ticket")
-                require(token(nonce) and token(ticket))
+            if op in ("saved_start", "inventory_start"):
+                family = body.get("family", "auto")
+                require(family in ("auto", "ios", "huawei"))
                 require(self.fd is not None and not self.pending and not self.engine.snapshot()
                         and not select.select([self.fd], [], [], 0)[0], "conflict")
-                protect_process()
-                def redeem():
-                    binding = {k: body[k] for k in ("owner", "session", "challenge")}
-                    return vault_request("redeem_usb", ticket=ticket, binding=binding)
-                username = body.get("username", "")
-                require(isinstance(username, str) and (not username or username.isprintable()) and len(username) <= 128)
-                payload = self.saved_login.start(nonce, redeem, time.monotonic(), username)
+                self.saved_login.family = None if family == "auto" else family
+                if op == "inventory_start":
+                    prompt = self.engine.inventory_prompt
+                    require(prompt is not None, "conflict")
+                    payload = self.saved_login.inventory(prompt, time.monotonic())
+                else:
+                    require(token(self.vault_proof) and token(body.get("proof"))
+                            and secrets.compare_digest(self.vault_proof, body["proof"]), "conflict")
+                    nonce, ticket = body.get("challenge"), body.get("ticket")
+                    require(token(nonce) and token(ticket))
+                    protect_process()
+                    def redeem():
+                        binding = {k: body[k] for k in ("owner", "session", "challenge")}
+                        reply = vault_request("redeem_usb", ticket=ticket, binding=binding)
+                        self.credential_exchange = True
+                        return reply
+                    username = body.get("username", "")
+                    require(isinstance(username, str) and (not username or username.isprintable()) and len(username) <= 128)
+                    payload = self.saved_login.start(nonce, redeem, time.monotonic(), username)
                 self.verify()
                 if select.select([self.fd], [], [], 0)[0]:
                     self.finish("closed", "Device prompt changed before login.", "inventory_stopped")

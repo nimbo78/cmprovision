@@ -10,7 +10,7 @@ import time
 
 import paramiko
 from serial_transfer import screen_lines
-from switch_inventory_reader import InventoryRead, user_prompt
+from switch_inventory_reader import InventoryRead, complete_inventory, user_prompt
 
 
 def connect(target):
@@ -59,11 +59,21 @@ class Poller:
     def __init__(self, vault, connector=connect, reader=read_inventory):
         self.vault, self.connect, self.reader = vault, connector, reader
         self.busy = threading.Lock()
+        self.registry = {}
+        self.registry_lock = threading.RLock()
 
-    def poll(self, registered):
+    def set_registry(self, registered):
+        with self.registry_lock:
+            self.registry = dict(registered)
+
+    def poll(self, registered=None):
+        if registered is not None:
+            self.set_registry(registered)
         if not self.busy.acquire(blocking=False):
             return
         try:
+            with self.registry_lock:
+                registered = self.registry.copy()
             for sid, ip in registered.items():
                 with self.vault.guard:
                     v = self.vault
@@ -82,8 +92,8 @@ class Poller:
     def _one(self, sid, t, key):
         v = self.vault
         def valid():
-            with v.guard:
-                return (v.key is key and v.catalog["targets"].get(sid, {}).get("enrolment") == t["enrolment"]
+            with v.guard, self.registry_lock:
+                return (self.registry.get(sid) == t["address"] and v.key is key and v.catalog["targets"].get(sid, {}).get("enrolment") == t["enrolment"]
                         and v._binding() == t["binding"])
         transport, expiry, observation, result = None, None, None, "unreachable"
         try:
@@ -97,7 +107,7 @@ class Poller:
             if not hmac.compare_digest(t["pin"], actual):
                 result = "key_changed"
                 return
-            with v.guard:
+            with v.guard, self.registry_lock:
                 if not valid() or v.catalog["profiles"][t["profile"]]["paused"]:
                     return
                 account = v._credential(t["profile"])
@@ -124,7 +134,7 @@ class Poller:
                 v._save(c)
             result = "inventory_unavailable"
             observation = self.reader(transport, valid)
-            result = "ok"
+            result = "ok" if complete_inventory(observation) else "partial"
         except (OSError, EOFError, ValueError, paramiko.SSHException):
             pass
         finally:
@@ -138,7 +148,10 @@ class Poller:
                     target = c["targets"][sid]
                     stamp = int(time.time())
                     target.update(result=result, checked_at=stamp, next_check=stamp + (1800 if result == "ok" else 300))
-                    if observation:
+                    if result == "ok":
+                        target.pop("partial", None)
                         target["observation"] = dict(observation, source="ssh", observed_at=stamp)
+                    elif result == "partial":
+                        target["partial"] = dict(observation, source="ssh", observed_at=stamp)
                     v._save(c)
                     logging.info("switch inventory target=%s result=%s", sid, result)

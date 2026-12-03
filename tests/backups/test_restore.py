@@ -348,9 +348,6 @@ class RestoreTest(unittest.TestCase):
         target = Vault((self.root/VAULT_FILE).parent)
         target.directory.mkdir(parents=True)
         target.binding_path.write_bytes(src.binding_path.read_bytes())
-        tool = self.root/'usr/sbin/cmprovision-device-vault'
-        tool.parent.mkdir(parents=True, exist_ok=True)
-        tool.touch()
         owner = pwd.getpwuid(os.getuid())
         with patch('backup_restore_system.pwd.getpwnam', return_value=owner):
             self.apply_staged_settings(stage, [VAULT_FILE])
@@ -361,6 +358,23 @@ class RestoreTest(unittest.TestCase):
         target.unlock('backup integration test passphrase')
         self.assertFalse(target.status()['targets'][0]['approved'])
         self.assertEqual(target.path.stat().st_mode & 0o777, 0o600)
+
+    def test_vault_socket_mask_and_inactive_service_survive_restore(self):
+        from unittest.mock import Mock, patch
+        from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS
+        from backup_system import LinuxBackupSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.root, system.platform = self.root, Mock()
+        units = self.root/'usr/lib/systemd/system'
+        units.mkdir(parents=True)
+        for unit in VAULT_UNITS:
+            (units/unit).touch()
+        states = {VAULT_UNITS[1]: {'enabled': 'static', 'active': False},
+                  VAULT_UNITS[0]: {'enabled': 'masked', 'active': False}}
+        with patch.object(LinuxBackupSystem, 'resume'):
+            system.resume(states)
+        self.assertEqual([c.args[0] for c in system.platform.resume.call_args_list],
+                         [{unit: states[unit]} for unit in VAULT_UNITS])
 
     def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
         import shutil

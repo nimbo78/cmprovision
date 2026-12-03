@@ -96,7 +96,7 @@ class DeviceVaultController extends Controller
         $proof = DeviceVault::proof($request);
         abort_unless($proof && $request->isJson(), 403);
         $rules = ['session' => 'required|regex:/\A[a-f0-9]{64}\z/', 'challenge' => 'required|regex:/\A[a-f0-9]{64}\z/',
-            'profile' => 'required|regex:/\A[a-f0-9]{32}\z/'];
+            'profile' => 'required|regex:/\A[a-f0-9]{32}\z/', 'family' => 'sometimes|in:auto,ios,huawei'];
         $validator = Validator::make($request->json()->all(), $rules);
         abort_if($validator->fails(), 422);
         $input = $validator->validated();
@@ -105,7 +105,7 @@ class DeviceVaultController extends Controller
         $reply = $vault->request(['op' => 'authorize_usb', 'profile' => $input['profile'], 'binding' => $binding]);
         if ($reply['ok']) {
             $reply = $broker->request(['op' => 'saved_start', 'proof' => $proof, 'ticket' => $reply['ticket'],
-                'username' => $reply['username']] + $binding);
+                'username' => $reply['username'], 'family' => $input['family'] ?? 'auto'] + $binding);
         }
         Log::info('USB inventory approval', ['user_id' => $request->user()->id, 'profile' => $input['profile'],
             'connection' => substr(hash('sha256', $input['session']), 0, 24), 'accepted' => $reply['ok']]);

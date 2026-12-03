@@ -160,7 +160,6 @@ def inventory(root, images=False, packages=False):
                     add('application/'+item[len(APP)+1:], item, 'packages' if is_package else 'images')
     for item in FIXED:
         path = root/item
-        if item == VAULT_FILE and not path.exists() and not path.is_symlink(): continue
         if not path.exists() and not path.is_symlink(): absent.append(item); continue
         source = item
         if item == 'etc/default/locale' and path.is_symlink():

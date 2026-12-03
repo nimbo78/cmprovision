@@ -16,21 +16,24 @@
         <a class="text-link" id="sc-auth" href="{{ route('serial-console.index') }}" hidden>Reopen console and confirm your password</a>
         <div class="sc-workspace">
             @include('partials.serial-terminal')
-            @if (($accounts['state'] ?? '') === 'unlocked' && count($accounts['profiles']))
                 <template id="sc-saved-template">
                     <div id="sc-saved" class="sc-remote-notice" hidden>
-                        <p class="sc-help">Verify which switch is connected to this cable before sending its password.</p>
+                        <p class="sc-help" id="sc-saved-check">Verify which switch is connected to this cable before sending its password.</p>
                         <div class="sc-actions">
-                            <label class="sc-field">Switch account <select class="cmp-field" id="sc-saved-profile">
+                            @if (($accounts['state'] ?? '') === 'unlocked' && count($accounts['profiles']))
+                            <label class="sc-field" id="sc-saved-choice">Switch account <select class="cmp-field" id="sc-saved-profile">
                                 @foreach ($accounts['profiles'] as $profile)
                                     <option value="{{ $profile['id'] }}" @selected($accounts['default'] === $profile['id'])>{{ $profile['label'] }}</option>
                                 @endforeach
+                            </select></label>
+                            @endif
+                            <label class="sc-field">Platform <select class="cmp-field" id="sc-saved-family">
+                                <option value="auto">Auto</option><option value="ios">Cisco IOS</option><option value="huawei">Huawei</option>
                             </select></label>
                             <button class="cmp-btn" type="button" id="sc-saved-start">Sign in and read inventory</button>
                         </div>
                     </div>
                 </template>
-            @endif
             @can('manage-serial-console')
                 <nav class="sc-management-links" aria-label="Console management">
                 <a class="sc-remote-entry" href="{{ route('serial-console.remote-access') }}">

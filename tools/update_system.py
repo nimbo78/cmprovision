@@ -153,6 +153,9 @@ class LinuxSystem:
         php = self.command(['/usr/bin/systemctl', 'list-unit-files', 'php*-fpm.service', '--no-legend', '--no-pager'])
         names = ['nginx.service', *BOOT_SERVICES, *READERS, *WATCHERS,
                  *re.findall(r'^(php[0-9.]+-fpm\.service)\s', php, re.M)]
+        return self.service_states(names)
+
+    def service_states(self, names):
         states = {}
         for name in names:
             result = self.command(['/usr/bin/systemctl', 'show', name, '-p', 'LoadState', '-p', 'UnitFileState', '-p', 'ActiveState'], check=False)

@@ -7,8 +7,13 @@ from switch_inventory_reader import InventoryRead, user_prompt
 
 
 LOGIN = re.compile(r"(username|login|password):[ \t]*", re.I | re.ASCII)
+PROMPT_QUIET = 0.5
 CHANGE = re.compile(r"(?:change|set|initial|new|old|current|confirm|repeat|re-enter|expired|expire).{0,30}password"
                     r"|password.{0,30}(?:changed|change|expired|expire|first login)", re.I)
+
+
+def has_earlier_prompt(lines):
+    return any(LOGIN.fullmatch(line.strip(" ")) or user_prompt(line.strip(" ")) for line in lines[:-1])
 
 
 class SavedLogin:
@@ -16,7 +21,9 @@ class SavedLogin:
         self.tail = bytearray()
         self.challenge = self.kind = self.account = self.redeem = self.reader = self.result = None
         self.expires = 0
+        self.ready_at = 0
         self.stage = None
+        self.family = None
         self.eligible = True
 
     def manual(self, payload):
@@ -36,7 +43,11 @@ class SavedLogin:
             self.eligible = False
             self.tail.clear()
             return
-        last = screen_lines(bytes(self.tail))[-1]
+        lines = screen_lines(bytes(self.tail))
+        if has_earlier_prompt(lines):
+            self.eligible = False
+            return
+        last = lines[-1]
         challenge = LOGIN.fullmatch(last)
         prompt = user_prompt(last.strip(" "))
         if challenge or prompt:
@@ -57,7 +68,7 @@ class SavedLogin:
         prompt = user_prompt(screen_lines(bytes(self.tail))[-1].strip(" "))
         self.tail.clear()
         if self.kind == "inventory" and prompt:
-            return self._inventory(prompt, now)
+            return self.inventory(prompt, now)
         self.redeem = redeem
         self.expires = now + 10
         if self.kind == "password":
@@ -76,15 +87,19 @@ class SavedLogin:
         self.redeem = None
         return (self.account["password"] + "\r").encode()
 
-    def _inventory(self, prompt, now):
+    def inventory(self, prompt, now):
+        self.challenge = None
+        self.eligible = False
         self.stage = "inventory"
         self.expires = now + 45
-        self.reader = InventoryRead(prompt)
+        self.reader = InventoryRead(prompt, self.family)
         return self.reader.send()
 
     def private_rx(self, data, now):
         if now >= self.expires:
             raise ValueError("The device did not complete the inventory exchange.")
+        if self.stage == "settling_password":
+            raise ValueError("Device continued its password prompt.")
         if self.stage == "inventory":
             tx = self.reader.feed(data)
             if self.reader.command is None:
@@ -97,22 +112,34 @@ class SavedLogin:
         self.tail.extend(data)
         if len(self.tail) > 8192 or CHANGE.search(self.tail.decode("ascii", "ignore")):
             raise ValueError("Device requested an unexpected login exchange.")
-        last = screen_lines(bytes(self.tail))[-1]
+        lines = screen_lines(bytes(self.tail))
+        if has_earlier_prompt(lines):
+            raise ValueError("Unexpected intermediate login prompt.")
+        last = lines[-1]
         challenge = LOGIN.fullmatch(last)
         if challenge:
             if self.stage != "await_password" or challenge[1].lower() != "password":
                 raise ValueError("Device repeated or changed its login challenge.")
             self.tail.clear()
-            self.stage = "await_prompt"
-            self.expires = now + 10
-            return self._password()
+            self.stage = "settling_password"
+            self.ready_at = now + PROMPT_QUIET
+            return b""
         prompt = user_prompt(last.strip(" "))
         if prompt:
             if self.stage != "await_prompt":
                 raise ValueError("Unexpected device prompt.")
             self.tail.clear()
-            return self._inventory(prompt, now)
+            return self.inventory(prompt, now)
         return b""
+
+    def settled(self, now):
+        if self.stage != "settling_password" or now < self.ready_at:
+            return b""
+        if now >= self.expires:
+            raise ValueError("Device password prompt expired.")
+        self.stage = "await_prompt"
+        self.expires = now + 10
+        return self._password()
 
     def close(self):
         self.tail.clear()

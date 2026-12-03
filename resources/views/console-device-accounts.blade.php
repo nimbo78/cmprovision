@@ -76,6 +76,10 @@
                         <details>
                             <summary>{{ $sw?->hostname() ?? $target['address'] }} · {{ $target['approved'] ? str_replace('_', ' ', $target['result']) : 'Review enrolment' }}</summary>
                             <p>{{ $target['address'] }} · {{ $target['pin'] }}</p>
+                            @if ($target['result'] === 'partial' && ($attempt = $target['partial'] ?? null))
+                                <p>Partial read · {{ implode(' · ', array_filter([$attempt['hostname'], $attempt['model'], $attempt['version'], $attempt['device_serial']])) }}</p>
+                                <p class="sc-help">SSH · {{ date('Y-m-d H:i:s T', $attempt['observed_at']) }}</p>
+                            @endif
                             @if ($obs = $target['observation'])
                                 <p>{{ implode(' · ', array_filter([$obs['hostname'], $obs['model'], $obs['version'], $obs['device_serial']])) }}</p>
                                 <p class="sc-help">SSH · {{ date('Y-m-d H:i:s T', $obs['observed_at']) }}</p>
