@@ -1,0 +1,28 @@
+[Unit]
+Description=Switch credential vault and enrolled SSH inventory
+Requires=cmprovision-device-vault.socket
+After=cmprovision-device-vault.socket
+PartOf=cmprovision-device-vault.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/serial-web/device_vault_service.py
+User=cmprov-vault
+StateDirectory=cmprovision-device-vault
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+LimitMEMLOCK=infinity
+MemorySwapMax=0
+MemoryMax=192M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

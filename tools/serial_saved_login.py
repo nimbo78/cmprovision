@@ -1,0 +1,120 @@
+"""One manager-approved login on a fresh, exclusive physical console session."""
+import re
+import secrets
+
+from serial_transfer import screen_lines
+from switch_inventory_reader import InventoryRead, user_prompt
+
+
+LOGIN = re.compile(r"(username|login|password):[ \t]*", re.I | re.ASCII)
+CHANGE = re.compile(r"(?:change|set|initial|new|old|current|confirm|repeat|re-enter|expired|expire).{0,30}password"
+                    r"|password.{0,30}(?:changed|change|expired|expire|first login)", re.I)
+
+
+class SavedLogin:
+    def __init__(self):
+        self.tail = bytearray()
+        self.challenge = self.kind = self.account = self.redeem = self.reader = self.result = None
+        self.expires = 0
+        self.stage = None
+        self.eligible = True
+
+    def manual(self, payload):
+        self.challenge = self.kind = None
+        self.tail.clear()
+        # A later "Password:" can be part of a pasted command, its output or
+        # a configuration change. Require a fresh lease after manual input.
+        if payload not in (b"\r", b"\n", b"\r\n"):
+            self.eligible = False
+
+    def observe(self, data, now):
+        self.challenge = self.kind = None
+        if not self.eligible or self.stage:
+            return
+        self.tail.extend(data)
+        if len(self.tail) > 8192 or CHANGE.search(self.tail.decode("ascii", "ignore")):
+            self.eligible = False
+            self.tail.clear()
+            return
+        last = screen_lines(bytes(self.tail))[-1]
+        challenge = LOGIN.fullmatch(last)
+        prompt = user_prompt(last.strip(" "))
+        if challenge or prompt:
+            self.kind = challenge[1].lower() if challenge else "inventory"
+            self.challenge = secrets.token_hex(32)
+            self.expires = now + 60
+
+    def offer(self, now):
+        if not self.challenge or self.expires < now:
+            return None
+        return dict(challenge=self.challenge, kind=self.kind)
+
+    def start(self, nonce, redeem, now, username=""):
+        if not self.offer(now) or not secrets.compare_digest(nonce, self.challenge):
+            raise ValueError("The device prompt changed. Reopen the console.")
+        self.challenge = None
+        self.eligible = False
+        prompt = user_prompt(screen_lines(bytes(self.tail))[-1].strip(" "))
+        self.tail.clear()
+        if self.kind == "inventory" and prompt:
+            return self._inventory(prompt, now)
+        self.redeem = redeem
+        self.expires = now + 10
+        if self.kind == "password":
+            self.stage = "await_prompt"
+            return self._password()
+        if not username:
+            self.close()
+            raise ValueError("Select an account with a username.")
+        self.stage = "await_password"
+        return (username + "\r").encode()
+
+    def _password(self):
+        # A lock or account replacement after the username was sent revokes
+        # the ticket before the password can leave the vault.
+        self.account = self.redeem()
+        self.redeem = None
+        return (self.account["password"] + "\r").encode()
+
+    def _inventory(self, prompt, now):
+        self.stage = "inventory"
+        self.expires = now + 45
+        self.reader = InventoryRead(prompt)
+        return self.reader.send()
+
+    def private_rx(self, data, now):
+        if now >= self.expires:
+            raise ValueError("The device did not complete the inventory exchange.")
+        if self.stage == "inventory":
+            tx = self.reader.feed(data)
+            if self.reader.command is None:
+                result = self.reader.result
+                if self.account and any(self.account["password"] in str(v) for v in result.values() if v):
+                    raise ValueError("Device returned an unsafe inventory response.")
+                self.result = result
+                self.close()
+            return tx
+        self.tail.extend(data)
+        if len(self.tail) > 8192 or CHANGE.search(self.tail.decode("ascii", "ignore")):
+            raise ValueError("Device requested an unexpected login exchange.")
+        last = screen_lines(bytes(self.tail))[-1]
+        challenge = LOGIN.fullmatch(last)
+        if challenge:
+            if self.stage != "await_password" or challenge[1].lower() != "password":
+                raise ValueError("Device repeated or changed its login challenge.")
+            self.tail.clear()
+            self.stage = "await_prompt"
+            self.expires = now + 10
+            return self._password()
+        prompt = user_prompt(last.strip(" "))
+        if prompt:
+            if self.stage != "await_prompt":
+                raise ValueError("Unexpected device prompt.")
+            self.tail.clear()
+            return self._inventory(prompt, now)
+        return b""
+
+    def close(self):
+        self.tail.clear()
+        self.stage = self.challenge = self.account = self.redeem = self.reader = None
+        self.eligible = False

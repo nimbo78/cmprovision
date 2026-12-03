@@ -19,30 +19,8 @@ class SerialConsoleBroker
     /** This fixed local endpoint accepts one bounded JSON exchange per connection. */
     public function request(#[\SensitiveParameter] array $payload): array
     {
-        $socket = @stream_socket_client('unix://'.config('services.serial_console.socket'), $errno, $error, 0.4);
-        if (!$socket) {
-            return self::UNAVAILABLE;
-        }
-        try {
-            stream_set_timeout($socket, 2);
-            $line = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
-            for ($offset = 0, $length = strlen($line); $offset < $length; $offset += $written) {
-                $written = @fwrite($socket, substr($line, $offset, 65536));
-                if (!$written) {
-                    return self::UNAVAILABLE;
-                }
-            }
-            $line = @fgets($socket, self::MAX_REPLY + 2);
-            if (!is_string($line) || !str_ends_with($line, "\n")) {
-                return self::UNAVAILABLE;
-            }
-            $reply = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
-            return is_array($reply) && is_bool($reply['ok'] ?? null) ? $reply : self::UNAVAILABLE;
-        } catch (\JsonException) {
-            return self::UNAVAILABLE;
-        } finally {
-            fclose($socket);
-        }
+        return LocalJsonSocket::request(config('services.serial_console.socket'), $payload, 2, self::MAX_REPLY)
+            ?? self::UNAVAILABLE;
     }
 
     public function hasPorts(): bool

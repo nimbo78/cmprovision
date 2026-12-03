@@ -33,6 +33,11 @@ def sibling(module, filename):
 
 cli = sibling("cmprovision_serial_console", "serial-console.py")
 protocol = sibling("cmprovision_serial_transfer", "serial_transfer.py")
+# These shared modules import from the same root-owned install directory under -I.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from serial_saved_login import SavedLogin
+from vault_socket import request as vault_request
+from vault_memory import protect_process
 IDLE_SECONDS = 12
 HEARTBEAT_SECONDS = 2
 CONNECT_LISTEN_SECONDS = 1
@@ -149,6 +154,8 @@ class Lease:
         self.released = threading.Event()
         self.seq = 0
         self.engine = protocol.ConsoleProtocol()
+        self.saved_login = SavedLogin()
+        self.vault_proof = None
         self.rx, self.pending = bytearray(), bytearray()
         self.cursor = 0
         self.file_tx = False
@@ -169,6 +176,7 @@ class Lease:
             if self.ended is not None:
                 return
             self.state, self.message, self.ended = state, message, time.monotonic()
+            self.saved_login.close()
             self.audit(event or state)
             job = self.engine.snapshot()
             if job and job["stage"] not in ("review", "stopped", "done"):
@@ -244,6 +252,24 @@ class Lease:
 
     def record(self, data, now):
         self.wake_until = None
+        if self.saved_login.stage:
+            try:
+                if self.pending:
+                    raise ValueError("Device input changed before the approved command was sent.")
+                self.pending.extend(self.saved_login.private_rx(data, now))
+                self.last_write = now
+                result = self.saved_login.result
+                if result:
+                    self.hostname = result["hostname"]
+                    self.platform = result["platform"]
+                    self.seen_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                    self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame, result["device_serial"])
+                    self.finish("identified", "Inventory read. Reconnect to use the device terminal.", "inventory_read")
+            except ValueError:
+                self.finish("closed", "Inventory stopped. Check the physical console.", "inventory_stopped")
+            return
+        if not self.identify:
+            self.saved_login.observe(data, now)
         if self.file_tx and self.pending:
             # Never credit the peer with echoing bytes we have yet to write.
             if len(data) > self.sent_for_echo:
@@ -394,6 +420,9 @@ class Lease:
             with self.lock:
                 if not self.live():
                     return
+                if self.saved_login.stage and now >= self.saved_login.expires:
+                    self.finish("closed", "Device inventory timed out.", "inventory_timeout")
+                    return
                 if self.pending and now - self.last_write >= TX_STALL_SECONDS:
                     self.finish("closed", "Console output stopped accepting writes.")
                     return
@@ -440,6 +469,9 @@ class Lease:
                     self.last_write = now
                 if event & select.POLLOUT and self.pending:
                     self.verify()
+                    if self.saved_login.stage and select.select([fd], [], [], 0)[0]:
+                        self.finish("closed", "Device input changed during inventory.", "inventory_stopped")
+                        return
                     try:
                         written = os.write(fd, self.pending)
                     except BlockingIOError:
@@ -466,7 +498,9 @@ class Lease:
             self.cursor = cursor
         data = self.rx[:32768]
         return dict(state=self.state, message=self.message, hostname=self.hostname, seen_at=self.seen_at,
-                    device_serial=self.engine.device_serial if self.engine else None,
+                    device_serial=(self.saved_login.result or {}).get("device_serial") or (self.engine.device_serial if self.engine else None),
+                    saved_offer=self.saved_login.offer(time.monotonic()) if self.state == "connected" and not self.identify else None,
+                    saved_busy=bool(self.saved_login.stage), inventory=self.saved_login.result,
                     platform=self.platform, baud=self.baud, frame=self.frame,
                     ready=bool(self.engine and self.engine.ready and self.state == "connected"),
                     smart_ready=bool(self.engine and self.engine.smart_ready and self.state == "connected"),
@@ -499,6 +533,30 @@ class Lease:
                 return reply
             require(self.ended is None, "expired")
             require(self.state == "connected" and not self.identify, "conflict")
+            require(not self.saved_login.stage, "busy")
+            if op == "saved_start":
+                require(token(self.vault_proof) and token(body.get("proof"))
+                        and secrets.compare_digest(self.vault_proof, body["proof"]), "conflict")
+                nonce, ticket = body.get("challenge"), body.get("ticket")
+                require(token(nonce) and token(ticket))
+                require(self.fd is not None and not self.pending and not self.engine.snapshot()
+                        and not select.select([self.fd], [], [], 0)[0], "conflict")
+                protect_process()
+                def redeem():
+                    binding = {k: body[k] for k in ("owner", "session", "challenge")}
+                    return vault_request("redeem_usb", ticket=ticket, binding=binding)
+                username = body.get("username", "")
+                require(isinstance(username, str) and (not username or username.isprintable()) and len(username) <= 128)
+                payload = self.saved_login.start(nonce, redeem, time.monotonic(), username)
+                self.verify()
+                if select.select([self.fd], [], [], 0)[0]:
+                    self.finish("closed", "Device prompt changed before login.", "inventory_stopped")
+                    raise Denied("conflict")
+                self.wake_until = None
+                self.pending.extend(payload)
+                self.last_write, self.file_tx = time.monotonic(), False
+                self.audit("inventory_requested")
+                return {}
             if op == "file_page":
                 page = body.get("page")
                 require(type(page) is int and page >= 0)
@@ -528,6 +586,7 @@ class Lease:
             except ValueError:
                 raise Denied("invalid") from None
             require(0 < len(raw) <= 4096)
+            self.saved_login.manual(raw)
             self.engine.manual(raw)
             if len(self.pending) + len(raw) > TX_LIMIT:
                 self.finish("closed", "Keyboard input exceeded the output buffer.")
@@ -537,6 +596,7 @@ class Lease:
             self.pending.extend(raw)
             self.file_tx = False
         elif op == "file_preview":
+            self.saved_login.manual(b"file")
             text, name = body.get("text"), body.get("filename")
             require(isinstance(text, str) and len(text.encode()) <= 1048576)
             require(isinstance(name, str) and 0 < len(name) <= 255)
@@ -675,6 +735,7 @@ class Broker:
             require(sum(not l.released.is_set() for _, l in self.leases.values()) < MAX_LEASES, "busy")
             key = secrets.token_hex(32)
             lease = Lease(self, line, port, mode, baud, frame, key, wake)
+            lease.vault_proof = body.get("proof")
             self.leases[key] = owner, lease
             lease.worker.start()
             return {"session": key}

@@ -171,6 +171,7 @@
     if (!root) return;
 
     const el = name => document.getElementById('sc-' + name);
+    if (el('saved-template')) el('screen').after(el('saved-template').content);
     const show = (name, visible) => { el(name).hidden = !visible; };
     const put = (name, value) => {
         const text = String(value ?? '');
@@ -199,7 +200,7 @@
     const port = () => ports.find(item => item.id === selected);
     const job = () => snapshot?.transfer;
     const connected = () => session.active && snapshot?.state === 'connected';
-    const manualAllowed = () => connected() && (!job() || ['review', 'done', 'stopped'].includes(job().stage));
+    const manualAllowed = () => connected() && !snapshot?.saved_busy && (!job() || ['review', 'done', 'stopped'].includes(job().stage));
     const stamp = value => {
         if (!value) return '';
         const date = new Date(typeof value === 'number' ? value * 1000 : value);
@@ -356,6 +357,10 @@
         el('terminal-tab').setAttribute('aria-pressed', String(pane === 'terminal'));
         el('details-tab').setAttribute('aria-pressed', String(pane === 'details'));
         show('screen', connected()); show('placeholder', !connected());
+        if (el('saved')) {
+            show('saved', connected() && !working && !job() && Boolean(snapshot?.saved_offer));
+            put('saved-start', snapshot?.saved_offer?.kind === 'inventory' ? 'Read inventory' : 'Sign in and read inventory');
+        }
         const placeholder = status === 'busy' ? ['Port in use', 'The adapter will be available when the other session closes.'] :
             waiting ? ['Waiting for serial data', 'For a silent device, choose its baud rate and format to open a manual terminal.'] :
             status === 'listening' ? ['Listening to the console', 'The terminal will open in a moment.'] :
@@ -489,7 +494,9 @@
             }
             reset();
             const message = next.message || (next.state === 'identified' ? 'Identification finished. Port released.' : 'Session closed.');
-            put('message', [message, progressAfterDisconnect(next.final_progress)].filter(Boolean).join(' '));
+            const read = next.inventory;
+            const inventoryText = read && [read.hostname, read.model, read.version, read.device_serial].filter(Boolean).join(' · ');
+            put('message', [message, inventoryText, progressAfterDisconnect(next.final_progress)].filter(Boolean).join(' '));
             inventory();
             return;
         }
@@ -611,6 +618,19 @@
     el('port').addEventListener('change', () => select(el('port').value));
     el('terminal-tab').onclick = () => changePane('terminal');
     el('details-tab').onclick = () => changePane('details');
+    if (el('saved-start')) el('saved-start').onclick = () => handle(async () => {
+        const offer = snapshot?.saved_offer;
+        if (!offer || working) return;
+        working = true;
+        render();
+        try {
+            await session.read('saved_inventory', {challenge: offer.challenge, profile: el('saved-profile').value});
+            put('message', 'Reading switch inventory…');
+        } finally {
+            working = false;
+            render();
+        }
+    });
     el('line-settings').onclick = el('manual').onclick = () => { changePane('details'); el('baud').focus(); };
     el('connect').onclick = () => handle(() => open('connect', false, true));
     el('identify').onclick = () => handle(() => open('identify'));

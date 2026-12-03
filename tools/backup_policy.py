@@ -10,7 +10,8 @@ import stat
 from update_manifest import UpdateError, canonical_bytes
 
 APP = 'var/lib/cmprovision'
-FIXED = ('etc/hostname', 'etc/hosts', 'etc/default/locale', 'etc/locale.conf', 'etc/default/keyboard', 'etc/locale.gen',
+VAULT_FILE = 'var/lib/cmprovision-device-vault/vault.json'
+FIXED = (VAULT_FILE, 'etc/hostname', 'etc/hosts', 'etc/default/locale', 'etc/locale.conf', 'etc/default/keyboard', 'etc/locale.gen',
     'etc/timezone', 'etc/localtime', 'etc/systemd/timesyncd.conf', 'etc/dhcpcd.conf',
     'etc/NetworkManager/NetworkManager.conf', 'etc/ssh/sshd_config', 'etc/sudoers',
     'etc/nginx/sites-available/cmprovision', 'etc/default/cmprovision-stand-interface',
@@ -159,6 +160,7 @@ def inventory(root, images=False, packages=False):
                     add('application/'+item[len(APP)+1:], item, 'packages' if is_package else 'images')
     for item in FIXED:
         path = root/item
+        if item == VAULT_FILE and not path.exists() and not path.is_symlink(): continue
         if not path.exists() and not path.is_symlink(): absent.append(item); continue
         source = item
         if item == 'etc/default/locale' and path.is_symlink():

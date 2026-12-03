@@ -9,6 +9,12 @@ runtime="$root/usr/lib/cmprovision/serial-web"
 install -d "$runtime" "$root/usr/sbin"
 install -D -m 755 tools/serial-console.py "$root/usr/bin/cmprovision-console"
 install -m 644 -t "$runtime" tools/serial_web_broker.py tools/serial_transfer.py tools/serial_ssh.py tools/serial_binding.py
+install -m 644 -t "$runtime" tools/serial_saved_login.py tools/switch_inventory_reader.py tools/vault_socket.py tools/vault_memory.py
+if [ "$profile" = station ]; then
+    install -m 644 -t "$runtime" tools/device_vault.py tools/device_inventory.py tools/device_vault_envelope.py
+    install -m 755 -t "$runtime" tools/device_vault_service.py
+    ln -s /usr/lib/cmprovision/serial-web/device_vault_service.py "$root/usr/sbin/cmprovision-device-vault"
+fi
 install -m 755 -t "$runtime" tools/serial_tcp.py tools/serial_tcp_control.py
 ln -s /usr/bin/cmprovision-console "$runtime/serial-console.py"
 ln -s /usr/lib/cmprovision/serial-web/serial_tcp.py "$root/usr/sbin/cmprovision-console-tcp"

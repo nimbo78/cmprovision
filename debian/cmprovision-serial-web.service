@@ -35,3 +35,6 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 TasksMax=64
 MemoryMax=192M
+MemorySwapMax=0
+LimitMEMLOCK=infinity
+LimitCORE=0

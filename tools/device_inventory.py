@@ -85,9 +85,13 @@ class Poller:
             with v.guard:
                 return (v.key is key and v.catalog["targets"].get(sid, {}).get("enrolment") == t["enrolment"]
                         and v._binding() == t["binding"])
-        transport, observation, result = None, None, "unreachable"
+        transport, expiry, observation, result = None, None, None, "unreachable"
         try:
             transport = self.connect(t)
+            # Paramiko's PTY/shell request waits are independent of recv timeouts.
+            expiry = threading.Timer(55, transport.close)
+            expiry.daemon = True
+            expiry.start()
             digest = hashlib.sha256(transport.get_remote_server_key().asbytes()).digest()
             actual = "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
             if not hmac.compare_digest(t["pin"], actual):
@@ -124,6 +128,8 @@ class Poller:
         except (OSError, EOFError, ValueError, paramiko.SSHException):
             pass
         finally:
+            if expiry:
+                expiry.cancel()
             if transport:
                 transport.close()
             with v.guard:

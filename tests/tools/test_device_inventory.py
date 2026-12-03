@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import socket
+import threading
 from pathlib import Path
 import sys
 import tempfile
@@ -60,3 +62,68 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(self.v.status()["targets"][0]["approved"])
         self.worker.poll(self.hosts)
         self.assertEqual(self.transport.auth_password.call_count, 2)
+
+    def test_encrypted_ssh_session_reads_cisco_inventory(self):
+        issues, logins = [], []
+        key = paramiko.RSAKey.generate(2048)
+        endpoint, peer = socket.socketpair()
+        self.addCleanup(endpoint.close)
+        self.addCleanup(peer.close)
+        started = threading.Event()
+
+        class Switch(paramiko.ServerInterface):
+            def check_auth_password(self, username, password):
+                logins.append((username, password == "test-only-device-secret"))
+                return paramiko.AUTH_SUCCESSFUL
+
+            def check_channel_request(self, kind, chanid):
+                return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+            def check_channel_pty_request(self, *args):
+                return True
+
+            def check_channel_shell_request(self, channel):
+                started.set()
+                return True
+
+        def server():
+            try:
+                with paramiko.Transport(peer) as remote:
+                    remote.add_server_key(key)
+                    remote.start_server(server=Switch())
+                    line = remote.accept(5)
+                    if not line or not started.wait(5):
+                        raise RuntimeError("Missing test console")
+                    line.settimeout(4)
+                    line.sendall(b"lab-cisco#")
+                    command = b""
+                    while b"\r" not in command:
+                        chunk = line.recv(32)
+                        if not chunk:
+                            raise EOFError
+                        command += chunk
+                    if command != b"show version\r":
+                        raise RuntimeError("Unexpected command")
+                    line.sendall(b"show version\r\nCisco IOS Software, Version 15.2(7)E\r\n"
+                                 b"Model number : WS-C2960CX-8PC-L\r\nSystem serial number : TEST001\r\nlab-cisco#")
+                    line.recv(1)
+            except Exception as exc:
+                issues.append(type(exc).__name__)
+
+        def client(target):
+            transport = paramiko.Transport(endpoint)
+            transport.start_client(timeout=5)
+            return transport
+
+        thread = threading.Thread(target=server, daemon=True)
+        thread.start()
+        self.v.enroll("1", self.hosts["1"], 22, key.fingerprint, self.pid, "")
+        Poller(self.v, client).poll({"1": self.hosts["1"]})
+        thread.join(6)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(issues, [])
+        self.assertEqual(logins, [("ops", True)])
+        t = self.v.status()["targets"][0]
+        self.assertEqual(t["result"], "ok")
+        self.assertEqual(t["observation"]["model"], "WS-C2960CX-8PC-L")
+        self.assertEqual(t["observation"]["device_serial"], "TEST001")

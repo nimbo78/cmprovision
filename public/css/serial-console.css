@@ -24,6 +24,8 @@
     font-weight: 600;
 }
 .sc-remote-entry:hover { color: var(--text); background: var(--head); }
+.sc-management-links { grid-column: 1; grid-row: 2; display: grid; gap: .35rem; }
+.sc-management-links > .sc-remote-entry { grid-column: auto; grid-row: auto; }
 .sc-remote-entry span { font-size: 19px; line-height: 1; }
 .sc-panel, .sc-sidebar { min-width: 0; border-radius: 10px; }
 .sc-heading, .sc-actions, .sc-target, .sc-foot, .sc-settings, .sc-transfer-head { display: flex; align-items: center; gap: 9px; }

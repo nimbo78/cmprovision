@@ -118,6 +118,37 @@ class BrokerTest(unittest.TestCase):
         self.assertTrue(self.request("close", session=lease)["ok"])
         self.assertTrue(self.request("close", session=lease)["ok"])
 
+    def test_manager_login_pty_keeps_device_echo_private_and_updates_only_this_cable(self):
+        proof, ticket = "d"*64, "e"*64
+        lease = self.open(proof=proof)["session"]
+        self.until(lease, "connected")
+        os.write(self.master, b"Password:")
+        for _ in range(100):
+            offer = self.request("poll", session=lease, cursor=0)["saved_offer"]
+            if offer:
+                break
+            time.sleep(.01)
+        body = dict(session=lease, challenge=offer["challenge"], ticket=ticket)
+        with patch.object(web, "protect_process"), patch.object(web, "vault_request", return_value={"username": "", "password": "sim-only-token"}) as redeem:
+            self.assertFalse(self.request("saved_start", **body, proof="f"*64)["ok"])
+            self.assertFalse(self.request("saved_start", **body, proof=proof, owner="b"*64)["ok"])
+            redeem.assert_not_called()
+            self.assertTrue(self.request("saved_start", **body, proof=proof)["ok"])
+            self.assertEqual(self.read_peer(15), b"sim-only-token\r")
+            os.write(self.master, b"sim-only-")
+            time.sleep(.05)
+            self.assertEqual(base64.b64decode(self.request("poll", session=lease, cursor=0)["data"]), b"Password:")
+            os.write(self.master, b"token\r\nswitch-a#")
+            self.assertEqual(self.read_peer(13), b"show version\r")
+            os.write(self.master, b"show version\r\nCisco IOS Software, Version 15.2(7)E\r\n"
+                     b"Model number : WS-C2960CX-8PC-L\r\nSystem serial number : TEST001\r\nswitch-a#")
+            end = self.until(lease, "identified")
+            self.assertEqual(end["inventory"]["device_serial"], "TEST001")
+            self.assertNotIn("sim-only-token", str(end))
+            self.assertEqual(self.request("ports")["ports"][0]["device_serial"], "TEST001")
+            self.assertFalse(self.request("saved_start", **body, proof=proof)["ok"])
+            redeem.assert_called_once()
+
     def test_wake_sends_one_cr_and_leaves_a_quiet_auto_console_interactive(self):
         lease = self.open(baud="auto", frame="auto", wake=True)["session"]
         self.until(lease, "listening")
@@ -492,7 +523,8 @@ class BrokerTest(unittest.TestCase):
         src = Path(web.__file__).parent
         shutil.copyfile(src / "serial-console.py", commands / "cmprovision-console")
         (lib / "serial-console.py").symlink_to("../../../bin/cmprovision-console")
-        for name in ("serial_web_broker.py", "serial_transfer.py"):
+        for name in ("serial_web_broker.py", "serial_transfer.py", "serial_saved_login.py",
+                     "switch_inventory_reader.py", "vault_socket.py", "vault_memory.py"):
             shutil.copyfile(src / name, lib / name)
         (self.root / "serial_transfer.py").write_text("raise RuntimeError('unexpected import')")
         path = str(self.root / "activation.sock")

@@ -24,9 +24,10 @@ def check(condition, message):
 
 
 def field(value, maximum, optional=False):
-    check(isinstance(value, str) and (optional or value) and
-          len(value.encode()) <= maximum and value.isprintable() or
-          (optional and value == ""), "Invalid credential field.")
+    if optional and value == "":
+        return value
+    check(isinstance(value, str) and bool(value) and value.isprintable()
+          and len(value.encode()) <= maximum, "Invalid credential field.")
     return value
 
 

@@ -20,6 +20,23 @@ After you see the authenticated device prompt, open **Port details → Read seri
 
 The browser retains **Last seen** after **Disconnect**. If you move the serial end to a different device, connect and read the number again. **Stable port** identifies the USB adapter.
 
+### Use a saved switch account on a provisioner
+
+Open **Serial console → Switch accounts** on the station's trusted HTTPS address. Confirm your web password, create the vault with a separate master passphrase of at least 16 characters, and add an account. Set it as the default if several switches share it. A console manager can enter a username for SSH or leave it empty for a password-only USB console.
+
+| Connection | What the operator does | Where to see the result |
+|---|---|---|
+| USB | Check the far end of the cable, open a fresh terminal, and click **Sign in and read inventory** at the login prompt. At a recognized device prompt use **Read inventory**. | The terminal reports the model, version and serial. The port retains the hostname and serial in **Last seen**. The cable is released without issuing a logout to the switch. |
+| Outbound SSH | Choose a registered switch and account under **SSH inventory**. Enter the switch's host key fingerprint after verifying it on the physical console or against a trusted inventory. A username override applies to this switch. | Expand the switch under **SSH inventory** for the last observation and time. The station refreshes successful reads every 30 minutes while unlocked. |
+
+A changed host key puts that switch on hold. Verify the replacement key and save its enrolment again. A rejected or interrupted password handshake pauses automatic SSH use of the shared account. Confirm the username and password, then choose **Resume SSH polling** on that account. An SSH failure leaves the independent SNMP status available.
+
+Unlock the vault once after power-up or after the vault service restarts. On a station without management HTTPS, an administrator with SSH access can run `sudo cmprovision-device-vault unlock` and enter the master passphrase at the hidden prompt. The CLI also supports `initialize`, `status` and `lock`. To manage accounts in a browser, configure a trusted HTTPS endpoint for the station. A browser confirmation lasts 15 minutes. Reopen the terminal after confirming.
+
+The full station backup includes the encrypted vault. After restoring, unlock it and review each SSH enrolment before polling resumes. Keep the master passphrase separately. Losing it requires recreating the accounts. Encryption protects a powered-off station subject to the strength of the passphrase. A person controlling the running, unlocked station can access credentials in use. For inventory, use a read-only switch account wherever available.
+
+The browser encrypts each master passphrase or switch password for the vault before submitting the form over HTTPS. PHP and nginx receive a single-use encrypted envelope. The vault and USB broker protect their process memory on stations with disk-backed swap.
+
 ### Wake a quiet device
 
 For a dedicated console cable, enable **Port details → Send Enter on connect**, save, then press **Connect**. The station sends one carriage return after a quiet second or a recognized Cisco or Huawei login invitation. Other input, including a visible question, is shown in the terminal. If the device stays silent, the keyboard is ready. A silent console may already contain an unfinished command that Enter would submit.

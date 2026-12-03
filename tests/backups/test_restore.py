@@ -331,6 +331,37 @@ class RestoreTest(unittest.TestCase):
         for name in private:
             self.assertEqual(0o600, (self.root/name).stat().st_mode & 0o777, name)
 
+    def test_device_vault_restore_copies_only_ciphertext_and_drops_station_approval(self):
+        import os
+        import pwd
+        from unittest.mock import patch
+        from backup_policy import VAULT_FILE, valid_member
+        from device_vault import Vault
+        self.assertTrue(valid_member('system/'+VAULT_FILE))
+        self.assertFalse(valid_member('system/var/lib/cmprovision-device-vault/station-binding'))
+        stage = self.root/'stage'
+        src = Vault((stage/'system'/VAULT_FILE).parent)
+        src.initialize('backup integration test passphrase')
+        pid = src.save_profile(None, 'Bench', 'reader', 'fixture-device-password', True)
+        src.enroll('1', '172.20.1.1', 22, 'SHA256:'+'A'*43, pid, '')
+        src.lock()
+        target = Vault((self.root/VAULT_FILE).parent)
+        target.directory.mkdir(parents=True)
+        target.binding_path.write_bytes(src.binding_path.read_bytes())
+        tool = self.root/'usr/sbin/cmprovision-device-vault'
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.touch()
+        owner = pwd.getpwuid(os.getuid())
+        with patch('backup_restore_system.pwd.getpwnam', return_value=owner):
+            self.apply_staged_settings(stage, [VAULT_FILE])
+        self.assertFalse(target.binding_path.exists())
+        self.assertEqual(target.path.read_bytes(), src.path.read_bytes())
+        self.assertEqual(target.status()['state'], 'locked')
+        self.addCleanup(target.lock)
+        target.unlock('backup integration test passphrase')
+        self.assertFalse(target.status()['targets'][0]['approved'])
+        self.assertEqual(target.path.stat().st_mode & 0o777, 0o600)
+
     def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
         import shutil
         import subprocess

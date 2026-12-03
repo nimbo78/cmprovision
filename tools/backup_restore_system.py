@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import shutil
@@ -12,7 +13,7 @@ import tempfile
 import uuid
 
 from backup_archive import RESERVE, create, verify_stream
-from backup_policy import APP, read, safe_open, validate_payloads
+from backup_policy import APP, VAULT_FILE, read, safe_open, validate_payloads
 from backup_restore import file_group, json_member, parent_fd, write_file, restore_backup_configuration
 from backup_system import LinuxBackupSystem, RUNTIME_TABLES
 from backup_worker import Worker
@@ -223,6 +224,10 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if (self.root/'usr/sbin/cmprovision-stand-ntp').is_file():
             self.command(['/usr/sbin/cmprovision-stand-ntp', 'suspend-locked'])
         self.quiesce_restore(pending['services'])
+        vault_unit = self.root/'usr/sbin/cmprovision-device-vault'
+        if vault_unit.is_file():
+            self.command(['/usr/bin/systemctl', 'stop', 'cmprovision-device-vault.socket', 'cmprovision-device-vault.service'])
+            self._remove('var/lib/cmprovision-device-vault/station-binding')
         self.command(['/usr/sbin/cmprovision-first-admin', 'close'])
         if paths:
             if self.package_plan(paths, archive) != installation: raise UpdateError('The package restore plan changed before installation.')
@@ -238,6 +243,21 @@ class LinuxRestoreSystem(LinuxBackupSystem):
             if name not in ('etc/localtime', 'etc/timezone'): self._remove(name)
         for name in plan['system']:
             if name in ('etc/localtime', 'etc/timezone'): continue
+            if name == VAULT_FILE:
+                # Restore only ciphertext. Prior authorizations never travel with it.
+                data = read(stage, 'system/'+name, 2 * 1024**2)
+                try:
+                    envelope = json.loads(data)
+                    if set(envelope) != {'version', 'salt', 'wrapped', 'catalog'} or envelope['version'] != 1:
+                        raise ValueError
+                    service_user = pwd.getpwnam('cmprov-vault')
+                except (KeyError, TypeError, ValueError):
+                    raise UpdateError('Unsupported switch vault or missing vault service account.') from None
+                with parent_fd(self.root, name) as (parent, _):
+                    os.fchmod(parent, 0o700)
+                    os.fchown(parent, service_user.pw_uid, service_user.pw_gid)
+                write_file(self.root, name, data, 0o600, service_user.pw_uid, service_user.pw_gid)
+                continue
             with safe_open(stage, 'system/'+name) as source:
                 mode = 0o440 if name.startswith('etc/sudoers') else 0o600
                 if name in ('etc/default/cmprovision-fpms.json', 'etc/default/cmprovision-wallboard.json',
@@ -253,6 +273,8 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                     target = 'etc/locale.conf'
                 write_file(self.root, target, lambda output: shutil.copyfileobj(source, output, 1024**2), mode)
         self.restore_accounts(plan['accounts'])
+        if vault_unit.is_file():
+            self.command(['/usr/bin/systemctl', 'start', 'cmprovision-device-vault.socket'])
         if 'ssh' in plan['groups']: self.command(['/usr/sbin/sshd', '-t'])
         if 'sudo' in plan['groups']: self.command(['/usr/sbin/visudo', '-c'])
         if 'time' in plan['groups']:
