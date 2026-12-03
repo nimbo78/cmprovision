@@ -4,6 +4,7 @@ import copy
 import ctypes
 import ctypes.util
 import json
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -279,3 +280,31 @@ class Vault:
             entry = self.tickets.pop(ticket, None)
             check(entry and entry[0] >= time.monotonic() and entry[2] == self._lease(binding), "USB approval expired.")
             return self._credential(entry[1])
+
+    def enroll(self, sid, address, port, fingerprint, pid, username):
+        with self.guard:
+            self._active()
+            check(isinstance(sid, str) and re.fullmatch(r"[1-9]\d{0,16}", sid), "Select a registered switch.")
+            ip = ipaddress.ip_address(address)
+            check(not (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local
+                       or "%" in address or getattr(ip, "ipv4_mapped", None)), "Invalid switch management IP.")
+            check(type(port) is int and 1 <= port <= 65535, "Invalid SSH port.")
+            check(isinstance(fingerprint, str) and re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", fingerprint),
+                  "Enter a verified OpenSSH SHA256 fingerprint.")
+            check(pid in self.catalog["profiles"], "Select a saved profile.")
+            field(username, 128, True)
+            check(username or self.catalog["profiles"][pid]["username"], "SSH needs a username.")
+            catalog = copy.deepcopy(self.catalog)
+            check(sid in catalog["targets"] or len(catalog["targets"]) < 128, "Target limit reached.")
+            catalog["targets"][sid] = dict(id=sid, address=str(ip), port=port, pin=fingerprint,
+                profile=pid, username=username, binding=self._binding(create=True), enrolment=secrets.token_hex(16),
+                result="pending", next_check=0, observation=None)
+            self._save(catalog)
+
+    def remove_target(self, sid):
+        with self.guard:
+            self._active()
+            catalog = copy.deepcopy(self.catalog)
+            check(sid in catalog["targets"], "Unknown SSH target.")
+            del catalog["targets"][sid]
+            self._save(catalog)
