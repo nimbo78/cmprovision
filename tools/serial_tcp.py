@@ -7,7 +7,7 @@ import fcntl
 from functools import cache
 import hashlib
 import importlib.util
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
 import os
@@ -69,10 +69,15 @@ class Config:
     address: str
     clients: tuple[binding.ClientRange, ...]
     ports: tuple[Endpoint, ...]
+    protected_networks: tuple[IPv4Network, ...] = ()
 
-    def allows_client(self, peer):
+    def allows_client(self, peer, rescue_network=None):
         address = IPv4Address(peer)
-        return str(address) != self.address and any(rule.first <= address <= rule.last for rule in self.clients)
+        if str(address) == self.address or any(address in network for network in self.protected_networks):
+            return False
+        if rescue_network and address in rescue_network:
+            return False
+        return any(rule.first <= address <= rule.last for rule in self.clients)
 
 
 def unicast(value):
@@ -88,9 +93,11 @@ def parse_config(data):
     if not isinstance(data["clients"], list) or not 1 <= len(data["clients"]) <= 32:
         raise ValueError("List 1–32 client IPv4 addresses, CIDR prefixes or ranges.")
     clients = tuple(binding.ClientRange.parse(rule) for rule in data["clients"])
-    prohibited = binding.NON_UNICAST + blocked
-    if any(rule.overlaps(network) for rule in clients for network in prohibited):
+    if any(rule.overlaps(network) for rule in clients for network in binding.NON_UNICAST):
         raise ValueError("Client IPv4 rules must contain only permitted unicast management addresses.")
+    for network in blocked:
+        if any(rule.within(network) for rule in clients):
+            raise ValueError(f"Client rules entirely inside the protected network {network} cannot grant access.")
     local = IPv4Address(address)
     if any(rule.first == rule.last == local for rule in clients):
         raise ValueError("The station address cannot be a client address.")
@@ -130,7 +137,7 @@ def parse_config(data):
         ports.append(Endpoint(port, adapter, baud, frame, protocol, tuple(keys), password, idle_timeout))
     if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
         raise ValueError("Each TCP port and USB identifier must be unique.")
-    return Config(interface, address, clients, tuple(ports))
+    return Config(interface, address, clients, tuple(ports), blocked)
 
 
 def read_root_text(path, limit):
@@ -218,7 +225,7 @@ def check_management(config):
     if IPv4Address(config.address) not in addresses:
         raise BindingUnavailable("The bind address is not assigned to the management interface.")
     if profile() == "station":
-        binding.check_station(config.interface, addresses, config.clients, stand_interface(), rescue_status())
+        return binding.check_station(config.interface, addresses, config.clients, stand_interface(), rescue_status())
 
 
 def open_listener(config, endpoint):
@@ -345,11 +352,17 @@ def notify_ready():
             sender.sendall(b"READY=1")
 
 
+@dataclass
+class ClientSession:
+    peer: str
+    stop: threading.Event
+    thread: threading.Thread
+
+
 def serve(config, stop):
     sessions = {}
-    stop_sessions = threading.Event()
     try:
-        check_management(config)
+        rescue_network = check_management(config)
         ssh_ports = [endpoint for endpoint in config.ports if endpoint.protocol == "ssh"]
         handlers = ssh_module().handlers(ssh_ports, read_root_text, open_console, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
         with ExitStack() as stack:
@@ -361,7 +374,10 @@ def serve(config, stop):
                 ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
                 now = time.monotonic()
                 if now >= next_network_check:
-                    check_management(config)
+                    rescue_network = check_management(config)
+                    for session in sessions.values():
+                        if not config.allows_client(session.peer, rescue_network):
+                            session.stop.set()
                     next_network_check = now + NETWORK_CHECK_SECONDS
                 for listener in ready:
                     try:
@@ -370,22 +386,27 @@ def serve(config, stop):
                         continue
                     endpoint = listeners[listener]
                     previous = sessions.get(endpoint)
-                    if not config.allows_client(peer) or stop.is_set() or (previous and previous.is_alive()):
+                    if (stop.is_set() or (previous and previous.thread.is_alive())
+                            or not config.allows_client(peer, rescue_network)):
                         client.close()
                         continue
                     try:
-                        check_management(config)
+                        if not config.allows_client(peer, check_management(config)):
+                            client.close()
+                            continue
                         handler = handlers.get(endpoint, serve_client)
-                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, stop_sessions))
+                        cancel = threading.Event()
+                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, cancel))
                         thread.start()
                     except (OSError, ValueError, RuntimeError, cli.Unavailable):
                         client.close()
                         raise
-                    sessions[endpoint] = thread
+                    sessions[endpoint] = ClientSession(peer, cancel, thread)
     finally:
-        stop_sessions.set()
-        for thread in sessions.values():
-            thread.join()
+        for session in sessions.values():
+            session.stop.set()
+        for session in sessions.values():
+            session.thread.join()
 
 
 def watch_binding(config, stop):

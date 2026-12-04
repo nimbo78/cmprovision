@@ -90,8 +90,10 @@ to close the listeners and retain the saved port definitions.
 
 **Allowed client IPv4 addresses** applies to all SSH and Raw TCP console ports. Enter up to 32 entries separated by
 commas or new lines. You can mix a single IP (`192.0.2.10`), a network prefix (`192.0.2.0/24`) and an inclusive
-range (`198.51.100.40-198.51.100.49`). Use the network address for a prefix. The station excludes its own address
-even when you allow the entire management subnet.
+range (`198.51.100.40-198.51.100.49`). Use the network address for a prefix. The listener excludes its own address.
+On a provisioning station, the provisioning and Rescue AP subnets are always excluded, even when the AP is off.
+For example, `192.168.0.0/16` allows management clients on both sides of the default Rescue AP subnet
+(`192.168.240.0/24`). Clients inside that subnet cannot connect.
 
 Set **Idle timeout (min)** separately for each port. In either SSH or Raw TCP, the station closes the session and
 releases the cable after that many minutes without console traffic. Cable configurations without an explicit timeout

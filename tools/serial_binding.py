@@ -41,6 +41,9 @@ class ClientRange:
     def overlaps(self, network):
         return self.first <= network.broadcast_address and network.network_address <= self.last
 
+    def within(self, network):
+        return self.first in network and self.last in network
+
 
 def unicast(value, blocked=()):
     if not isinstance(value, str):
@@ -62,10 +65,10 @@ def check_station(interface, addresses, clients, stand, rescue):
         raise BindingUnavailable("The provisioning interface cannot host TCP consoles.")
     if rescue.get("active") and rescue.get("device") == interface:
         raise BindingUnavailable("The rescue access point interface cannot host TCP consoles.")
-    blocked = STAND_AND_RESCUE
-    if rescue.get("address"):
-        blocked += (IPv4Network(f"{rescue['address']}/24", strict=False),)
+    rescue_net = IPv4Network(f"{rescue['address']}/24", strict=False) if rescue.get("address") else None
+    blocked = (*STAND_AND_RESCUE, rescue_net) if rescue_net else STAND_AND_RESCUE
     if any(address in network for address in addresses for network in blocked):
         raise BindingUnavailable("The interface also carries a provisioning or rescue network.")
-    if any(client.overlaps(network) for client in clients for network in blocked):
-        raise BindingUnavailable("The client allowlist overlaps a provisioning or rescue network.")
+    if rescue_net and clients and all(client.within(rescue_net) for client in clients):
+        raise BindingUnavailable(f"All configured clients are in the protected rescue network {rescue_net}.")
+    return rescue_net

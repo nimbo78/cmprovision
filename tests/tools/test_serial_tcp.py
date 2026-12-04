@@ -1,5 +1,5 @@
 """Exercise the transport with real Linux pseudo-terminals and TCP sockets."""
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 import importlib.util
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -82,20 +82,36 @@ class ConfigurationTest(unittest.TestCase):
     def test_invalid_or_protected_client_rule_rejects_the_whole_list(self):
         for rule in ("::1/128", "10.0.0.0/33", "10.0.0.1/24", "10.0.0.0/255.255.0.0",
                      "192.0.2.22-192.0.2.21", "192.0.2.1-", "example.org", "192.0.2.*",
-                     "192.0.2.20/32", "192.0.2.20-192.0.2.20", "172.16.0.0/12",
-                     "192.168.239.255-192.168.241.0", "126.255.255.255-128.0.0.1",
+                     "192.0.2.20/32", "192.0.2.20-192.0.2.20", "172.20.8.8",
+                     "192.168.240.0/24", "192.168.240.1-192.168.240.200", "126.255.255.255-128.0.0.1",
                      "169.253.255.255-169.255.0.1", "224.0.0.0/4", 123):
             with self.subTest(rule=rule), self.assertRaises(ValueError):
                 tcp.parse_config(dict(self.document, clients=["192.0.2.10", rule]))
 
-    def test_custom_rescue_subnet_inside_a_client_range_blocks_the_listener(self):
-        config = tcp.parse_config(dict(self.document, clients=["10.10.1.255-10.10.3.1"]))
+    def test_station_accepts_private_prefixes_and_excludes_only_protected_sources(self):
+        config = tcp.parse_config(dict(self.document, address="192.168.25.22", clients=[
+            "192.168.25.45", "192.168.0.0/16", "172.16.0.0/12",
+        ]))
+        for peer in ("192.168.0.1", "192.168.25.45", "192.168.239.255", "192.168.241.0",
+                     "192.168.255.254", "172.19.255.255", "172.21.0.0"):
+            with self.subTest(peer=peer):
+                self.assertTrue(config.allows_client(peer))
+        for peer in (config.address, "192.168.240.0", "192.168.240.1", "192.168.240.255",
+                     "172.20.0.0", "172.20.255.255", "192.169.0.1"):
+            with self.subTest(peer=peer):
+                self.assertFalse(config.allows_client(peer))
+
+    def test_custom_rescue_subnet_inside_a_client_range_excludes_only_that_subnet(self):
+        config = tcp.parse_config(dict(self.document, clients=["10.10.2.20", "10.10.1.255-10.10.3.1"]))
         addresses = json.dumps([{"addr_info": [{"local": config.address}]}])
         with (patch.object(tcp.cli, "command", return_value=addresses),
               patch.object(tcp, "stand_interface", return_value="eth0"),
-              patch.object(tcp, "rescue_status", return_value={"address": "10.10.2.1"}),
-              self.assertRaises(tcp.BindingUnavailable)):
-            tcp.check_management(config)
+              patch.object(tcp, "rescue_status", return_value={"address": "10.10.2.1", "active": False})):
+            rescue = tcp.check_management(config)
+        for peer in ("10.10.1.255", "10.10.3.0", "10.10.3.1"):
+            self.assertTrue(config.allows_client(peer, rescue))
+        for peer in ("10.10.2.0", "10.10.2.20", "10.10.2.255", "10.10.3.2"):
+            self.assertFalse(config.allows_client(peer, rescue))
 
     def test_idle_timeouts_default_to_thirty_minutes_and_accept_per_port_values(self):
         first = self.document["ports"][0]
@@ -119,7 +135,8 @@ class ConfigurationTest(unittest.TestCase):
         with (patch.object(tcp, "profile", return_value="standalone"),
               patch.object(tcp.cli, "command", return_value=addresses),
               patch.object(tcp, "stand_interface") as stand):
-            tcp.check_management(tcp.parse_config(document))
+            config = tcp.parse_config(document)
+            self.assertTrue(config.allows_client("172.20.5.7", tcp.check_management(config)))
             stand.assert_not_called()
 
     def test_missing_address_keeps_service_available_to_reopen_same_binding(self):
@@ -240,6 +257,37 @@ class RelayTest(unittest.TestCase):
             stack.callback(lambda pair: os.close(pair[0]) if pair[0] is not None else None, pairs[endpoint])
             listeners[endpoint] = listener
         return listeners, pairs
+
+    def test_new_rescue_subnet_disconnects_only_matching_clients(self):
+        with ExitStack() as stack:
+            listeners, pairs = self.sockets_and_ptys(stack)
+            first, second = tuple(listeners)
+            config = tcp.Config("lo", "127.0.0.1", (tcp.binding.ClientRange.parse("127.0.0.2/31"),), (first, second))
+            ready, stop, changed = threading.Event(), threading.Event(), threading.Event()
+            stack.enter_context(patch.object(tcp, "check_management",
+                                             side_effect=lambda _: IPv4Network("127.0.0.2/32") if changed.is_set() else None))
+            stack.enter_context(patch.object(tcp, "open_listener", side_effect=lambda cfg, port: listeners[port]))
+            stack.enter_context(patch.object(tcp, "open_console", side_effect=lambda port: nullcontext(pairs[port][1])))
+            stack.enter_context(patch.object(tcp, "notify_ready", side_effect=ready.set))
+            stack.enter_context(patch.object(tcp, "NETWORK_CHECK_SECONDS", 0.05))
+            server = threading.Thread(target=tcp.serve, args=(config, stop), daemon=True)
+            server.start()
+            try:
+                self.assertTrue(ready.wait(3))
+                a = self.tcp_client(first, "127.0.0.2")
+                b = self.tcp_client(second, "127.0.0.3")
+                for client, port in ((a, first), (b, second)):
+                    client.sendall(b"ready")
+                    self.expect_bytes(pairs[port][0], b"ready")
+                changed.set()
+                self.assertEqual(b"", a.recv(1))
+                self.assertEqual(b"", self.tcp_client(first, "127.0.0.2").recv(1))
+                b.sendall(b"still connected")
+                self.expect_bytes(pairs[second][0], b"still connected")
+            finally:
+                stop.set()
+                server.join(4)
+            self.assertFalse(server.is_alive())
 
     def test_two_independent_ports_check_allowlist_and_release_the_cable(self):
         with ExitStack() as stack:
