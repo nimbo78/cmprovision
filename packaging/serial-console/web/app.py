@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import time
@@ -277,15 +278,19 @@ def remote_change(form, status):
         port["keep_password"] = port.pop("has_password", False)
         ports.append(port)
     if action == "save":
+        client_text = form["clients"]
+        if len(client_text) > 2048:
+            raise ValueError("The client IPv4 list is limited to 2048 characters.")
+        clients = re.sub(r"[ \t]*-[ \t]*", "-", client_text).replace(",", " ").split()
+        choice = split_pair(form["bind"])
         entry = dict(adapter=form["adapter"], port=int(form["port"]), baud=int(form["baud"]), frame=form["frame"],
                      protocol=form["protocol"], idle_timeout_minutes=int(form["idle_timeout_minutes"]))
         if entry["protocol"] == "ssh":
             entry.update(ssh_keys=form["keys"].splitlines(), password=form["password"],
                          keep_password=form.get("keep_password") == "1" and not form["password"])
         ports.append(entry)
-    choice = split_pair(form["bind"]) if action == "save" else {
-        "interface": config["interface"], "address": config["address"],
-    }
-    clients = form["clients"].replace(",", " ").split() if action == "save" else config["clients"]
+    else:
+        choice = {"interface": config["interface"], "address": config["address"]}
+        clients = config["clients"]
     return dict(action="save", revision=revision, enabled=form.get("enabled") == "1" and bool(ports),
                 config={**choice, "clients": clients, "ports": ports})

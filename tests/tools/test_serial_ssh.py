@@ -99,6 +99,32 @@ class SerialSshTest(unittest.TestCase):
         with self.server() as port, self.connect(port, password=self.password) as connection:
             self.terminal(connection)
 
+    def test_listener_applies_client_prefix_before_ssh_authentication(self):
+        ready, stop = threading.Event(), threading.Event()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            endpoint = tcp.Endpoint(port, "by-id/test", 9600, "8n1", "ssh",
+                                    (f"ssh-ed25519 {self.client_key.get_base64()}",))
+            config = tcp.Config("lo", "127.0.0.1", (tcp.binding.ClientRange.parse("127.0.0.2/31"),), (endpoint,))
+            with (patch.object(tcp, "open_listener", return_value=listener), patch.object(tcp, "check_management"),
+                  patch.object(self.module, "host_identity", return_value=self.host),
+                  patch.object(tcp, "notify_ready", side_effect=ready.set)):
+                server = threading.Thread(target=tcp.serve, args=(config, stop), daemon=True)
+                server.start()
+                try:
+                    self.assertTrue(ready.wait(3))
+                    with socket.create_connection(("127.0.0.1", port), timeout=3, source_address=("127.0.0.4", 0)) as denied:
+                        self.assertEqual(b"", denied.recv(1))
+                    with (socket.create_connection(("127.0.0.1", port), timeout=3, source_address=("127.0.0.3", 0)) as allowed,
+                          self.connect(port, sock=allowed, pkey=self.client_key) as connection):
+                        self.assertTrue(connection.get_transport().is_authenticated())
+                finally:
+                    stop.set()
+                    server.join(5)
+                self.assertFalse(server.is_alive())
+
     def test_configured_idle_timeout_closes_the_ssh_channel(self):
         advance = threading.Event()
         clock = count(step=61)

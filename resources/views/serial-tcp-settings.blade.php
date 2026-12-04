@@ -92,8 +92,9 @@
                     </label>
                     <label class="sc-field">
                         Allowed client IPv4 addresses
-                        <textarea class="cmp-field" name="clients" rows="2" maxlength="640" spellcheck="false"
-                                  placeholder="192.0.2.10, 192.0.2.11" required>{{ implode(', ', $saved['clients'] ?? []) }}</textarea>
+                        <textarea class="cmp-field" name="clients" rows="2" maxlength="2048" spellcheck="false"
+                                  placeholder="192.0.2.10" required>{{ implode(', ', $saved['clients'] ?? []) }}</textarea>
+                        <span class="sc-help">Enter up to 32 addresses, CIDR prefixes (192.0.2.0/24) or ranges (192.0.2.40-192.0.2.49), separated by commas or new lines.</span>
                     </label>
                     @if ($state['active'] || $state['enabled'])
                         <div class="sc-remote-network-footer">

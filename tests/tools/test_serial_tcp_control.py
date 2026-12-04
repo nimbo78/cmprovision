@@ -103,6 +103,14 @@ class SerialTcpControlTest(unittest.TestCase):
         service.assert_any_call("disable", control.UNIT)
         self.assertEqual("start", service.call_args.args[0])
 
+    def test_invalid_client_range_preserves_running_service_and_config(self):
+        candidate = dict(self.original, clients=["192.0.2.10", "192.168.239.255-192.168.241.1"])
+        with patch.object(control, "systemctl") as service:
+            with self.assertRaisesRegex(ValueError, "management addresses"):
+                control.change(True, candidate, self.raw, ("active", "enabled"))
+            service.assert_not_called()
+        self.assertEqual(self.raw, self.config.read_text())
+
     def test_stale_form_cannot_change_existing_configuration(self):
         with (patch.object(control, "service_state", return_value=("active", "disabled")),
               patch.object(control, "systemctl") as service):

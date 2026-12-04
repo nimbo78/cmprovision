@@ -59,7 +59,8 @@
                             {% set pair = network.binding.pair %}
                             <label class="sc-field">Management address{% include 'addresses.html' %}</label>
                             <label class="sc-field">Allowed client IPv4 addresses
-                                <textarea name="clients" class="cmp-field" required>{{ network.config.clients|join(', ') if network.config else '' }}</textarea>
+                                <textarea name="clients" class="cmp-field" rows="2" maxlength="2048" spellcheck="false" placeholder="192.0.2.10" required>{{ network.config.clients|join(', ') if network.config else '' }}</textarea>
+                                <span class="sc-help">Enter up to 32 addresses, CIDR prefixes (192.0.2.0/24) or ranges (192.0.2.40-192.0.2.49), separated by commas or new lines.</span>
                             </label>
                             <div class="sc-remote-port-fields">
                                 <label class="sc-field">USB cable

@@ -36,7 +36,8 @@ class ConfigurationTest(unittest.TestCase):
     def test_requires_an_explicit_bind_address_client_and_stable_usb_id(self):
         config = tcp.parse_config(self.document)
         self.assertEqual(("wlan1", "192.0.2.20"), (config.interface, config.address))
-        self.assertEqual(frozenset({"192.0.2.10"}), config.clients)
+        self.assertTrue(config.allows_client("192.0.2.10"))
+        self.assertFalse(config.allows_client("192.0.2.11"))
         self.assertEqual(tcp.Endpoint(7701, "by-id/usb-console-if00", 9600, "8n1"), config.ports[0])
         for field, value in [
             ("address", "0.0.0.0"), ("address", "127.0.0.1"), ("address", "172.20.0.1"),
@@ -55,6 +56,38 @@ class ConfigurationTest(unittest.TestCase):
         for other in (dict(entry, port=7702), dict(entry, adapter="by-path/different")):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 tcp.parse_config(dict(self.document, ports=[entry, other]))
+
+    def test_client_rules_match_exact_addresses_cidrs_and_inclusive_ranges(self):
+        config = tcp.parse_config(dict(self.document, clients=[
+            "192.0.2.0/24", "198.51.100.254-198.51.101.2", "203.0.113.11/32",
+            "203.0.113.12/31", "203.0.113.17",
+        ]))
+        for addr in ("192.0.2.1", "192.0.2.254", "198.51.100.254", "198.51.101.0",
+                     "198.51.101.2", "203.0.113.11", "203.0.113.12", "203.0.113.13", "203.0.113.17"):
+            with self.subTest(addr=addr):
+                self.assertTrue(config.allows_client(addr))
+        for addr in (config.address, "192.0.3.1", "198.51.100.253", "198.51.101.3",
+                     "203.0.113.10", "203.0.113.14", "203.0.113.18"):
+            with self.subTest(addr=addr):
+                self.assertFalse(config.allows_client(addr))
+
+    def test_invalid_or_protected_client_rule_rejects_the_whole_list(self):
+        for rule in ("::1/128", "10.0.0.0/33", "10.0.0.1/24", "10.0.0.0/255.255.0.0",
+                     "192.0.2.22-192.0.2.21", "192.0.2.1-", "example.org", "192.0.2.*",
+                     "192.0.2.20/32", "192.0.2.20-192.0.2.20", "172.16.0.0/12",
+                     "192.168.239.255-192.168.241.0", "126.255.255.255-128.0.0.1",
+                     "169.253.255.255-169.255.0.1", "224.0.0.0/4", 123):
+            with self.subTest(rule=rule), self.assertRaises(ValueError):
+                tcp.parse_config(dict(self.document, clients=["192.0.2.10", rule]))
+
+    def test_custom_rescue_subnet_inside_a_client_range_blocks_the_listener(self):
+        config = tcp.parse_config(dict(self.document, clients=["10.10.1.255-10.10.3.1"]))
+        addresses = json.dumps([{"addr_info": [{"local": config.address}]}])
+        with (patch.object(tcp.cli, "command", return_value=addresses),
+              patch.object(tcp, "stand_interface", return_value="eth0"),
+              patch.object(tcp, "rescue_status", return_value={"address": "10.10.2.1"}),
+              self.assertRaises(tcp.BindingUnavailable)):
+            tcp.check_management(config)
 
     def test_idle_timeouts_default_to_thirty_minutes_and_accept_per_port_values(self):
         first = self.document["ports"][0]
@@ -219,7 +252,8 @@ class RelayTest(unittest.TestCase):
                     if endpoint == first:
                         finished.set()
 
-            config = tcp.Config("lo", "127.0.0.1", frozenset({"127.0.0.2"}), (first, second))
+            clients = (tcp.binding.ClientRange.parse("127.0.0.2-127.0.0.3"),)
+            config = tcp.Config("lo", "127.0.0.1", clients, (first, second))
             stack.enter_context(patch.object(tcp, "open_listener", side_effect=lambda cfg, port: listeners[port]))
 
             def verify_network(_config):
@@ -237,11 +271,11 @@ class RelayTest(unittest.TestCase):
             thread = threading.Thread(target=run, daemon=True)
             thread.start()
             try:
-                denied = self.tcp_client(first, "127.0.0.1")
+                denied = self.tcp_client(first, "127.0.0.4")
                 self.assertEqual(b"", denied.recv(1))
                 self.assertEqual([], opened)
                 a = self.tcp_client(first)
-                b = self.tcp_client(second)
+                b = self.tcp_client(second, "127.0.0.3")
                 for client, endpoint, data in [(a, first, b"first\x00\xff"), (b, second, b"second\r\n")]:
                     client.sendall(data)
                     self.expect_bytes(pairs[endpoint][0], data)

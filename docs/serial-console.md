@@ -88,6 +88,11 @@ address, list the allowed client IPv4 addresses and add a port for each USB cabl
 paste Ed25519 public keys, or configure both. Apply with **Enable access and start at boot** checked. Use **Disable access**
 to close the listeners and retain the saved port definitions.
 
+**Allowed client IPv4 addresses** applies to all SSH and Raw TCP console ports. Enter up to 32 entries separated by
+commas or new lines. You can mix a single IP (`192.0.2.10`), a network prefix (`192.0.2.0/24`) and an inclusive
+range (`198.51.100.40-198.51.100.49`). Use the network address for a prefix. The station excludes its own address
+even when you allow the entire management subnet.
+
 Set **Idle timeout (min)** separately for each port. In either SSH or Raw TCP, the station closes the session and
 releases the cable after that many minutes without console traffic. Cable configurations without an explicit timeout
 use 30 minutes.
@@ -97,8 +102,7 @@ in the form. Compare it before accepting a new host key. After authentication, t
 assigned serial cable. The connected device can still ask for its own login.
 
 The station's web administrator can manage remote access. To grant this capability to another web account, run
-`auth:serial-console <email> --grant --manage` as the application user on the station. The list of allowed addresses
-applies to both protocols. For existing Raw TCP clients, select **Raw TCP**.
+`auth:serial-console <email> --grant --manage` as the application user on the station. For existing Raw TCP clients, select **Raw TCP**.
 
 ### Configure Raw TCP from the station shell
 

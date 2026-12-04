@@ -67,8 +67,12 @@ class Endpoint:
 class Config:
     interface: str
     address: str
-    clients: frozenset[str]
+    clients: tuple[binding.ClientRange, ...]
     ports: tuple[Endpoint, ...]
+
+    def allows_client(self, peer):
+        address = IPv4Address(peer)
+        return peer != self.address and any(rule.first <= address <= rule.last for rule in self.clients)
 
 
 def unicast(value):
@@ -79,12 +83,16 @@ def parse_config(data):
     if not isinstance(data, dict) or set(data) != {"interface", "address", "clients", "ports"}:
         raise ValueError("Expected interface, address, clients and ports.")
     interface = data["interface"]
-    binding.pair(interface, data["address"])
-    address = unicast(data["address"])
+    blocked = binding.STAND_AND_RESCUE if profile() == "station" else ()
+    address = binding.pair(interface, data["address"], blocked)["address"]
     if not isinstance(data["clients"], list) or not 1 <= len(data["clients"]) <= 32:
-        raise ValueError("List 1–32 allowed client IPv4 addresses.")
-    clients = frozenset(unicast(value) for value in data["clients"])
-    if address in clients:
+        raise ValueError("List 1–32 client IPv4 addresses, CIDR prefixes or ranges.")
+    clients = tuple(binding.ClientRange.parse(rule) for rule in data["clients"])
+    prohibited = binding.NON_UNICAST + blocked
+    if any(rule.overlaps(network) for rule in clients for network in prohibited):
+        raise ValueError("Client IPv4 rules must contain only permitted unicast management addresses.")
+    local = IPv4Address(address)
+    if any(rule.first == rule.last == local for rule in clients):
         raise ValueError("The station address cannot be a client address.")
     if not isinstance(data["ports"], list) or not 1 <= len(data["ports"]) <= 16:
         raise ValueError("Configure 1–16 console ports.")
@@ -362,7 +370,7 @@ def serve(config, stop):
                         continue
                     endpoint = listeners[listener]
                     previous = sessions.get(endpoint)
-                    if peer not in config.clients or stop.is_set() or (previous and previous.is_alive()):
+                    if not config.allows_client(peer) or stop.is_set() or (previous and previous.is_alive()):
                         client.close()
                         continue
                     try:

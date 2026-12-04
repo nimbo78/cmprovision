@@ -111,6 +111,23 @@ class SerialTcpSettingsTest extends TestCase
             ->post('/console/remote-access', $form)->assertRedirect()->assertSessionHas('status');
     }
 
+    public function test_manager_can_submit_up_to_32_mixed_ipv4_rules(): void
+    {
+        $rules = ['192.0.2.10', '192.0.2.0/24'];
+        for ($i = 1; $i <= 30; $i++) {
+            $rules[] = "198.51.$i.100-198.51.$i.110";
+        }
+        $form = $this->form();
+        $form['clients'] = str_replace('-', ' - ', implode(",\n", $rules));
+        $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()
+            ->withArgs(fn (array $input) => $input['config']['clients'] === $rules)
+            ->andReturn(['ok' => true]);
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()]);
+        $this->post('/console/remote-access', $form)->assertRedirect()->assertSessionHas('status');
+        $form['clients'] .= ', 203.0.113.1';
+        $this->post('/console/remote-access', $form)->assertSessionHasErrors('clients');
+    }
+
     public function test_idle_timeout_must_be_a_positive_whole_number_of_minutes(): void
     {
         $this->mock(SerialTcpControl::class)->shouldNotReceive('request');

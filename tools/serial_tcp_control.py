@@ -80,7 +80,7 @@ def management_addresses():
             try:
                 address = tcp.unicast(item["local"])
                 interface = record["ifname"]
-                tcp.check_management(tcp.Config(interface, address, frozenset(), ()))
+                tcp.check_management(tcp.Config(interface, address, (), ()))
             except (ValueError, OSError, tcp.cli.Unavailable):
                 continue
             result.append({"interface": interface, "address": address})
@@ -213,7 +213,7 @@ def ensure_host_key(config):
 
 
 def station_documents(document, raw, timeouts):
-    # Keep the existing file readable by older packages during a station rollback.
+    # Keep per-port timeouts out of configurations used by older station packages.
     legacy = {**document, "ports": [dict(port) for port in document["ports"]]}
     requested = {}
     for port in legacy["ports"]:

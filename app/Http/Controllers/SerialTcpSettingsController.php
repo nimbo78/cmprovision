@@ -47,7 +47,7 @@ class SerialTcpSettingsController extends Controller
             'enabled' => 'sometimes|boolean',
             'bind' => ['required', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\|[0-9.]{7,15}\z/'],
             'inherited' => 'sometimes|boolean',
-            'clients' => 'required|string|max:640',
+            'clients' => 'required|string|max:2048',
             'ports' => 'required|list|min:1|max:16',
             'ports.*' => 'required|array:adapter,port,baud,frame,protocol,idle_timeout_minutes,keys,password,keep_password',
             'ports.*.adapter' => 'required|string|max:263',
@@ -88,9 +88,10 @@ class SerialTcpSettingsController extends Controller
             }
             $ports[] = $endpoint;
         }
-        $clients = preg_split('/[\s,]+/', trim($form['clients']), -1, PREG_SPLIT_NO_EMPTY);
-        if (count($clients) > 32 || collect($clients)->contains(fn ($client) => !filter_var($client, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))) {
-            return redirect()->route('serial-console.remote-access')->withErrors(['clients' => 'Enter up to 32 individual IPv4 addresses.']);
+        $clientText = preg_replace('/[ \t]*-[ \t]*/', '-', $form['clients']);
+        $clients = preg_split('/[\s,]+/', $clientText, -1, PREG_SPLIT_NO_EMPTY);
+        if (!$clients || count($clients) > 32) {
+            return redirect()->route('serial-console.remote-access')->withErrors(['clients' => 'Enter 1–32 client IPv4 addresses, CIDR prefixes or ranges.']);
         }
         return $this->apply($request, $control, [
             'action' => 'save', 'revision' => $form['revision'], 'enabled' => (bool) ($form['enabled'] ?? false),

@@ -44,6 +44,8 @@ class FirstAccessTest(unittest.TestCase):
         return {"ok": True, "session": "lease"}
 
     def control(self, data):
+        if data["action"] == "save":
+            self.status["config"] = data["config"]
         if data["action"] == "set-binding":
             self.status["binding"] = {"state": "selected", "pair": data["choice"]}
             self.status["revision"] = "r2"
@@ -85,6 +87,21 @@ class FirstAccessTest(unittest.TestCase):
         details = {"name": "admin", "password": PASSWORD, "code": code}
         self.assertEqual(403, self.post("/login", details, "wrong").status_code)
         self.assertEqual(422, self.post("/login", details, self.csrf("/login")).status_code)
+
+    def test_remote_form_round_trips_mixed_ipv4_rules(self):
+        self.register()
+        self.status["binding"] = {"state": "selected", "pair": self.address}
+        url = "/console/remote-access"
+        form = {"action": "save", "revision": "r1", "bind": "eth0|192.0.2.20", "port": "17701",
+                "adapter": "by-id/huawei", "baud": "9600", "frame": "8n1", "protocol": "raw",
+                "idle_timeout_minutes": "30", "clients": "192.0.2.10,\n192.0.2.50 - 192.0.2.59 198.51.100.0/24"}
+        self.assertEqual(302, self.post(url, form, self.csrf(url)).status_code)
+        rules = ["192.0.2.10", "192.0.2.50-192.0.2.59", "198.51.100.0/24"]
+        self.assertEqual(rules, self.status["config"]["clients"])
+        self.assertIn(", ".join(rules), self.get(url).get_data(as_text=True))
+        form["clients"] = " " * 2048 + "192.0.2.1"
+        self.assertIn(b"2048 characters", self.post(url, form, self.csrf(url)).data)
+        self.assertEqual(rules, self.status["config"]["clients"])
 
     def test_temporary_https_can_be_kept_only_with_the_rendered_revision(self):
         self.register()
