@@ -46,7 +46,7 @@ def unicast(value, blocked=()):
     if not isinstance(value, str):
         raise ValueError("Use explicit IPv4 addresses.")
     address = IPv4Address(value)
-    if any(address in network for network in NON_UNICAST + blocked):
+    if any(address in network for network in (*NON_UNICAST, *blocked)):
         raise ValueError("Use a permitted unicast management address.")
     return str(address)
 

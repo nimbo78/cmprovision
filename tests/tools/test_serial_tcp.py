@@ -1,6 +1,7 @@
 """Exercise the transport with real Linux pseudo-terminals and TCP sockets."""
 from contextlib import contextmanager, ExitStack
 import importlib.util
+from ipaddress import IPv4Address, IPv4Network
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,13 @@ class ConfigurationTest(unittest.TestCase):
                      "203.0.113.10", "203.0.113.14", "203.0.113.18"):
             with self.subTest(addr=addr):
                 self.assertFalse(config.allows_client(addr))
+        self.assertFalse(config.allows_client(IPv4Address(config.address)))
+
+    def test_bind_validation_preserves_caller_supplied_blocked_networks(self):
+        extra = [IPv4Network("198.51.100.0/24")]
+        self.assertEqual("192.0.2.20", tcp.binding.unicast("192.0.2.20", extra))
+        with self.assertRaises(ValueError):
+            tcp.binding.unicast("198.51.100.1", extra)
 
     def test_invalid_or_protected_client_rule_rejects_the_whole_list(self):
         for rule in ("::1/128", "10.0.0.0/33", "10.0.0.1/24", "10.0.0.0/255.255.0.0",

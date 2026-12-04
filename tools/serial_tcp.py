@@ -72,7 +72,7 @@ class Config:
 
     def allows_client(self, peer):
         address = IPv4Address(peer)
-        return peer != self.address and any(rule.first <= address <= rule.last for rule in self.clients)
+        return str(address) != self.address and any(rule.first <= address <= rule.last for rule in self.clients)
 
 
 def unicast(value):
