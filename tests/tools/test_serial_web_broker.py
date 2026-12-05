@@ -172,6 +172,26 @@ class BrokerTest(unittest.TestCase):
             self.assertEqual(self.read_peer(16), b"display version\r")
             vault.assert_not_called()
 
+    def test_reconnect_and_partial_inventory_preserve_the_last_confirmed_serial_and_time(self):
+        self.server.observe(self.line, "switch-a", "earlier", 9600, "8n1", "TEST001")
+        session = self.open()["session"]
+        self.until(session, "connected")
+        os.write(self.master, b"\r\nswitch-a#")
+        for _ in range(120):
+            if self.request("poll", session=session, cursor=0)["read_inventory_ready"]:
+                break
+            time.sleep(.015)
+        self.assertTrue(self.request("inventory_start", session=session, family="ios")["ok"])
+        self.assertEqual(self.read_peer(13), b"show version\r")
+        os.write(self.master, b"show version\r\nCisco IOS Software, Version 15.2(7)E\r\n"
+                 b"Model number : WS-C2960CX-8PC-L\r\nswitch-a#")
+        result = self.until(session, "identified")
+        self.assertIsNone(result["inventory"]["device_serial"])
+        self.assertTrue(self.server.leases[session][1].released.wait(3))
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"], port["seen_at"]),
+                         ("switch-a", "TEST001", "earlier"))
+
     def test_partial_usb_inventory_drops_previous_device_serial_after_cable_move(self):
         self.server.observe(self.line, "first", "older", 9600, "8n1", "TEST001")
         self.server.observe(self.line, "first", "recent", 9600, "8n1", partial=True)

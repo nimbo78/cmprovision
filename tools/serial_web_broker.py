@@ -719,8 +719,11 @@ class Broker:
         with self.observed_lock:
             gen = generation(line)
             previous = self.observed.pop(gen, None)
-            if previous and (host is None or (partial and not device_serial and host == previous[0])):
-                host, seen, device_serial = previous[:3]
+            if previous:
+                # A prompt can confirm the hostname without confirming the serial again.
+                same_host_without_serial = host == previous[0] and device_serial is None
+                if host is None or (same_host_without_serial and (previous[2] is not None or partial)):
+                    host, seen, device_serial = previous[:3]
             self.observed[gen] = host, seen, device_serial, baud, frame
             if len(self.observed) > 128:
                 del self.observed[next(iter(self.observed))]
