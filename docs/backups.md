@@ -88,6 +88,11 @@ A power loss between remote publication and saving its ownership receipt can lea
 
 ## Preview restoration
 
+A full archive created by cmprovision 2.30.22 records whether the switch credential vault was present.
+Use **cmprovision4 2.30.22 or later** to preview or restore that archive, including a pre-restore
+`before.cmpbackup`. This requirement also applies when the vault was never set up. When recovering onto a
+fresh station, install the matching station image or update the restore tool as part of the cmprovision4 package first.
+
 Install a compatible Trixie station first. Copy the `.cmpbackup` file onto protected storage with enough room for authentication, staging and a fresh recovery copy. The process preserves at least **256 MiB** free; required package capture also checks space before repacking. Repacking uses one compression thread. The archive limit is 1 TiB; configuration metadata is limited to 16 MiB per file and 64 MiB in total. Payload staging reads the archive once.
 
 ```sh
