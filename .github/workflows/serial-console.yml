@@ -117,9 +117,9 @@ jobs:
 
           Install `cmprovision-console` on 64-bit Raspberry Pi OS Lite Trixie for browser, SSH and Raw TCP access to USB serial consoles.
 
-          The web console uses the cmprovision Premium theme, with matching buttons, fields, light and dark modes, and a compact Remote access layout.
+          **Terminal.** Select the USB cable and choose **Connect**, **Send file…** or **Read inventory…**. On narrow screens, **More** contains inventory and port details. A partial read after reconnecting to the same device preserves its last confirmed serial and the time it was read.
 
-          Open **Port details → Read serial number** to show the Cisco system serial number or Huawei ESN in **Last seen**. Entering the full `display device esn` command on a supported Huawei also records the ESN when the response contains one distinct number. The [operator guide](@DOCS@/operator-guide.md) covers browser and SSH access, cable selection and troubleshooting.
+          **Remote access.** Edit the network once for all listeners or open **Edit** beside a specific port. Allowed clients can be individual IPv4 addresses, CIDR prefixes or inclusive ranges. Saving active listener changes can disconnect other SSH and Raw TCP console sessions. Before downgrading to 2.30.22 or earlier, replace ranges and prefixes with the individual PCs that need access. [Operator guide](@DOCS@/serial-console.md)
 
           Verify `SHA256SUMS.minisig` with the trusted cmprovision publisher key, then verify the package against `SHA256SUMS`.
 
@@ -129,9 +129,9 @@ jobs:
 
           Пакет `cmprovision-console` для 64-битной Raspberry Pi OS Lite Trixie даёт доступ к USB-консоли из браузера, по SSH и Raw TCP.
 
-          Веб-консоль использует общую тему Premium из cmprovision. Обновлены кнопки, поля, светлый и тёмный режимы и компоновка Remote access.
+          **Терминал.** Выберите кабель, чтобы подключиться, отправить файл или прочитать сведения об устройстве. На узком экране сведения об устройстве и порте доступны через **More**. Если повторный опрос неполный, сохраняются подтверждённый серийный номер и время его чтения.
 
-          В **Port details → Read serial number** можно считать системный серийный номер Cisco или ESN Huawei. Номер появится в **Last seen**. На поддерживаемых моделях Huawei можно также ввести полную команду `display device esn`. Консоль сохраняет ESN, если в ответе один уникальный номер. [Руководство оператора](@DOCS@/ru/operator-guide.md) описывает вход, выбор кабеля и диагностику подключения.
+          **Удалённый доступ.** Общие сетевые настройки меняются отдельно от параметров порта. В список клиентов можно добавить IPv4-адреса, префиксы CIDR и диапазоны с включёнными границами. Изменение действующего порта может завершить сеансы SSH и Raw TCP на других кабелях. Перед откатом до 2.30.22 или ниже замените диапазоны и префиксы адресами отдельных ПК. [Руководство оператора](@DOCS@/ru/serial-console.md)
 
           Сверьте подпись `SHA256SUMS.minisig` доверенным ключом издателя cmprovision, затем проверьте сумму пакета по `SHA256SUMS`.
           NOTES

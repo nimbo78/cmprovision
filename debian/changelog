@@ -1,3 +1,15 @@
+cmprovision4 (2.30.22) trixie; urgency=medium
+
+  * Add a boot-locked switch credential vault, explicit USB login and
+    periodic SSH inventory for individually enrolled switch host keys.
+  * Accept IPv4 ranges and CIDR prefixes for remote console clients.
+    Group per-port actions and retain verified serials after partial reads.
+  * Stop switch inventory before restoring the registry and document the
+    full-archive compatibility requirement.
+  * Align actions in the selected switch port card on narrow screens.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sat, 05 Dec 2026 19:35:00 +0300
+
 cmprovision4 (2.30.21) trixie; urgency=medium
 
   * Bundle Utility OS 2026.12 for CM4 and Raspberry Pi 4.
