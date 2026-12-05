@@ -6,9 +6,13 @@ on:
       - '.github/workflows/serial-console.yml'
       - 'packaging/serial-console/**'
       - 'tools/*serial*'
+      - 'tools/switch_inventory_reader.py'
+      - 'tools/vault_memory.py'
+      - 'tools/vault_socket.py'
       - 'debian/*serial*'
       - 'resources/views/partials/serial-terminal.blade.php'
       - 'public/**/serial-console.*'
+      - 'public/js/serial-remote.js'
       - 'public/css/app.css'
       - 'public/js/appearance.js'
       - 'public/favicon.svg'
@@ -49,9 +53,10 @@ jobs:
           apt-get install -y --no-install-recommends --no-remove "./dist/$deb"
           python3 -m unittest discover -s tests/standalone_console
           dpkg -i "dist/$deb"
-          cmp public/js/serial-console.js /usr/lib/cmprovision-console/web/assets/js/serial-console.js
-          cmp public/css/app.css /usr/lib/cmprovision-console/web/assets/css/app.css
-          cmp public/js/appearance.js /usr/lib/cmprovision-console/web/assets/js/appearance.js
+          for asset in js/serial-console.js js/serial-remote.js js/appearance.js css/app.css css/serial-console.css; do
+            cmp "public/$asset" "/usr/lib/cmprovision-console/web/assets/$asset"
+          done
+          cmp resources/views/partials/serial-terminal.blade.php /usr/lib/cmprovision-console/web/templates/terminal.html
           cmp public/favicon.svg /usr/lib/cmprovision-console/web/assets/favicon.svg
           for asset in public/fonts/*; do
             cmp "$asset" "/usr/lib/cmprovision-console/web/assets/fonts/${asset##*/}"
