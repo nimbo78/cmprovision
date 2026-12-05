@@ -94,6 +94,11 @@ On a provisioning station, the provisioning and Rescue AP subnets are always exc
 For example, `192.168.0.0/16` allows management clients on both sides of the default Rescue AP subnet
 (`192.168.240.0/24`). Clients inside that subnet cannot connect.
 
+**Before a manual downgrade** to provisioner 2.30.21 or earlier, or standalone console 2.30.22 or earlier, open
+**Remote access → Edit network**. Replace each prefix or range with the individual IPv4 addresses of the PCs
+that still need access, save, and connect from an allowed PC. These older packages require individual addresses
+to start any SSH or Raw TCP console port.
+
 Set **Idle timeout (min)** separately for each port. In either SSH or Raw TCP, the station closes the session and
 releases the cable after that many minutes without console traffic. Cable configurations without an explicit timeout
 use 30 minutes.
