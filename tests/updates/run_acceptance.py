@@ -13,6 +13,7 @@ import tempfile
 import tarfile
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import uuid
 from unittest.mock import patch
@@ -123,6 +124,34 @@ def run():
         assert entry['state'] == 'ready', entry
         return next(item for item in store.snapshot()['ready'] if item['id'] == envelope['id'])
     ready = download()
+    def check_offline_web():
+        assert command('systemctl', 'is-active', 'nginx.service') == 'active'
+        assert subprocess.run(['systemctl', 'is-active', 'php8.4-fpm.service'],
+                              capture_output=True, text=True).stdout.strip() == 'inactive'
+        for path in ('/settings?tab=updates', '/index.php'):
+            try:
+                urllib.request.urlopen('http://127.0.0.1'+path, timeout=5).close()
+            except urllib.error.HTTPError as error:
+                with error:
+                    assert error.code == 503
+                    assert error.headers['X-Cmprovision-Maintenance'] == 'station-update'
+                    assert b'Station update in progress' in error.read()
+            else:
+                raise AssertionError('The maintenance page should respond while PHP is stopped')
+
+    backup = system.backup
+    recover = system.recover
+
+    def check_before_snapshot(identity):
+        check_offline_web()
+        return backup(identity)
+
+    def check_before_recovery(*args, **kwargs):
+        check_offline_web()
+        return recover(*args, **kwargs)
+
+    system.backup = check_before_snapshot
+    system.recover = check_before_recovery
     # A full scratch filesystem must reject an application update while HTTP and
     # provisioning are still available, even when the snapshot volume has room.
     from update_broker import Broker

@@ -2,6 +2,21 @@
 
 # Provisioner Networking
 
+## HTTPS for station management
+
+Run `cmprovision-https` as root over SSH. Use a PEM full chain with the server certificate first and an unencrypted PEM key. The certificate must cover the DNS name in `--name`. Point that name at the management address in `--listen`.
+
+```sh
+sudo cmprovision-https install --listen 192.168.25.22 --name provisioner.example.com \
+  --fullchain /root/fullchain.pem --key /root/privkey.pem --allow 192.168.25.0/24
+```
+
+HTTPS uses port 443 by default. Use `--port` to choose another port and repeat `--allow` for additional client networks. Without `--allow`, all clients that can reach the bound address can connect. HTTP remains available for the provisioning network.
+
+Run the same command with the new files to renew the certificate. The command keeps the previous listener if validation or reload fails. The installed key is readable only by root. Use `sudo cmprovision-https disable` to remove this managed listener.
+
+On an existing nginx HTTPS host you manage separately, add `include /usr/share/cmprovision/nginx/update-maintenance*.conf;` inside its cmprovision `server` block. Check `nginx -t` with that instance's configuration and reload the instance.
+
 For optional engineer access during management Wi-Fi outages, see [Rescue Wi-Fi access](rescue-wifi.md): a separate protected AP with routed access to attached sensors and VLANs.
 
 Reference guide detailing the provisioner network architecture for three milestones:

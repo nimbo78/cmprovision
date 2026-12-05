@@ -55,7 +55,8 @@ network_guard()
 
 stop_readers()
 {
-    systemctl stop nginx 'php*-fpm' cmprovision-queue cmprovision-queue-images cmprovision-dnsmasq cmprovision-rpiboot cmprovision-usb-diagnostics 2>/dev/null || true
+    if [ "$STRICT" != 1 ]; then systemctl stop nginx 2>/dev/null || true; fi
+    systemctl stop 'php*-fpm' cmprovision-queue cmprovision-queue-images cmprovision-dnsmasq cmprovision-rpiboot cmprovision-usb-diagnostics 2>/dev/null || true
     systemctl stop cmprovision-wallboard cmprovision-wallboard-display cmprovision-fpms cmprovision-fpms-data cmprovision-wallboard-data 2>/dev/null || true
     for unit in cmprovision-switch-inventory.timer cmprovision-switch-inventory.service cmprovision-device-vault.socket cmprovision-device-vault.service; do
         if [ -f "/usr/lib/systemd/system/$unit" ]; then systemctl stop "$unit"; fi
@@ -77,8 +78,8 @@ if [ "$DATA_ONLY" = 1 ] && ! dpkg-query -W -f='${Status}' cmprovision4 2>/dev/nu
     echo "--data-only: install cmprovision4 first" >&2; exit 1
 fi
 
-# The web server too: in WAL every connection opens -wal and -shm by name, and one left open across the swap would mix
-# the old files into the restored database. Everything is started again at the end.
+# Every PHP connection opens -wal and -shm by name. One left open across the swap would
+# mix the old files into the restored database. During update recovery nginx serves the static page.
 if [ -x /usr/sbin/cmprovision-stand-ntp ]; then
     if [ "$DATA_ONLY" = 0 ] && [ -f /etc/chrony/chrony.conf ] && grep -Fxq '# Managed by cmprovision: station time v1.' /etc/chrony/chrony.conf; then
         for time_deb in "$SRC"/cmprovision4_*.deb; do
@@ -190,8 +191,13 @@ runuser -u www-data -- "$APP/artisan" view:clear >/dev/null
 runuser -u www-data -- "$APP/artisan" route:clear >/dev/null
 # the cache holds the queue's locks of jobs the restored table no longer has: they would hold new jobs back for minutes
 runuser -u www-data -- "$APP/artisan" cache:clear >/dev/null
-systemctl restart 'php*-fpm' nginx cmprovision-dnsmasq cmprovision-queue cmprovision-rpiboot \
+systemctl restart 'php*-fpm' cmprovision-dnsmasq cmprovision-queue cmprovision-rpiboot \
     || echo "not every service restarted, see their states:"
+if [ "$STRICT" = 1 ]; then
+    systemctl reload-or-restart nginx || echo "nginx could not reload, see its state"
+else
+    systemctl restart nginx || echo "nginx could not restart, see its state"
+fi
 # 2.5 and later: the image checksum worker (a snapshot's older package has none)
 systemctl restart cmprovision-queue-images 2>/dev/null || true
 systemctl restart cmprovision-wallboard 2>/dev/null || true
