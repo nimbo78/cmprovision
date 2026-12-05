@@ -303,6 +303,19 @@ class BrokerTest(unittest.TestCase):
                     self.assertFalse(select.select([self.master], [], [], .1)[0])
                 self.assertTrue(self.request("close", session=lease)["ok"])
 
+    def test_only_the_broker_records_duplicate_serials_for_later_scans(self):
+        tcp = web.cli.RemoteInventory()
+        broker = self.server.remote_ids
+        control = web.cli.RemoteInventory()
+        clone = replace(self.line, usb_path="/sys/devices/usb1/1-3", by_path="by-path/other")
+        pair = [self.line, clone]
+        self.assertEqual([None, None], [line.by_id for line in tcp.resolve(pair)])
+        for inventory in (tcp, broker, control):
+            self.assertEqual([self.line.by_id, self.line.by_path], inventory.resolve([self.line])[0].aliases)
+        broker.resolve(pair)
+        for inventory in (tcp, broker, control):
+            self.assertEqual([self.line.by_path], inventory.resolve([self.line])[0].aliases)
+
     def test_a_known_duplicate_usb_serial_cannot_recover_the_other_cables_wake_identity(self):
         other = replace(self.line, by_path="by-path/other", usb_path="/sys/devices/usb1/1-3", generation="5")
         self.ports.append(other)

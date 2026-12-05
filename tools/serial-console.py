@@ -86,13 +86,14 @@ class RemoteInventory:
                 if line.serial:
                     identity = (line.serial, line.interface)
                     marker = "duplicate-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-                    if counts[identity] > 1:
+                    duplicate = counts[identity] > 1
+                    if duplicate and self.write_markers:
+                        # The broker remembers its observation even if writing the shared marker fails.
                         self.ambiguous.add(identity)
-                        # The broker owns the private cache. The TCP service mounts it read-only.
-                        if self.write_markers and not (CACHE / marker).is_file():
+                        if not (CACHE / marker).is_file():
                             with suppress(OSError, Unavailable):
                                 write_cache_entry(CACHE, marker, True)
-                    if identity in self.ambiguous or (CACHE / marker).is_file():
+                    if duplicate or identity in self.ambiguous or (CACHE / marker).is_file():
                         line = replace(line, by_id=None)
                 result.append(line)
         return result
