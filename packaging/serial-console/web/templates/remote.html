@@ -22,9 +22,9 @@
                 {{ ui.edit_link('web', 'Edit web access', 'edit') }}
             </section>
             {% if network.web.reason %}<p class="sc-remote-notice" data-state="error" role="status">{{ network.web.reason }}</p>{% endif %}
-            <section class="cmp-card sc-network-summary" aria-labelledby="sc-network-title">
+            <section class="cmp-card sc-network-summary" aria-labelledby="sc-network-summary-title">
                 <div class="sc-kv sc-network-name">
-                    <h2 id="sc-network-title">Network access</h2>
+                    <h2 id="sc-network-summary-title">Network access</h2>
                     <span class="sc-status" data-state="{{ 'connected' if network.active else 'waiting' if network.enabled else 'stopped' }}">{{ 'Listening' if network.active else 'Waiting for address or service' if network.enabled else 'Stopped' }}</span>
                 </div>
                 <div class="sc-kv"><span>Management address</span><strong>{{ pair.address ~ ' · ' ~ pair.interface if pair else ('Web terminal only' if network.binding.state == 'web_only' else 'Not selected') }}</strong></div>

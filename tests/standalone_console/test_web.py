@@ -117,6 +117,7 @@ class FirstAccessTest(unittest.TestCase):
         body = self.get(url).get_data(as_text=True)
         self.assertIn("ssh -p 7711 console@192.0.2.20", body)
         self.assertIn("192.0.2.20:7712", body)
+        self.assertEqual(1, body.count('id="sc-network-title"'))
         self.assertEqual(1, body.count('name="clients"'))
         form = {"action": "save-network", "revision": "r1", "bind": "eth0|192.0.2.20", "clients": "192.0.2.12"}
         self.assertEqual(302, self.post(url, form, self.csrf(url)).status_code)

@@ -149,9 +149,10 @@ class SerialTcpSettingsTest extends TestCase
                     'clients' => ['192.0.2.10'], 'ports' => [['adapter' => 'by-id/test', 'port' => 17701, 'baud' => 9600,
                         'frame' => '8n1', 'has_password' => false]]]],
         ]);
-        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
+        $page = $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
             ->get('/console/remote-access')->assertOk()->assertSee('192.0.2.20:17701')->assertSee('Disable access')
             ->assertSee('Idle timeout (min)');
+        $this->assertSame(1, substr_count($page->getContent(), 'id="sc-network-title"'));
     }
 
     public function test_network_editor_preserves_disconnected_ports_and_their_ssh_credentials(): void

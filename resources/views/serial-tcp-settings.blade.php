@@ -49,9 +49,9 @@
                 <p class="sc-remote-notice" data-state="error" role="status">{{ $state['binding']['reason'] }}</p>
             @endif
             <div class="sc-settings-layout">
-                <section class="cmp-card sc-network-summary" aria-labelledby="sc-network-title">
+                <section class="cmp-card sc-network-summary" aria-labelledby="sc-network-summary-title">
                     <div class="sc-kv sc-network-name">
-                        <h2 id="sc-network-title">Network access</h2>
+                        <h2 id="sc-network-summary-title">Network access</h2>
                         <span class="sc-status" data-state="{{ $state['active'] ? 'connected' : ($state['enabled'] ? 'waiting' : 'stopped') }}">{{ $state['active'] ? 'Listening' : ($state['enabled'] ? 'Waiting for address or service' : 'Stopped') }}</span>
                     </div>
                     <div class="sc-kv"><span>Management address</span><strong>{{ $pair ? $pair['address'].' · '.$pair['interface'] : (($state['binding']['state'] ?? '') === 'web_only' ? 'Web terminal only' : 'Not selected') }}</strong></div>
