@@ -377,6 +377,21 @@ class RestoreTest(unittest.TestCase):
         calls.pause.assert_called_once_with(states)
         calls.command.assert_called_once_with(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
 
+    def test_restore_detects_an_active_socket_with_a_masked_daemon_before_changing_services(self):
+        from unittest.mock import Mock
+        from backup_restore_system import LinuxRestoreSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.platform, system.command = Mock(), Mock()
+        for mask in ('masked', 'masked-runtime'):
+            with self.subTest(mask=mask):
+                system.platform.service_states.return_value = {
+                    'cmprovision-device-vault.socket': {'enabled': 'enabled', 'active': True},
+                    'cmprovision-device-vault.service': {'enabled': mask, 'active': False},
+                }
+                with self.assertRaisesRegex(UpdateError, 'Stop cmprovision-device-vault.socket'):
+                    system.capture_services()
+        system.command.assert_not_called()
+
     def test_vault_socket_mask_and_inactive_service_survive_restore(self):
         from unittest.mock import Mock, patch
         from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS

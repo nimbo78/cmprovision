@@ -29,6 +29,9 @@ INVENTORY_JOB = 'cmprovision-switch-inventory.service'
 class LinuxRestoreSystem(LinuxBackupSystem):
     def capture_services(self):
         vault = self.platform.service_states(VAULT_UNITS)
+        if (vault.get('cmprovision-device-vault.socket', {}).get('active')
+                and vault.get('cmprovision-device-vault.service', {}).get('enabled', '').startswith('masked')):
+            raise UpdateError('Stop cmprovision-device-vault.socket before restoring while its service is masked.')
         # Retain this distinction across a process/power loss in dpkg.
         return {**super().capture_services(), **{unit: vault.get(unit, {'enabled': 'absent', 'active': False})
                                                  for unit in VAULT_UNITS}}
