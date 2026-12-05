@@ -131,6 +131,24 @@ POOLCONF
         nginx -t >/dev/null 2>&1 && deb-systemd-invoke reload nginx || echo "nginx configuration test failed, not reloaded"
     fi
 
+    # Keep the original conffile in the package so locally changed sites can upgrade
+    # without a dpkg prompt. The wildcard also lets an older package omit the include.
+    NGINX_MAINTENANCE='    include /usr/share/cmprovision/nginx/update-maintenance*.conf;'
+    if [ -f "$NGINX_SITE" ] && [ ! -L "$NGINX_SITE" ] &&
+       ! grep -Fxq "$NGINX_MAINTENANCE" "$NGINX_SITE" &&
+       [ "$(grep -Fxc '    server_name _;' "$NGINX_SITE" || true)" = 1 ]; then
+        NGINX_PREVIOUS=$(mktemp /etc/nginx/sites-available/.cmprovision.XXXXXX)
+        cp -p "$NGINX_SITE" "$NGINX_PREVIOUS"
+        sed -i "/^    server_name _;$/a\\$NGINX_MAINTENANCE" "$NGINX_SITE"
+        if nginx -t >/dev/null 2>&1; then
+            rm -f "$NGINX_PREVIOUS"
+            deb-systemd-invoke reload nginx || echo "nginx maintenance page will load on the next restart"
+        else
+            mv "$NGINX_PREVIOUS" "$NGINX_SITE"
+            echo "nginx could not load the update maintenance page; previous configuration restored"
+        fi
+    fi
+
     # Modules load their boot files over TFTP from cmprovision-dnsmasq, which needs UDP port 69.
     # Another TFTP server there (WLAN Pi OS runs tftpd-hpa on all addresses) keeps it from starting.
     TFTP_OWNER=$(ss -Hlunp 'sport = :69' 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | grep -v '^dnsmasq$' | head -1)

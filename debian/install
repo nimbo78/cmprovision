@@ -17,6 +17,7 @@ vendor var/lib/cmprovision
 etc var/lib/cmprovision
 debian/env.example var/lib/cmprovision
 debian/cmprovision etc/nginx/sites-available
+debian/nginx/update-maintenance.conf usr/share/cmprovision/nginx
 debian/cmprovision-dnsmasq.service lib/systemd/system
 debian/cmprovision-rpiboot.service lib/systemd/system
 debian/cmprovision-queue.service lib/systemd/system

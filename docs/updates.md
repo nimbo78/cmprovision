@@ -34,6 +34,8 @@ The journal shows the selected component’s next action, current operation and 
 
 ## Apply
 
+During installation and rollback the station may stop PHP while nginx stays available. If you open or reload Updates during maintenance, the waiting page checks again every eight seconds. Leave the tab open to return to Updates, or sign in again if the session has expired.
+
 After a successful installation, the journal removes the installed release from the list of offers. The page also refreshes if the installed version reaches the browser after the operation result. If a later check cannot reach the publisher, the last verified release and its check time remain visible alongside the error.
 
 1. Finish all active or unfinished provisioning, OS checks and reserved image jobs. A silent board is still unfinished work. There is no force-install option.

@@ -173,6 +173,10 @@ class LinuxSystem:
 
     def pause(self, services):
         for name, state in services.items():
+            # nginx serves the maintenance response. Only PHP and the application
+            # workers can hold database connections during the offline snapshot.
+            if name == 'nginx.service':
+                continue
             if name in BOOT_SERVICES or name in READERS:
                 if state['enabled'] not in ('masked', 'masked-runtime'):
                     self.command(['/usr/bin/systemctl', 'mask', '--runtime', name])
