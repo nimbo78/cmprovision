@@ -139,8 +139,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
-      - run: python3 -B -m unittest discover -s tests/updates -v
+      - name: Test updates, nginx maintenance and TLS on Debian Trixie
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src debian:trixie-slim \
+            sh -ec 'apt-get -o Acquire::Retries=3 update
+              apt-get install -y --no-install-recommends minisign nginx openssl python3 python3-cryptography
+              python3 -B -m unittest discover -s tests/updates -v'
 
   station-backups:
     name: Full backups and loopback remote storage
