@@ -383,6 +383,7 @@ class RestoreTest(unittest.TestCase):
         from backup_system import LinuxBackupSystem
         system = object.__new__(LinuxRestoreSystem)
         system.root, system.platform = self.root, Mock()
+        system.command = Mock()
         units = self.root/'usr/lib/systemd/system'
         units.mkdir(parents=True)
         for unit in VAULT_UNITS:
@@ -402,7 +403,9 @@ class RestoreTest(unittest.TestCase):
         from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS
         system = object.__new__(LinuxRestoreSystem)
         system.root, system.platform, system.store = self.root, Mock(), Mock()
-        system.command = Mock()
+        deferred = Mock()
+        system.command = deferred.command
+        deferred.attach_mock(system.platform.resume, 'resume')
         system.context = lambda: {'utility_selector': 'bundled-modern'}
         system.admission_lock = nullcontext
         states = {'cmprovision-switch-inventory.timer': {'enabled': 'enabled', 'active': True},
@@ -416,10 +419,15 @@ class RestoreTest(unittest.TestCase):
                 if present:
                     for unit in VAULT_UNITS: (units/unit).touch()
                 system.platform.reset_mock()
+                deferred.reset_mock()
                 system.finish_restore(SimpleNamespace(manifest={'version':'2.30.21'}), {'mode':'same-station', 'restore_role':False}, {'id':'test'})
                 calls = [next(iter(c.args[0])) for c in system.platform.resume.call_args_list if c.args[0]]
                 self.assertEqual(calls, list(VAULT_UNITS) if present else [])
                 self.assertEqual(system.platform.health.call_args.args[1], states if present else {})
+                if present:
+                    self.assertEqual(deferred.mock_calls[0].args[0],
+                                     ['/usr/bin/systemctl', 'unmask', '--runtime', 'cmprovision-device-vault.service'])
+                    self.assertIn('cmprovision-device-vault.socket', deferred.mock_calls[1].args[0])
 
     def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
         import shutil

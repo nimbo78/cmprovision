@@ -44,7 +44,12 @@ class LinuxRestoreSystem(LinuxBackupSystem):
             self.command(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
 
     def resume(self, services, *, boot=True):
-        # A previously running service requires its socket to be unmasked first.
+        # systemd refuses to listen while the socket's backing service is masked,
+        # and a running vault requires its socket to be listening first.
+        daemon = 'cmprovision-device-vault.service'
+        if (daemon in services and not services[daemon]['enabled'].startswith('masked')
+                and (self.root/'usr/lib/systemd/system'/daemon).is_file()):
+            self.command(['/usr/bin/systemctl', 'unmask', '--runtime', daemon])
         others = {name: state for name, state in services.items() if name not in VAULT_UNITS}
         installed = {}
         for unit in VAULT_UNITS:
