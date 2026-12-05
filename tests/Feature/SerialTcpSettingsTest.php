@@ -153,4 +153,53 @@ class SerialTcpSettingsTest extends TestCase
             ->get('/console/remote-access')->assertOk()->assertSee('192.0.2.20:17701')->assertSee('Disable access')
             ->assertSee('Idle timeout (min)');
     }
+
+    public function test_network_editor_preserves_disconnected_ports_and_their_ssh_credentials(): void
+    {
+        $revision = str_repeat('a', 64);
+        $state = ['revision' => $revision, 'active' => false, 'enabled' => false, 'addresses' => [],
+            'binding' => ['state' => 'unavailable', 'pair' => null], 'ssh_fingerprint' => null,
+            'config' => ['address' => '192.0.2.20', 'interface' => 'wlan1', 'clients' => ['192.0.2.10'],
+                'ports' => [['adapter' => 'by-id/offline', 'port' => 17701, 'baud' => 19200, 'frame' => '8n2',
+                    'protocol' => 'ssh', 'ssh_keys' => ['ssh-ed25519 test-key'], 'has_password' => true,
+                    'idle_timeout_minutes' => 17]]]];
+        $control = $this->mock(SerialTcpControl::class);
+        $control->shouldReceive('request')->twice()->with(['action' => 'status'])->andReturn(['ok' => true, 'result' => $state]);
+        $control->shouldReceive('request')->once()->withArgs(function (array $input) {
+            $config = $input['config'];
+            return $input['action'] === 'save' && !$input['enabled'] && $config['clients'] === ['192.0.2.12']
+                && $config['ports'] === [['adapter' => 'by-id/offline', 'port' => 17701, 'baud' => 19200,
+                    'frame' => '8n2', 'protocol' => 'ssh', 'idle_timeout_minutes' => 17,
+                    'ssh_keys' => ['ssh-ed25519 test-key'], 'password' => '', 'keep_password' => true]];
+        })->andReturn(['ok' => true]);
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()]);
+        $this->get('/console/remote-access')->assertOk()->assertSee('ssh -p 17701 console@192.0.2.20');
+        $this->post('/console/remote-access', ['action' => 'save-network', 'revision' => $revision,
+            'bind' => 'wlan1|192.0.2.20', 'clients' => '192.0.2.12'])
+            ->assertRedirect()->assertSessionHas('status')->assertSessionHasNoErrors();
+    }
+
+    public function test_existing_port_edits_and_removals_submit_only_port_mappings(): void
+    {
+        $revision = str_repeat('a', 64);
+        $port = ['adapter' => 'by-id/a', 'port' => 17701, 'baud' => 9600, 'frame' => '8n1', 'protocol' => 'raw'];
+        $second = array_replace($port, ['adapter' => 'by-id/b', 'port' => 17702]);
+        $state = ['revision' => $revision, 'enabled' => false, 'active' => true,
+            'binding' => ['state' => 'selected', 'pair' => null],
+            'config' => ['interface' => 'wlan1', 'address' => '192.0.2.20', 'clients' => ['192.0.2.10'], 'ports' => [$port, $second]]];
+        $control = $this->mock(SerialTcpControl::class);
+        $control->shouldReceive('request')->twice()->with(['action' => 'status'])->andReturn(['ok' => true, 'result' => $state]);
+        foreach ([[17900, 17702], [17702]] as $numbers) {
+            $control->shouldReceive('request')->once()->withArgs(fn (array $input) =>
+                array_keys($input) === ['action', 'revision', 'ports'] && $input['action'] === 'save-ports'
+                && $input['revision'] === $revision && array_column($input['ports'], 'port') === $numbers
+            )->andReturn(['ok' => true]);
+        }
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()]);
+        $base = ['revision' => $revision, 'saved_adapter' => 'by-id/a'];
+        $this->post('/console/remote-access', $base + ['action' => 'save-port', 'port' => 17900] + $port)
+            ->assertSessionHasNoErrors()->assertSessionHas('status');
+        $this->post('/console/remote-access', $base + ['action' => 'remove-port'])
+            ->assertSessionHasNoErrors()->assertSessionHas('status');
+    }
 }

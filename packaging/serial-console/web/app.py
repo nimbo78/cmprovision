@@ -240,8 +240,17 @@ def create_app(database=None, broker=broker_request, control=control_request):
                 problem = str(exc)
             except (KeyError, TypeError, IndexError):
                 problem = "Choose a valid interface, adapter and port."
-        return render_template("remote.html", network=status.get("result"),
-                               adapters=inventory().get("ports", []), error=problem or status.get("error"))
+        network = status.get("result")
+        ports = ((network or {}).get("config") or {}).get("ports", [])
+        attached = {cable["id"]: cable for cable in inventory().get("ports", [])}
+        assigned = {port["adapter"] for port in ports}
+        candidates = [cable for key, cable in attached.items() if key not in assigned]
+        number = 17701
+        used = {port["port"] for port in ports}
+        while number in used:
+            number += 1
+        return render_template("remote.html", network=network, ports=ports, attached=attached, candidates=candidates,
+                               next_port=number, error=problem or status.get("error"))
 
     return app
 
@@ -266,31 +275,43 @@ def remote_change(form, status):
             raise ValueError("The web listener settings changed.")
         choice = split_pair(form["bind"]) if action == "publish-web" else None
         return dict(action="set-web", revision=form["web_revision"], pair=choice)
-    if action not in ("save", "remove-port"):
+    if action not in ("save", "save-network", "save-port", "remove-port"):
         raise ValueError("Unknown settings action.")
     config = status.get("config") or {"ports": []}
-    existing = [dict(port) for port in config["ports"]]
-    changed = form.get("saved_adapter", "")
     ports = []
-    for port in existing:
-        if port["adapter"] == changed:
-            continue
+    for saved in config["ports"]:
+        port = dict(saved)
         port["keep_password"] = port.pop("has_password", False)
         ports.append(port)
-    if action == "save":
+    if action in ("save-network", "remove-port") and not ports:
+        raise ValueError("Add the first console port to save its network settings.")
+    network_change = action in ("save-network", "save") or not ports
+    if network_change:
         client_text = form["clients"]
         if len(client_text) > 2048:
             raise ValueError("The client IPv4 list is limited to 2048 characters.")
         clients = re.sub(r"[ \t]*-[ \t]*", "-", client_text).replace(",", " ").split()
         choice = split_pair(form["bind"])
+        enabled = form.get("enabled") == "1"
+    if action == "save-network":
+        return dict(action="save", revision=revision, enabled=enabled, config={**choice, "clients": clients, "ports": ports})
+
+    original = form.get("saved_adapter", "")
+    ids = [port["adapter"] for port in ports]
+    if original and original not in ids:
+        raise ValueError("Select a configured console port.")
+    index = ids.index(original) if original else len(ports)
+    if action == "remove-port":
+        if not original or len(ports) < 2:
+            raise ValueError("To stop the last port, disable network access.")
+        del ports[index]
+    else:
         entry = dict(adapter=form["adapter"], port=int(form["port"]), baud=int(form["baud"]), frame=form["frame"],
                      protocol=form["protocol"], idle_timeout_minutes=int(form["idle_timeout_minutes"]))
         if entry["protocol"] == "ssh":
             entry.update(ssh_keys=form["keys"].splitlines(), password=form["password"],
-                         keep_password=form.get("keep_password") == "1" and not form["password"])
-        ports.append(entry)
-    else:
-        choice = {"interface": config["interface"], "address": config["address"]}
-        clients = config["clients"]
-    return dict(action="save", revision=revision, enabled=form.get("enabled") == "1" and bool(ports),
-                config={**choice, "clients": clients, "ports": ports})
+                         keep_password=original == entry["adapter"] and form.get("keep_password") == "1" and not form["password"])
+        ports[index:index + 1] = [entry]
+    if not network_change:
+        return dict(action="save-ports", revision=revision, ports=ports)
+    return dict(action="save", revision=revision, enabled=enabled, config={**choice, "clients": clients, "ports": ports})

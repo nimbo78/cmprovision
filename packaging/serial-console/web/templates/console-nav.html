@@ -1,0 +1,6 @@
+<nav class="sc-section-nav" aria-label="Serial console">
+    <a href="{{ url_for('console') }}"{% if console_section == 'terminal' %} aria-current="page"{% endif %}>Terminal</a>
+    {% if g.user[1] == 'admin' %}
+        <a href="{{ url_for('remote') }}"{% if console_section == 'remote' %} aria-current="page"{% endif %}>Remote access</a>
+    {% endif %}
+</nav>

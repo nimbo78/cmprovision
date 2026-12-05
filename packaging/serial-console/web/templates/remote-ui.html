@@ -1,0 +1,31 @@
+{% macro edit_link(editor, text, icon, classes='cmp-btn-secondary', label='') -%}
+<a class="cmp-btn {{ classes }}" data-sc-icon="{{ icon }}" aria-haspopup="dialog" aria-controls="sc-{{ editor }}"
+   href="{{ url_for('remote', edit=editor) }}"{% if label %} aria-label="{{ label }}"{% endif %}>{{ text }}</a>
+{%- endmacro %}
+
+{% macro sheet(editor, title, submit='') -%}
+<dialog id="sc-{{ editor }}" class="sc-sheet" aria-labelledby="sc-{{ editor }}-title" {% if request.args.get('edit') == editor %}open{% endif %}>
+    <header class="sc-sheet-heading">
+        <h2 id="sc-{{ editor }}-title">{{ title }}</h2>
+        <a class="cmp-btn cmp-btn-secondary" data-sc-close href="{{ url_for('remote') }}" aria-label="Close editor">×</a>
+    </header>
+    <div class="sc-sheet-body">{{ caller() }}</div>
+    <footer class="sc-sheet-foot">
+        <a class="cmp-btn cmp-btn-secondary" data-sc-close href="{{ url_for('remote') }}">Cancel</a>
+        {% if submit %}<button class="cmp-btn" type="submit" form="sc-form-{{ editor }}">{{ submit }}</button>{% endif %}
+    </footer>
+</dialog>
+{%- endmacro %}
+
+{% macro revision() -%}
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="revision" value="{{ network.revision }}">
+{%- endmacro %}
+
+{% macro location(cable) -%}
+{% if cable.usb %}USB {{ cable.usb }}{% if cable.driver %} · {{ cable.driver }}{% endif %}{% else %}{{ cable.id }}{% endif %}
+{%- endmacro %}
+
+{% macro cable_choice(cable) -%}
+{% if cable.label or cable.hostname %}{{ cable.label or cable.hostname }} · {{ location(cable) }}{% else %}{{ location(cable) }}{% if cable.usb %} · {{ cable.id }}{% endif %}{% endif %}
+{%- endmacro %}

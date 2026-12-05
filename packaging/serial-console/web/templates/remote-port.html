@@ -1,0 +1,82 @@
+{% set existing = entry.adapter is defined %}
+{% call ui.sheet(editor, 'Edit remote port' if existing else 'Add remote port', 'Save port' if existing else 'Add port') %}
+    <form class="sc-editor-fields" id="sc-form-{{ editor }}" action="{{ url_for('remote') }}" method="post" data-sc-port-form>
+        {{ ui.revision() }}
+        <input type="hidden" name="action" value="save-port">
+        <input type="hidden" name="saved_adapter" value="{{ entry.adapter|default('') }}">
+        <label class="sc-field">USB cable
+            <select class="cmp-field" name="adapter" required>
+                {% if existing %}
+                    {% set cable = attached.get(entry.adapter) %}
+                    <option value="{{ entry.adapter }}">{{ ui.cable_choice(cable) if cable else entry.adapter ~ ' · disconnected' }}</option>
+                {% endif %}
+                {% for cable in candidates %}<option value="{{ cable.id }}">{{ ui.cable_choice(cable) }}</option>{% endfor %}
+            </select>
+        </label>
+        <div class="sc-field-pair">
+            <label class="sc-field">Protocol
+                <select class="cmp-field" name="protocol">
+                    <option value="ssh" {% if entry.protocol == 'ssh' %}selected{% endif %}>SSH</option>
+                    <option value="raw" {% if entry.protocol|default('raw') == 'raw' %}selected{% endif %}>Raw TCP</option>
+                </select>
+            </label>
+            <label class="sc-field">TCP port
+                <input class="cmp-field" name="port" type="number" min="1024" max="65535" value="{{ entry.port }}" required>
+            </label>
+        </div>
+        <label class="sc-field">Idle timeout (min)
+            <input class="cmp-field" name="idle_timeout_minutes" type="number" min="1" step="1" value="{{ entry.idle_timeout_minutes|default(30) }}" required>
+        </label>
+        <fieldset class="sc-editor-fields" data-sc-auth>
+            <legend>SSH authentication</legend>
+            <p class="sc-help">SSH user <code>console</code>. Set a password, add public keys, or use both.</p>
+            <label class="sc-field">OpenSSH Ed25519 public keys, one per line
+                <textarea class="cmp-field" rows="3" maxlength="8192" name="keys" spellcheck="false">{{ entry.ssh_keys|default([])|join('\n') }}</textarea>
+            </label>
+            <label class="sc-field">New SSH password
+                <input class="cmp-field" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password">
+            </label>
+            {% if entry.has_password %}
+                <label class="sc-remote-toggle" data-sc-keep><input type="checkbox" name="keep_password" value="1" checked> Keep saved SSH password</label>
+            {% endif %}
+        </fieldset>
+        <p class="sc-help" data-sc-raw>Raw TCP sends serial traffic in clear text. Use a trusted management network.</p>
+        <details class="sc-remote-disclosure">
+            <summary>Serial line · {{ entry.baud }} baud · {{ entry.frame|upper }}</summary>
+            <div class="sc-remote-disclosure-body sc-field-pair">
+                <label class="sc-field">Baud rate
+                    <select class="cmp-field" name="baud">
+                        {% for baud in (9600,19200,38400,57600,115200) %}
+                            <option value="{{ baud }}" {% if entry.baud == baud %}selected{% endif %}>{{ baud }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <label class="sc-field">Format
+                    <select class="cmp-field" name="frame">
+                        {% for frame in ('8n1','8n2','7e1','8e1','7o1','8o1') %}
+                            <option value="{{ frame }}" {% if entry.frame == frame %}selected{% endif %}>{{ frame|upper }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+        </details>
+        {% if not network.config %}
+            <fieldset class="sc-editor-fields"><legend>Network access for all ports</legend>
+                {% include 'remote-fields.html' %}
+            </fieldset>
+        {% endif %}
+        {% if network.active %}<p>Applying changes can close active network console sessions.</p>{% endif %}
+    </form>
+    {% if existing and ports|length > 1 %}
+        <details class="sc-remote-disclosure sc-sheet-danger">
+            <summary>Remove port…</summary>
+            <form class="sc-remote-disclosure-body" method="post" action="{{ url_for('remote') }}">
+                {{ ui.revision() }}
+                <input type="hidden" name="action" value="remove-port">
+                <input type="hidden" name="saved_adapter" value="{{ entry.adapter }}">
+                <p>Remove TCP {{ entry.port }} for {{ entry.adapter }}?</p>
+                <button class="cmp-btn cmp-btn-danger">Confirm removal</button>
+            </form>
+        </details>
+    {% endif %}
+{% endcall %}

@@ -1,5 +1,8 @@
-<select class="cmp-field" name="{{ address_field|default('choice') }}">
+<select class="cmp-field" name="{{ address_field|default('choice') }}"{% if required_address %} required{% endif %}>
     {% if network.addresses|length != 1 %}<option value="">Choose an address</option>{% endif %}
+    {% if allow_unavailable and pair and pair not in network.addresses %}
+        <option value="{{ pair.interface }}|{{ pair.address }}" selected>{{ pair.address }} · {{ pair.interface }} · unavailable</option>
+    {% endif %}
     {% for candidate in network.addresses %}
         <option value="{{ candidate.interface }}|{{ candidate.address }}" {% if candidate == pair %}selected{% endif %}>
             {{ candidate.interface }} · {{ candidate.address }}

@@ -2,6 +2,7 @@
 {% block body %}
 <div class="sc-page" id="serial-console" data-base="{{ url_for('console') }}">
     <h1 class="sc-page-title">Serial console</h1>
+    {% set console_section = 'terminal' %}{% include 'console-nav.html' %}
     {% if network and network.binding.state == 'unset' and network.addresses %}
         {% set inline = true %}{% include 'binding.html' %}
     {% endif %}
@@ -24,9 +25,6 @@
     <a class="text-link" id="sc-auth" href="{{ url_for('confirm') }}" hidden>Confirm password</a>
     <div class="sc-workspace">
         {% include 'terminal.html' %}
-        {% if g.user[1] == 'admin' %}
-            <a class="sc-remote-entry" href="{{ url_for('remote') }}">Remote access <span aria-hidden="true">›</span></a>
-        {% endif %}
     </div>
 </div>
 <script defer src="{{ url_for('static', filename='vendor/xterm/xterm.js') }}"></script>

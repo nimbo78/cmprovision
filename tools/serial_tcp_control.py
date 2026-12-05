@@ -244,10 +244,13 @@ def restore_file(path, contents):
 
 
 def change(enabled, document, raw, previous, timeouts=""):
+    # A ports-only change leaves systemd's boot policy and stopped listeners alone.
+    preserve_state = enabled is None
+    was_running = previous[0] == "active"
     current, next_timeouts = raw, timeouts
     if document is not None:
         config = effective_config(document, raw, timeouts)
-        if enabled:
+        if enabled or (preserve_state and was_running):
             tcp.check_management(config)
         ensure_host_key(config)
         if tcp.profile() == "station":
@@ -255,12 +258,17 @@ def change(enabled, document, raw, previous, timeouts=""):
         else:
             current = json.dumps(document) + "\n"
     changed = (current, next_timeouts) != (raw, timeouts)
+    restart_attempted = False
     try:
         if next_timeouts != timeouts:
             restore_file(tcp.TIMEOUTS, next_timeouts)
         if current != raw:
             write_atomic(tcp.CONFIG, current.encode())
-        if enabled:
+        if preserve_state:
+            if changed and was_running:
+                restart_attempted = True
+                systemctl("try-restart", UNIT)
+        elif enabled:
             systemctl("enable", UNIT)
             systemctl("restart" if changed and previous[0] == "active" else "start", UNIT)
         else:
@@ -268,17 +276,20 @@ def change(enabled, document, raw, previous, timeouts=""):
             systemctl("disable", UNIT)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         try:
-            systemctl("stop", UNIT)
+            repair_service = not preserve_state or restart_attempted
+            if repair_service:
+                systemctl("stop", UNIT)
             if current != raw:
                 restore_file(tcp.CONFIG, raw)
             if next_timeouts != timeouts:
                 restore_file(tcp.TIMEOUTS, timeouts)
-            if previous[1] == "enabled-runtime":
-                systemctl("disable", UNIT)
-                systemctl("enable", "--runtime", UNIT)
-            elif previous[1] in ("enabled", "disabled"):
-                systemctl("enable" if previous[1] == "enabled" else "disable", UNIT)
-            if previous[0] == "active":
+            if not preserve_state:
+                if previous[1] == "enabled-runtime":
+                    systemctl("disable", UNIT)
+                    systemctl("enable", "--runtime", UNIT)
+                elif previous[1] in ("enabled", "disabled"):
+                    systemctl("enable" if previous[1] == "enabled" else "disable", UNIT)
+            if repair_service and was_running:
                 systemctl("reset-failed", UNIT, check=False)
                 systemctl("start", UNIT)
         except (ValueError, OSError, subprocess.TimeoutExpired) as rollback:
@@ -303,6 +314,13 @@ def request(value):
         if type(value["enabled"]) is not bool or not isinstance(value["config"], dict):
             raise ValueError("Invalid network console request.")
         change(value["enabled"], value["config"], raw, previous, timeouts)
+    elif action == "save-ports" and value.keys() == {"action", "revision", "ports"}:
+        if not raw:
+            raise ValueError("Configure network access with the first console port.")
+        stored = json.loads(raw)
+        if not isinstance(stored, dict):
+            raise ValueError("The saved console configuration is invalid.")
+        change(None, {**stored, "ports": value["ports"]}, raw, previous, timeouts)
     elif action == "set-binding" and value.keys() == {"action", "revision", "choice"}:
         if raw:
             raise ValueError("Change the binding in the existing remote console settings.")

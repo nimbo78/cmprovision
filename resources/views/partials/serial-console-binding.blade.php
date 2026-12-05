@@ -1,5 +1,5 @@
-<section class="cmp-card sc-remote-card" aria-labelledby="sc-binding-title">
-    <h2 id="sc-binding-title">Management address</h2>
+<section @class(['cmp-card sc-remote-card' => empty($inEditor)]) aria-labelledby="sc-binding-title">
+    <h2 id="sc-binding-title" @class(['sr-only' => !empty($inEditor)])>Management address</h2>
     <form method="post" action="{{ route('serial-console.remote-access.binding') }}" class="sc-field">
         @csrf
         <input type="hidden" name="revision" value="{{ $consoleNetwork['revision'] }}">

@@ -18,6 +18,8 @@ On the first visit, a console manager can save the management interface and IPv4
 
 After you see the authenticated device prompt, open **Port details → Read serial number**. The result appears under **Device serial** and in **Last seen** beside the hostname. Cisco IOS supplies `System serial number` in `show version`. On Huawei YunShan the console reads `Equipment SN(ESN)` with `display device elabel brief`. For identified Huawei VRP devices the button uses `display esn`. You can also enter the full command `display device esn` on Huawei models that support it. The console records a serial only when the response identifies a single number.
 
+On a phone, choose the cable from the USB selector above the terminal. **More → Port details** opens settings for that cable. Close the panel to return to the same session.
+
 The browser retains **Last seen** after **Disconnect**. If you move the serial end to a different device, connect and read the number again. **Stable port** identifies the USB adapter.
 
 ### Use a saved switch account on a provisioner
@@ -26,7 +28,7 @@ Open **Serial console → Switch accounts** on the station's trusted HTTPS addre
 
 | Connection | What the operator does | Where to see the result |
 |---|---|---|
-| USB | Check the far end of the cable, open a fresh terminal, and click **Sign in and read inventory** at the login prompt. At a recognized device prompt use **Read inventory**. | The terminal reports the model, version and serial. The port retains the hostname and serial in **Last seen**. The cable is released without issuing a logout to the switch. |
+| USB | Check the far end of the cable. At the login prompt, choose **Use saved account…**, select the account and confirm **Sign in and read inventory**. At a recognized device prompt, use **Read inventory…** above the terminal or under **More** on a phone. | The terminal reports the model, version and serial. The port retains the hostname and serial in **Last seen**. The cable is released without issuing a logout to the switch. |
 | Outbound SSH | Choose a registered switch and account under **SSH inventory**. Enter the switch's host key fingerprint after verifying it on the physical console or against a trusted inventory. A username override applies to this switch. | Expand the switch under **SSH inventory** for the last observation and time. The station refreshes successful reads every 30 minutes while unlocked. |
 
 A changed host key puts that switch on hold. Verify the replacement key and save its enrolment again. A rejected or interrupted password handshake pauses automatic SSH use of the shared account. Confirm the username and password, then choose **Resume SSH polling** on that account. An SSH failure leaves the independent SNMP status available.
@@ -45,7 +47,7 @@ The setting starts off. A cable with a unique USB serial number keeps its settin
 
 ### Send a configuration
 
-At a device prompt, choose **Paste config from file** or paste multiple lines into the terminal. Review the UTF-8 text and original line numbers. The limit is 1 MiB per file and 8 KiB per command. The session sends one command at a time and checks its echo before sending Enter.
+At a device prompt, choose **Send file…** above the terminal or paste multiple lines into it. Review the UTF-8 text and original line numbers. The limit is 1 MiB per file and 8 KiB per command. The session sends one command at a time and checks its echo before sending Enter.
 
 | Mode | During transfer |
 | --- | --- |
@@ -83,10 +85,7 @@ Copy a complete `by-id/…` or `by-path/…` identifier from the output. The lis
 
 ## Connect from a PC over TCP
 
-Open **Console → Remote access** or **Settings → System → Remote console access**. Choose the station's management
-address, list the allowed client IPv4 addresses and add a port for each USB cable. Choose **SSH** and set a password,
-paste Ed25519 public keys, or configure both. Apply with **Enable access and start at boot** checked. Use **Disable access**
-to close the listeners and retain the saved port definitions.
+Open **Console → Remote access** or **Settings → System → Remote console access**. Under **Console ports**, choose **Add port** and select a USB cable. On first setup, enter the management address and allowed clients. Choose **SSH** and set a password, add Ed25519 public keys, or configure both. Once saved, the port row includes the connection command and a **Copy** button. Use **Edit** on that row to change one port. **Edit network** groups the management address, allowed clients and controls for starting or stopping all listeners.
 
 **Allowed client IPv4 addresses** applies to all SSH and Raw TCP console ports. Enter up to 32 entries separated by
 commas or new lines. You can mix a single IP (`192.0.2.10`), a network prefix (`192.0.2.0/24`) and an inclusive

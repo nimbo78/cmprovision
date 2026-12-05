@@ -1,7 +1,9 @@
 import copy
+from contextlib import nullcontext
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -84,6 +86,45 @@ class SerialTcpControlTest(unittest.TestCase):
         updated = control.effective_config(copy.deepcopy(self.original), json.dumps(stored))
 
         self.assertEqual(12, updated.ports[0].idle_timeout_minutes)
+
+    def test_scoped_port_changes_keep_runtime_and_boot_policy_on_both_packages(self):
+        admin_spec = importlib.util.spec_from_file_location("standalone_admin",
+            Path(__file__).resolve().parents[2] / "packaging/serial-console/admin.py")
+        admin = importlib.util.module_from_spec(admin_spec)
+        admin_spec.loader.exec_module(admin)
+        ports = [dict(self.original["ports"][0], port=17800)]
+        for profile in ("station", "standalone"):
+            for active in ("active", "inactive"):
+                for boot in ("disabled", "enabled", "enabled-runtime"):
+                    state = active, boot
+                    with (self.subTest(profile=profile, state=state), patch.object(control.tcp, "profile", return_value=profile),
+                          patch.object(control, "service_state", return_value=state),
+                          patch.object(control, "systemctl") as service,
+                          patch.dict(sys.modules, {"serial_tcp_control": control}),
+                          patch.object(control, "locked", return_value=nullcontext()),
+                          patch.object(admin, "web_status", return_value={"pair": None})):
+                        self.config.write_text(self.raw)
+                        action = {"action": "save-ports", "revision": control.revision(self.raw, state), "ports": copy.deepcopy(ports)}
+                        result = (control.request if profile == "station" else admin.request)(action)
+                        self.assertEqual(17800, result["config"]["ports"][0]["port"])
+                        self.assertEqual(["192.0.2.10"], result["config"]["clients"])
+                        if active == "active":
+                            service.assert_called_once_with("try-restart", control.UNIT)
+                        else:
+                            service.assert_not_called()
+
+    def test_failed_live_port_change_recovers_without_touching_boot_policy(self):
+        state = ("active", "enabled-runtime")
+        def fail_restart(action, *args, **kwargs):
+            if action == "try-restart":
+                raise ValueError("occupied port")
+        with (patch.object(control, "systemctl", side_effect=fail_restart) as service,
+              patch.object(control, "service_state", return_value=state)):
+            with self.assertRaisesRegex(ValueError, "Previous console settings were restored"):
+                control.request({"action": "save-ports", "revision": control.revision(self.raw, state),
+                                 "ports": [dict(self.original["ports"][0], port=17800)]})
+        self.assertEqual(self.raw, self.config.read_text())
+        self.assertEqual(["try-restart", "stop", "reset-failed", "start"], [call.args[0] for call in service.call_args_list])
 
     def test_failed_listener_restart_recovers_previous_raw_service(self):
         candidate = copy.deepcopy(self.original)

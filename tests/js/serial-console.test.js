@@ -1,6 +1,58 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { SerialSession, transferControls, readConfiguration, consoleRequest, progressAfterDisconnect } = require('../../public/js/serial-console.js');
+const {
+    SerialSession, transferControls, readConfiguration, consoleRequest, progressAfterDisconnect,
+    transferInterruption, TransferLeaveGuard, inventoryRequest, cableOption, lastSeen,
+} = require('../../public/js/serial-console.js');
+
+test('cable choices distinguish two equally named devices and history only describes observed data', () => {
+    const cable = {id: 'by-id/cable-a', usb: '1-1.4', driver: 'pl2303', hostname: 'edge', device_serial: 'SN123'};
+    const other = {...cable, id: 'by-id/cable-b', usb: '1-1.2'};
+    assert.match(cableOption(cable, 'edge', 'Available'), /^USB 1-1\.4.*edge.*Available/);
+    assert.match(cableOption(other, 'edge', 'Available'), /^USB 1-1\.2.*edge.*Available/);
+    assert.match(cableOption({...cable, usb: ''}, 'rack 2', 'In use'), /^by-id\/cable-a.*rack 2.*In use/);
+    assert.doesNotMatch(lastSeen(cable), /last seen/i);
+    assert.match(lastSeen({...cable, seen_at: '2026-12-05T01:53:00Z'}), /Last seen .+ · S\/N SN123/);
+    assert.equal(lastSeen({seen_at: 'invalid'}), '');
+});
+
+test('Last seen keeps the observed switch name visible beneath a custom cable label', () => {
+    const port = {label: 'Rack 2', hostname: 'sw-17', seen_at: '2026-12-05T01:53:00Z', device_serial: 'SN123'};
+    assert.match(lastSeen(port), /Last seen .+ · Observed hostname: sw-17 · S\/N SN123/);
+    assert.doesNotMatch(lastSeen({...port, label: 'sw-17'}), /sw-17/);
+});
+
+test('leaving a transfer explains confirmed and in-flight source lines without exposing the command', () => {
+    const awaiting = {stage: 'awaiting', file: 'rack.cfg', done: 2, total: 5, line: 9, last_done_line: 6, text: 'secret'};
+    const notice = transferInterruption(awaiting);
+    assert.match(notice, /rack\.cfg/);
+    assert.match(notice, /2 \/ 5/);
+    assert.match(notice, /confirmed file line: 6/);
+    assert.match(notice, /[Vv]erify file line 9/);
+    assert.doesNotMatch(notice, /secret/);
+    assert.doesNotMatch(transferInterruption({...awaiting, stage: 'between', hold: true}), /[Vv]erify file line/);
+    assert.match(transferInterruption({...awaiting, stage: 'review'}), /preview/i);
+    assert.ok(transferInterruption(null, true), 'a pending preview or send must not disappear on navigation');
+    for (const stage of ['done', 'stopped']) assert.equal(transferInterruption({...awaiting, stage}), '');
+    assert.equal(transferInterruption(null), '');
+});
+
+test('saved login uses the challenge seen on opening the account chooser and current broker state', () => {
+    const offer = {kind: 'password', challenge: 'first'};
+    const live = {state: 'connected', saved_offer: offer};
+    assert.deepEqual(inventoryRequest(offer, live, 'work', 'ios'), {
+        op: 'saved_inventory', body: {challenge: 'first', profile: 'work', family: 'ios'},
+    });
+    for (const changed of [{saved_offer: {...offer, challenge: 'new'}}, {saved_offer: null},
+        {saved_busy: true}, {transfer: {stage: 'review'}}, {state: 'waiting'}, {read_inventory_ready: true}]) {
+        assert.equal(inventoryRequest(offer, {...live, ...changed}, 'work', 'ios'), null);
+    }
+    assert.equal(inventoryRequest(offer, live, '', 'ios'), null);
+    assert.deepEqual(inventoryRequest({kind: 'inventory'}, {...live, read_inventory_ready: true}, '', 'auto'), {
+        op: 'inventory_start', body: {family: 'auto'},
+    });
+    assert.equal(inventoryRequest({kind: 'inventory'}, live, 'work', 'auto'), null);
+});
 
 test('disconnect identifies original confirmed and uncertain file lines without echoing the configuration', () => {
     assert.equal(progressAfterDisconnect(null), '');
@@ -29,6 +81,34 @@ function station(reply = () => ({})) {
 }
 
 const manual = { port: 'by-path/usb-2', generation: 'gen', mode: 'connect', baud: 9600, frame: '8n1' };
+
+test('canceling a transfer exit keeps its lease and confirming it releases once with the latest line', async () => {
+    const {session, calls} = station();
+    await session.open(manual);
+    const transfer = {stage: 'awaiting', file: 'rack.cfg', done: 1, total: 3, last_done_line: 2, line: 4};
+    const guard = new TransferLeaveGuard(() => transferInterruption(transfer));
+    const notices = [];
+    const disconnect = progress => { notices.push(progress); session.close(); };
+    const unload = {preventDefault() { this.prevented = true; }};
+    guard.handleEvent(unload);
+    assert.equal(unload.prevented, true);
+    assert.match(guard.request(disconnect), /Verify file line 4/);
+    await session.poll();
+    guard.cancel();
+    guard.confirm();
+    assert.equal(session.active, true);
+    assert.deepEqual(notices, []);
+    guard.request(disconnect);
+    Object.assign(transfer, {last_done_line: 4, line: 7, done: 2});
+    guard.confirm(); guard.confirm();
+    assert.match(notices[0], /confirmed file line: 4.+Verify file line 7/);
+    assert.deepEqual(calls.map(c => c.op), ['session/open', 'session/poll', 'session/close']);
+    transfer.stage = 'done';
+    const finished = {preventDefault() { assert.fail('completed files must allow page navigation'); }};
+    guard.handleEvent(finished);
+    assert.equal(guard.request(disconnect), '');
+    assert.deepEqual(notices.slice(1), ['']);
+});
 
 test('a silent manual session accepts raw controls and preserves write order and chunk boundaries', async () => {
     const { session, calls } = station();
