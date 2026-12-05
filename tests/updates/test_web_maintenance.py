@@ -21,6 +21,10 @@ class WebMaintenanceTest(unittest.TestCase):
             pending = path/'pending.json'
             fallback = (ROOT/'debian/nginx/update-maintenance.conf').read_text()
             fallback = fallback.replace('/run/cmprovision-updates/pending.json', str(pending))
+            view = ROOT/'resources/views/station-update-maintenance.blade.php'
+            fallback = fallback.replace('/var/lib/cmprovision/resources/views/station-update-maintenance.blade.php',
+                                        str(path/'wait.html'))
+            (path/'wait.html').write_bytes(view.read_bytes())
             (path/'fallback.conf').write_text(fallback)
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
@@ -33,6 +37,8 @@ http {{
     access_log off;
     server {{
         listen 127.0.0.1:{port};
+        allow 127.0.0.1;
+        deny all;
         include {path}/fallback.conf;
         location / {{ rewrite ^ /index.php last; }}
         location = /index.php {{ fastcgi_pass unix:{path}/php.sock; }}
@@ -42,8 +48,8 @@ http {{
 """)
             server = subprocess.Popen([NGINX, '-c', str(config), '-g', 'daemon off;'])
             try:
-                def request(uri, method='GET'):
-                    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=1)
+                def request(uri, method='GET', source='127.0.0.1'):
+                    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=1, source_address=(source, 0))
                     try:
                         connection.request(method, uri)
                         response = connection.getresponse()
@@ -63,7 +69,9 @@ http {{
                     self.fail('nginx did not start')
                 self.assertEqual(result[0], 502)
                 self.assertNotIn('X-Cmprovision-Maintenance', result[1])
+                self.assertEqual(request('/_cmprovision_update_maintenance')[0], 404)
                 pending.touch()
+                self.assertEqual(request('/settings?tab=updates', source='127.0.0.2')[0], 403)
                 for uri, method in (('/settings?tab=updates', 'GET'), ('/livewire/update', 'POST')):
                     status, headers, body = request(uri, method)
                     self.assertEqual(status, 503)

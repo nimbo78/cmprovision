@@ -383,6 +383,10 @@ class StationUpdatesTest extends TestCase
             ->assertHeader('X-Cmprovision-Maintenance', 'station-update');
         $this->artisan('diagnostics:usb')->expectsOutput('{"action":"error","reason":"Station update maintenance; retry after it finishes."}')->assertExitCode(1);
         $this->actingAs(User::factory()->create())->getJson('/settings/updates/status')->assertOk()->assertJsonPath('schema', 1);
+        $this->get('/settings?tab=updates')->assertStatus(503)
+            ->assertHeader('X-Cmprovision-Maintenance', 'station-update')
+            ->assertHeader('Retry-After', '8')
+            ->assertSee('Station update in progress');
     }
 
     public function test_maintenance_handler_is_loaded_once_in_the_authenticated_shell(): void
