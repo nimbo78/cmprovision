@@ -1,9 +1,7 @@
 #!/usr/bin/python3 -I
 """Socket-activated local UART broker for authenticated cmprovision requests."""
 import base64
-from collections import Counter
 from contextlib import contextmanager, suppress
-from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -33,6 +31,12 @@ def sibling(module, filename):
 
 cli = sibling("cmprovision_serial_console", "serial-console.py")
 protocol = sibling("cmprovision_serial_transfer", "serial_transfer.py")
+# These shared modules import from the same root-owned install directory under -I.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from serial_saved_login import SavedLogin
+from switch_inventory_reader import complete_inventory
+from vault_socket import request as vault_request
+from vault_memory import protect_process
 IDLE_SECONDS = 12
 HEARTBEAT_SECONDS = 2
 CONNECT_LISTEN_SECONDS = 1
@@ -149,6 +153,10 @@ class Lease:
         self.released = threading.Event()
         self.seq = 0
         self.engine = protocol.ConsoleProtocol()
+        self.saved_login = SavedLogin()
+        self.vault_proof = None
+        self.credential_exchange = False
+        self.login_deadline = 0
         self.rx, self.pending = bytearray(), bytearray()
         self.cursor = 0
         self.file_tx = False
@@ -168,7 +176,10 @@ class Lease:
         with self.lock:
             if self.ended is not None:
                 return
+            if self.credential_exchange and self.saved_login.stage == "await_prompt":
+                self.login_deadline = self.saved_login.expires
             self.state, self.message, self.ended = state, message, time.monotonic()
+            self.saved_login.close()
             self.audit(event or state)
             job = self.engine.snapshot()
             if job and job["stage"] not in ("review", "stopped", "done"):
@@ -244,6 +255,28 @@ class Lease:
 
     def record(self, data, now):
         self.wake_until = None
+        if self.saved_login.stage:
+            try:
+                if self.pending:
+                    raise ValueError("Device input changed before the approved command was sent.")
+                self.pending.extend(self.saved_login.private_rx(data, now))
+                self.last_write = now
+                result = self.saved_login.result
+                if result:
+                    self.hostname = result["hostname"]
+                    self.platform = result["platform"]
+                    self.seen_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                    complete = complete_inventory(result)
+                    self.broker.observe(self.line, self.hostname, self.seen_at, self.baud, self.frame,
+                                        result["device_serial"], partial=not complete)
+                    self.finish("identified", "Inventory read. Reconnect to use the device terminal." if complete
+                                else "Partial inventory. Some device details could not be read.",
+                                "inventory_read" if complete else "inventory_partial")
+            except ValueError:
+                self.finish("closed", "Inventory stopped. Check the physical console.", "inventory_stopped")
+            return
+        if not self.identify:
+            self.saved_login.observe(data, now)
         if self.file_tx and self.pending:
             # Never credit the peer with echoing bytes we have yet to write.
             if len(data) > self.sent_for_echo:
@@ -268,6 +301,8 @@ class Lease:
                 except Disconnected:
                     self.finish("closed", "USB console disconnected.", "disconnected")
                 finally:
+                    if self.credential_exchange:
+                        self.drain_private(fd, self.login_deadline)
                     with self.lock:
                         self.fd = None
                         if not self.identify:
@@ -282,6 +317,24 @@ class Lease:
         finally:
             self.finish("closed", "Console session ended.")
             self.released.set()
+
+    @staticmethod
+    def drain_private(fd, login_deadline):
+        # Keep the physical lock while late serial echo is discarded. Other
+        # operators and the raw/SSH bridge cannot acquire the cable meanwhile.
+        earliest = max(time.monotonic(), login_deadline)
+        end = earliest + 8
+        quiet = earliest + 2
+        with suppress(*IO_ERRORS):
+            termios.tcflush(fd, termios.TCOFLUSH)
+            while time.monotonic() < min(end, quiet):
+                timeout = max(0, min(end, quiet) - time.monotonic())
+                if not select.select([fd], [], [], timeout)[0]:
+                    break
+                if not os.read(fd, 8192):
+                    break
+                quiet = max(earliest, time.monotonic()) + 2
+            termios.tcflush(fd, termios.TCIFLUSH)
 
     def listen_on_connect(self, fd):
         hint_baud, hint_frame = self.broker.line_hint(self.line)
@@ -394,6 +447,9 @@ class Lease:
             with self.lock:
                 if not self.live():
                     return
+                if self.saved_login.stage and now >= self.saved_login.expires:
+                    self.finish("closed", "Device inventory timed out.", "inventory_timeout")
+                    return
                 if self.pending and now - self.last_write >= TX_STALL_SECONDS:
                     self.finish("closed", "Console output stopped accepting writes.")
                     return
@@ -416,6 +472,12 @@ class Lease:
                         raise Disconnected("end of stream")
                     self.record(data, now)
                     if self.ended is not None:
+                        return
+                if self.saved_login.stage == "settling_password" and not select.select([fd], [], [], 0)[0]:
+                    try:
+                        self.pending.extend(self.saved_login.settled(now))
+                    except (ValueError, OSError):
+                        self.finish("closed", "The password prompt or approval expired.", "inventory_stopped")
                         return
                 self.engine.tick(now)
                 self.note_identity()
@@ -440,6 +502,9 @@ class Lease:
                     self.last_write = now
                 if event & select.POLLOUT and self.pending:
                     self.verify()
+                    if self.saved_login.stage and select.select([fd], [], [], 0)[0]:
+                        self.finish("closed", "Device input changed during inventory.", "inventory_stopped")
+                        return
                     try:
                         written = os.write(fd, self.pending)
                     except BlockingIOError:
@@ -466,7 +531,10 @@ class Lease:
             self.cursor = cursor
         data = self.rx[:32768]
         return dict(state=self.state, message=self.message, hostname=self.hostname, seen_at=self.seen_at,
-                    device_serial=self.engine.device_serial if self.engine else None,
+                    device_serial=(self.saved_login.result or {}).get("device_serial") or (self.engine.device_serial if self.engine else None),
+                    saved_offer=self.saved_login.offer(time.monotonic()) if self.state == "connected" and not self.identify else None,
+                    saved_busy=bool(self.saved_login.stage), inventory=self.saved_login.result,
+                    read_inventory_ready=bool(self.engine and self.engine.inventory_prompt and not self.saved_login.stage),
                     platform=self.platform, baud=self.baud, frame=self.frame,
                     ready=bool(self.engine and self.engine.ready and self.state == "connected"),
                     smart_ready=bool(self.engine and self.engine.smart_ready and self.state == "connected"),
@@ -499,6 +567,40 @@ class Lease:
                 return reply
             require(self.ended is None, "expired")
             require(self.state == "connected" and not self.identify, "conflict")
+            require(not self.saved_login.stage, "busy")
+            if op in ("saved_start", "inventory_start"):
+                family = body.get("family", "auto")
+                require(family in ("auto", "ios", "huawei"))
+                require(self.fd is not None and not self.pending and not self.engine.snapshot()
+                        and not select.select([self.fd], [], [], 0)[0], "conflict")
+                self.saved_login.family = None if family == "auto" else family
+                if op == "inventory_start":
+                    prompt = self.engine.inventory_prompt
+                    require(prompt is not None, "conflict")
+                    payload = self.saved_login.inventory(prompt, time.monotonic())
+                else:
+                    require(token(self.vault_proof) and token(body.get("proof"))
+                            and secrets.compare_digest(self.vault_proof, body["proof"]), "conflict")
+                    nonce, ticket = body.get("challenge"), body.get("ticket")
+                    require(token(nonce) and token(ticket))
+                    protect_process()
+                    def redeem():
+                        binding = {k: body[k] for k in ("owner", "session", "challenge")}
+                        reply = vault_request("redeem_usb", ticket=ticket, binding=binding)
+                        self.credential_exchange = True
+                        return reply
+                    username = body.get("username", "")
+                    require(isinstance(username, str) and (not username or username.isprintable()) and len(username) <= 128)
+                    payload = self.saved_login.start(nonce, redeem, time.monotonic(), username)
+                self.verify()
+                if select.select([self.fd], [], [], 0)[0]:
+                    self.finish("closed", "Device prompt changed before login.", "inventory_stopped")
+                    raise Denied("conflict")
+                self.wake_until = None
+                self.pending.extend(payload)
+                self.last_write, self.file_tx = time.monotonic(), False
+                self.audit("inventory_requested")
+                return {}
             if op == "file_page":
                 page = body.get("page")
                 require(type(page) is int and page >= 0)
@@ -528,6 +630,7 @@ class Lease:
             except ValueError:
                 raise Denied("invalid") from None
             require(0 < len(raw) <= 4096)
+            self.saved_login.manual(raw)
             self.engine.manual(raw)
             if len(self.pending) + len(raw) > TX_LIMIT:
                 self.finish("closed", "Keyboard input exceeded the output buffer.")
@@ -537,6 +640,7 @@ class Lease:
             self.pending.extend(raw)
             self.file_tx = False
         elif op == "file_preview":
+            self.saved_login.manual(b"file")
             text, name = body.get("text"), body.get("filename")
             require(isinstance(text, str) and len(text.encode()) <= 1048576)
             require(isinstance(name, str) and 0 < len(name) <= 255)
@@ -560,8 +664,7 @@ class Broker:
     def __init__(self, inventory=cli.inventory, claim=claim_port, busy=port_busy):
         self.read_inventory, self.claim, self.busy = inventory, claim, busy
         self.wake_scope = wake_scope_for_install()
-        self.ambiguous = set()
-        self.identity_lock = threading.Lock()
+        self.remote_ids = cli.RemoteInventory(write_markers=True)
         self.lock = threading.RLock()
         self.leases = {}
         self.revoked = {}
@@ -570,24 +673,7 @@ class Broker:
         self.observed_lock = threading.Lock()
 
     def inventory(self):
-        lines = self.read_inventory()
-        counts = Counter((line.serial, line.interface) for line in lines if line.serial)
-        result = []
-        with self.identity_lock:
-            for line in lines:
-                if line.serial:
-                    identity = (line.serial, line.interface)
-                    marker = "duplicate-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-                    if counts[identity] > 1:
-                        self.ambiguous.add(identity)
-                        if not (cli.CACHE / marker).is_file():
-                            with suppress(OSError, cli.Unavailable):
-                                cli.write_cache_entry(cli.CACHE, marker, True)
-                    # Once two cables claimed this serial, neither may inherit its saved consent.
-                    if identity in self.ambiguous or (cli.CACHE / marker).is_file():
-                        line = replace(line, by_id=None)
-                result.append(line)
-        return result
+        return self.remote_ids.resolve(self.read_inventory())
 
     @staticmethod
     def hint_key(line):
@@ -609,12 +695,15 @@ class Broker:
                         return baud, frame
         return 9600, "8n1"
 
-    def observe(self, line, host, seen, baud, frame, device_serial=None):
+    def observe(self, line, host, seen, baud, frame, device_serial=None, *, partial=False):
         with self.observed_lock:
             gen = generation(line)
             previous = self.observed.pop(gen, None)
-            if host is None and previous:
-                host, seen, device_serial = previous[:3]
+            if previous:
+                # A prompt can confirm the hostname without confirming the serial again.
+                same_host_without_serial = host == previous[0] and device_serial is None
+                if host is None or (same_host_without_serial and (previous[2] is not None or partial)):
+                    host, seen, device_serial = previous[:3]
             self.observed[gen] = host, seen, device_serial, baud, frame
             if len(self.observed) > 128:
                 del self.observed[next(iter(self.observed))]
@@ -633,8 +722,8 @@ class Broker:
         lines = self.inventory()
         ports = []
         for line in lines:
-            port = line.by_id or line.by_path
-            if not port:
+            aliases = line.aliases
+            if not aliases:
                 continue
             gen = generation(line)
             occupied = False
@@ -646,9 +735,9 @@ class Broker:
                         occupied |= not lease.released.is_set()
             with self.observed_lock:
                 host, seen, device_serial = self.observed.get(gen, (None, None, None))[:3]
-            ports.append(dict(id=port, generation=gen, wake_scope=self.wake_scope if line.by_id else gen, usb=Path(line.usb_path).name,
-                              driver=line.driver, busy=occupied or self.busy(line), hostname=host, seen_at=seen,
-                              device_serial=device_serial))
+            ports.append(dict(id=aliases[0], aliases=aliases, generation=gen, wake_scope=self.wake_scope if line.by_id else gen,
+                              usb=Path(line.usb_path).name, driver=line.driver, busy=occupied or self.busy(line),
+                              hostname=host, seen_at=seen, device_serial=device_serial))
         return {"ports": ports}
 
     def open(self, owner, body):
@@ -675,6 +764,7 @@ class Broker:
             require(sum(not l.released.is_set() for _, l in self.leases.values()) < MAX_LEASES, "busy")
             key = secrets.token_hex(32)
             lease = Lease(self, line, port, mode, baud, frame, key, wake)
+            lease.vault_proof = body.get("proof")
             self.leases[key] = owner, lease
             lease.worker.start()
             return {"session": key}

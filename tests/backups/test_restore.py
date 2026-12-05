@@ -331,6 +331,119 @@ class RestoreTest(unittest.TestCase):
         for name in private:
             self.assertEqual(0o600, (self.root/name).stat().st_mode & 0o777, name)
 
+    def test_device_vault_restore_copies_only_ciphertext_and_drops_station_approval(self):
+        import os
+        import pwd
+        from unittest.mock import patch
+        from backup_policy import VAULT_FILE, valid_member
+        from device_vault import Vault
+        self.assertTrue(valid_member('system/'+VAULT_FILE))
+        self.assertFalse(valid_member('system/var/lib/cmprovision-device-vault/station-binding'))
+        stage = self.root/'stage'
+        src = Vault((stage/'system'/VAULT_FILE).parent)
+        src.initialize('backup integration test passphrase')
+        pid = src.save_profile(None, 'Bench', 'reader', 'fixture-device-password', True)
+        src.enroll('1', '172.20.1.1', 22, 'SHA256:'+'A'*43, pid, '')
+        src.lock()
+        target = Vault((self.root/VAULT_FILE).parent)
+        target.directory.mkdir(parents=True)
+        target.binding_path.write_bytes(src.binding_path.read_bytes())
+        owner = pwd.getpwuid(os.getuid())
+        with patch('backup_restore_system.pwd.getpwnam', return_value=owner):
+            self.apply_staged_settings(stage, [VAULT_FILE])
+        self.assertFalse(target.binding_path.exists())
+        self.assertEqual(target.path.read_bytes(), src.path.read_bytes())
+        self.assertEqual(target.status()['state'], 'locked')
+        self.addCleanup(target.lock)
+        target.unlock('backup integration test passphrase')
+        self.assertFalse(target.status()['targets'][0]['approved'])
+        self.assertEqual(target.path.stat().st_mode & 0o777, 0o600)
+
+    def test_full_restore_waits_for_the_inventory_reader_after_pausing_the_timer(self):
+        from unittest.mock import Mock, patch
+        from backup_restore_system import INVENTORY_JOB, LinuxRestoreSystem
+        from backup_system import LinuxBackupSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.root = self.root
+        unit = self.root/'usr/lib/systemd/system'/INVENTORY_JOB
+        unit.parent.mkdir(parents=True)
+        unit.touch()
+        calls = Mock()
+        system.command = calls.command
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'enabled', 'active': True}}
+        with patch.object(LinuxBackupSystem, 'quiesce_restore', calls.pause):
+            system.quiesce_restore(states)
+        self.assertEqual([call[0] for call in calls.mock_calls], ['pause', 'command'])
+        calls.pause.assert_called_once_with(states)
+        calls.command.assert_called_once_with(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
+
+    def test_restore_detects_an_active_socket_with_a_masked_daemon_before_changing_services(self):
+        from unittest.mock import Mock
+        from backup_restore_system import LinuxRestoreSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.platform, system.command = Mock(), Mock()
+        for mask in ('masked', 'masked-runtime'):
+            with self.subTest(mask=mask):
+                system.platform.service_states.return_value = {
+                    'cmprovision-device-vault.socket': {'enabled': 'enabled', 'active': True},
+                    'cmprovision-device-vault.service': {'enabled': mask, 'active': False},
+                }
+                with self.assertRaisesRegex(UpdateError, 'Stop cmprovision-device-vault.socket'):
+                    system.capture_services()
+        system.command.assert_not_called()
+
+    def test_vault_socket_mask_and_inactive_service_survive_restore(self):
+        from unittest.mock import Mock, patch
+        from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS
+        from backup_system import LinuxBackupSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.root, system.platform = self.root, Mock()
+        system.command = Mock()
+        units = self.root/'usr/lib/systemd/system'
+        units.mkdir(parents=True)
+        for unit in VAULT_UNITS:
+            (units/unit).touch()
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'disabled', 'active': False},
+                  VAULT_UNITS[1]: {'enabled': 'static', 'active': False},
+                  VAULT_UNITS[0]: {'enabled': 'masked', 'active': False}}
+        with patch.object(LinuxBackupSystem, 'resume'):
+            system.resume(states)
+        self.assertEqual([c.args[0] for c in system.platform.resume.call_args_list],
+                         [{unit: states[unit]} for unit in VAULT_UNITS])
+
+    def test_finish_restore_starts_socket_before_service_and_checks_only_installed_units(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS
+        system = object.__new__(LinuxRestoreSystem)
+        system.root, system.platform, system.store = self.root, Mock(), Mock()
+        deferred = Mock()
+        system.command = deferred.command
+        deferred.attach_mock(system.platform.resume, 'resume')
+        system.context = lambda: {'utility_selector': 'bundled-modern'}
+        system.admission_lock = nullcontext
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'enabled', 'active': True},
+                  VAULT_UNITS[1]: {'enabled': 'static', 'active': True},
+                  VAULT_UNITS[0]: {'enabled': 'enabled', 'active': True}}
+        system.store.configuration.return_value = {'pending': {'services': states}}
+        units = self.root/'usr/lib/systemd/system'
+        units.mkdir(parents=True)
+        with patch('backup_restore_system.json_member'), patch('backup_restore_system.restore_backup_configuration', return_value={}), patch('backup_retention.prune_restore_snapshots'):
+            for present in (False, True):
+                if present:
+                    for unit in VAULT_UNITS: (units/unit).touch()
+                system.platform.reset_mock()
+                deferred.reset_mock()
+                system.finish_restore(SimpleNamespace(manifest={'version':'2.30.21'}), {'mode':'same-station', 'restore_role':False}, {'id':'test'})
+                calls = [next(iter(c.args[0])) for c in system.platform.resume.call_args_list if c.args[0]]
+                self.assertEqual(calls, list(VAULT_UNITS) if present else [])
+                self.assertEqual(system.platform.health.call_args.args[1], states if present else {})
+                if present:
+                    self.assertEqual(deferred.mock_calls[0].args[0],
+                                     ['/usr/bin/systemctl', 'unmask', '--runtime', 'cmprovision-device-vault.service'])
+                    self.assertIn('cmprovision-device-vault.socket', deferred.mock_calls[1].args[0])
+
     def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
         import shutil
         import subprocess

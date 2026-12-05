@@ -236,6 +236,10 @@ EOF
   ;;
 esac
 
+if [ "$1" = configure ] && ! getent passwd cmprov-vault >/dev/null; then
+    adduser --system --group --no-create-home --home /nonexistent --shell /usr/sbin/nologin cmprov-vault
+fi
+
 #DEBHELPER#
 
 # The optional shared PHP reader is --no-start: backup or a display watcher can resume it before unpacking ends.

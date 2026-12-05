@@ -48,6 +48,10 @@ SH
 cat >/tmp/bin/systemctl <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >>/tmp/systemctl.log
+case "$*" in
+    'is-active --quiet cmprovision-device-vault.service') exit 3 ;;
+    'is-active --quiet cmprovision-switch-inventory.timer') test ! -f /tmp/timer-inactive; exit $? ;;
+esac
 # Reject an accidental start of a masked unit, as the real manager would.
 if [ "$1" = restart ]; then
     shift
@@ -92,10 +96,21 @@ for saved in secondary primary; do
 done
 # Data-only and legacy snapshots preserve the current system role.
 role secondary
+touch /lib/systemd/system/cmprovision-{device-vault.{socket,service},switch-inventory.{timer,service}}
+mkdir -p /var/lib/cmprovision-device-vault
+touch /var/lib/cmprovision-device-vault/{station-binding,vault.json} /tmp/timer-inactive
+: >/tmp/systemctl.log
 bash "$SOURCE/tools/restore.sh" --data-only "$snapshot" >/tmp/restore.log 2>&1
+grep -Fxq 'stop cmprovision-switch-inventory.service' /tmp/systemctl.log
+grep -Fxq 'start cmprovision-device-vault.socket' /tmp/systemctl.log
+if grep -Fxq 'start cmprovision-switch-inventory.timer' /tmp/systemctl.log; then exit 1; fi
+test ! -e /var/lib/cmprovision-device-vault/station-binding
+test -f /var/lib/cmprovision-device-vault/vault.json
 test "$(readlink /etc/systemd/system/cmprovision-dnsmasq.service)" = /dev/null
+rm /tmp/timer-inactive
 rm "$snapshot/boot-services.saved"
 bash "$SOURCE/tools/restore.sh" "$snapshot" >/tmp/restore.log 2>&1
+grep -Fxq 'start cmprovision-switch-inventory.timer' /tmp/systemctl.log
 test "$(readlink /etc/systemd/system/cmprovision-dnsmasq.service)" = /dev/null
 echo 'PASS: full snapshots restore both station roles; data-only and legacy keep the current role'
 

@@ -80,7 +80,7 @@ def management_addresses():
             try:
                 address = tcp.unicast(item["local"])
                 interface = record["ifname"]
-                tcp.check_management(tcp.Config(interface, address, frozenset(), ()))
+                tcp.check_management(tcp.Config(interface, address, (), ()))
             except (ValueError, OSError, tcp.cli.Unavailable):
                 continue
             result.append({"interface": interface, "address": address})
@@ -146,7 +146,7 @@ def status():
             "ssh_fingerprint": fingerprint, "binding": binding_info}
 
 
-def effective_config(document, raw, timeouts=""):
+def effective_config(document, raw, timeouts="", *, ports_only=False):
     if not isinstance(document, dict) or not isinstance(document.get("ports"), list) or len(document["ports"]) > 16:
         raise ValueError("Configure up to 16 USB consoles.")
     try:
@@ -154,7 +154,8 @@ def effective_config(document, raw, timeouts=""):
     except (ValueError, TypeError, KeyError):
         existing = ()
     old_ports = {entry.adapter: entry for entry in existing}
-    current_ids = {name for device in tcp.cli.inventory() for name in (device.by_id, device.by_path) if name}
+    connected = tcp.connected_lines()
+    current_ids = {name for device in connected for name in device.aliases}
     known_ids = old_ports.keys() | current_ids
     for endpoint in document["ports"]:
         if not isinstance(endpoint, dict) or "password_hash" in endpoint:
@@ -180,6 +181,10 @@ def effective_config(document, raw, timeouts=""):
         elif keep or password:
             raise ValueError("Passwords apply only to SSH consoles.")
     config = tcp.parse_config(document)
+    # A scoped removal can repair multiple old collisions one listener at a time.
+    removing_only = ports_only and set(config.ports) < set(existing)
+    if not removing_only:
+        config.check_connected_ports(connected)
     for entry in config.ports:
         if entry.protocol == "ssh":
             tcp.ssh_module().public_keys(entry.ssh_keys)
@@ -213,7 +218,7 @@ def ensure_host_key(config):
 
 
 def station_documents(document, raw, timeouts):
-    # Keep the existing file readable by older packages during a station rollback.
+    # Keep per-port timeouts out of configurations used by older station packages.
     legacy = {**document, "ports": [dict(port) for port in document["ports"]]}
     requested = {}
     for port in legacy["ports"]:
@@ -244,10 +249,13 @@ def restore_file(path, contents):
 
 
 def change(enabled, document, raw, previous, timeouts=""):
+    # A ports-only change leaves systemd's boot policy and stopped listeners alone.
+    preserve_state = enabled is None
+    was_running = previous[0] == "active"
     current, next_timeouts = raw, timeouts
     if document is not None:
-        config = effective_config(document, raw, timeouts)
-        if enabled:
+        config = effective_config(document, raw, timeouts, ports_only=preserve_state)
+        if enabled or (preserve_state and was_running):
             tcp.check_management(config)
         ensure_host_key(config)
         if tcp.profile() == "station":
@@ -255,12 +263,17 @@ def change(enabled, document, raw, previous, timeouts=""):
         else:
             current = json.dumps(document) + "\n"
     changed = (current, next_timeouts) != (raw, timeouts)
+    restart_attempted = False
     try:
         if next_timeouts != timeouts:
             restore_file(tcp.TIMEOUTS, next_timeouts)
         if current != raw:
             write_atomic(tcp.CONFIG, current.encode())
-        if enabled:
+        if preserve_state:
+            if changed and was_running:
+                restart_attempted = True
+                systemctl("try-restart", UNIT)
+        elif enabled:
             systemctl("enable", UNIT)
             systemctl("restart" if changed and previous[0] == "active" else "start", UNIT)
         else:
@@ -268,17 +281,20 @@ def change(enabled, document, raw, previous, timeouts=""):
             systemctl("disable", UNIT)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         try:
-            systemctl("stop", UNIT)
+            repair_service = not preserve_state or restart_attempted
+            if repair_service:
+                systemctl("stop", UNIT)
             if current != raw:
                 restore_file(tcp.CONFIG, raw)
             if next_timeouts != timeouts:
                 restore_file(tcp.TIMEOUTS, timeouts)
-            if previous[1] == "enabled-runtime":
-                systemctl("disable", UNIT)
-                systemctl("enable", "--runtime", UNIT)
-            elif previous[1] in ("enabled", "disabled"):
-                systemctl("enable" if previous[1] == "enabled" else "disable", UNIT)
-            if previous[0] == "active":
+            if not preserve_state:
+                if previous[1] == "enabled-runtime":
+                    systemctl("disable", UNIT)
+                    systemctl("enable", "--runtime", UNIT)
+                elif previous[1] in ("enabled", "disabled"):
+                    systemctl("enable" if previous[1] == "enabled" else "disable", UNIT)
+            if repair_service and was_running:
                 systemctl("reset-failed", UNIT, check=False)
                 systemctl("start", UNIT)
         except (ValueError, OSError, subprocess.TimeoutExpired) as rollback:
@@ -303,6 +319,13 @@ def request(value):
         if type(value["enabled"]) is not bool or not isinstance(value["config"], dict):
             raise ValueError("Invalid network console request.")
         change(value["enabled"], value["config"], raw, previous, timeouts)
+    elif action == "save-ports" and value.keys() == {"action", "revision", "ports"}:
+        if not raw:
+            raise ValueError("Configure network access with the first console port.")
+        stored = json.loads(raw)
+        if not isinstance(stored, dict):
+            raise ValueError("The saved console configuration is invalid.")
+        change(None, {**stored, "ports": value["ports"]}, raw, previous, timeouts)
     elif action == "set-binding" and value.keys() == {"action", "revision", "choice"}:
         if raw:
             raise ValueError("Change the binding in the existing remote console settings.")

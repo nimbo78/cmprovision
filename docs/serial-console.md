@@ -18,17 +18,36 @@ On the first visit, a console manager can save the management interface and IPv4
 
 After you see the authenticated device prompt, open **Port details → Read serial number**. The result appears under **Device serial** and in **Last seen** beside the hostname. Cisco IOS supplies `System serial number` in `show version`. On Huawei YunShan the console reads `Equipment SN(ESN)` with `display device elabel brief`. For identified Huawei VRP devices the button uses `display esn`. You can also enter the full command `display device esn` on Huawei models that support it. The console records a serial only when the response identifies a single number.
 
+On a phone, choose the cable from the USB selector above the terminal. **More → Port details** opens settings for that cable. Close the panel to return to the same session.
+
 The browser retains **Last seen** after **Disconnect**. If you move the serial end to a different device, connect and read the number again. **Stable port** identifies the USB adapter.
+
+### Use a saved switch account on a provisioner
+
+Open **Serial console → Switch accounts** on the station's trusted HTTPS address. Confirm your web password, create the vault with a separate master passphrase of at least 16 characters, and add an account. Set it as the default if several switches share it. A console manager can enter a username for SSH or leave it empty for a password-only USB console.
+
+| Connection | What the operator does | Where to see the result |
+|---|---|---|
+| USB | Check the far end of the cable. At the login prompt, choose **Use saved account…**, select the account and confirm **Sign in and read inventory**. At a recognized device prompt, use **Read inventory…** above the terminal or under **More** on a phone. | The terminal reports the model, version and serial. The port retains the hostname and serial in **Last seen**. The cable is released without issuing a logout to the switch. |
+| Outbound SSH | Choose a registered switch and account under **SSH inventory**. Enter the switch's host key fingerprint after verifying it on the physical console or against a trusted inventory. A username override applies to this switch. | Expand the switch under **SSH inventory** for the last observation and time. The station refreshes successful reads every 30 minutes while unlocked. |
+
+A changed host key puts that switch on hold. Verify the replacement key and save its enrolment again. A rejected or interrupted password handshake pauses automatic SSH use of the shared account. Confirm the username and password, then choose **Resume SSH polling** on that account. An SSH failure leaves the independent SNMP status available.
+
+Unlock the vault once after power-up or after the vault service restarts. On a station without management HTTPS, an administrator with SSH access can run `sudo cmprovision-device-vault unlock` and enter the master passphrase at the hidden prompt. The CLI also supports `initialize`, `status` and `lock`. To manage accounts in a browser, configure a trusted HTTPS endpoint for the station. A browser confirmation lasts 15 minutes. Reopen the terminal after confirming.
+
+The full station backup includes the encrypted vault. After restoring, unlock it and review each SSH enrolment before polling resumes. Keep the master passphrase separately. Losing it requires recreating the accounts. Encryption protects a powered-off station subject to the strength of the passphrase. A person controlling the running, unlocked station can access credentials in use. For inventory, use a read-only switch account wherever available.
+
+The browser encrypts each master passphrase or switch password for the vault before submitting the form over HTTPS. PHP and nginx receive a single-use encrypted envelope. The vault and USB broker protect their process memory on stations with disk-backed swap.
 
 ### Wake a quiet device
 
 For a dedicated console cable, enable **Port details → Send Enter on connect**, save, then press **Connect**. The station sends one carriage return after a quiet second or a recognized Cisco or Huawei login invitation. Other input, including a visible question, is shown in the terminal. If the device stays silent, the keyboard is ready. A silent console may already contain an unfinished command that Enter would submit.
 
-The setting starts off. A cable with a unique USB serial number keeps its setting when reconnected. For cables without a serial number, or with a serial number the station has seen on two adapters at once, enable it again after reconnecting the adapter or restarting the console service. After restoring the database on a fresh station, enable it there as well. **Identify**, **Re-detect**, and inventory checks only listen.
+The setting starts off. A cable with a unique USB serial number keeps its setting when reconnected. For cables without a serial number, or with a serial number the station has seen on two adapters at once, enable it again after reconnecting the adapter or restarting the console service. After restoring the database on a fresh station, enable it there as well. **Identify**, **Re-detect**, and automatic USB adapter discovery are passive. Choosing **Read inventory** sends read-only commands to the connected device.
 
 ### Send a configuration
 
-At a device prompt, choose **Paste config from file** or paste multiple lines into the terminal. Review the UTF-8 text and original line numbers. The limit is 1 MiB per file and 8 KiB per command. The session sends one command at a time and checks its echo before sending Enter.
+At a device prompt, choose **Send file…** above the terminal or paste multiple lines into it. Review the UTF-8 text and original line numbers. The limit is 1 MiB per file and 8 KiB per command. The session sends one command at a time and checks its echo before sending Enter.
 
 | Mode | During transfer |
 | --- | --- |
@@ -66,10 +85,19 @@ Copy a complete `by-id/…` or `by-path/…` identifier from the output. The lis
 
 ## Connect from a PC over TCP
 
-Open **Console → Remote access** or **Settings → System → Remote console access**. Choose the station's management
-address, list the allowed client IPv4 addresses and add a port for each USB cable. Choose **SSH** and set a password,
-paste Ed25519 public keys, or configure both. Apply with **Enable access and start at boot** checked. Use **Disable access**
-to close the listeners and retain the saved port definitions.
+Open **Console → Remote access** or **Settings → System → Remote console access**. Under **Console ports**, choose **Add port** and select a USB cable. On first setup, enter the management address and allowed clients. Choose **SSH** and set a password, add Ed25519 public keys, or configure both. Once saved, the port row includes the connection command and a **Copy** button. Use **Edit** on that row to change one port. **Edit network** groups the management address, allowed clients and controls for starting or stopping all listeners.
+
+**Allowed client IPv4 addresses** applies to all SSH and Raw TCP console ports. Enter up to 32 entries separated by
+commas or new lines. You can mix a single IP (`192.0.2.10`), a network prefix (`192.0.2.0/24`) and an inclusive
+range (`198.51.100.40-198.51.100.49`). Use the network address for a prefix. The listener excludes its own address.
+On a provisioning station, the provisioning and Rescue AP subnets are always excluded, even when the AP is off.
+For example, `192.168.0.0/16` allows management clients on both sides of the default Rescue AP subnet
+(`192.168.240.0/24`). Clients inside that subnet cannot connect.
+
+**Before a manual downgrade** to provisioner 2.30.21 or earlier, or standalone console 2.30.22 or earlier, open
+**Remote access → Edit network**. Replace each prefix or range with the individual IPv4 addresses of the PCs
+that still need access, save, and connect from an allowed PC. These older packages require individual addresses
+to start any SSH or Raw TCP console port.
 
 Set **Idle timeout (min)** separately for each port. In either SSH or Raw TCP, the station closes the session and
 releases the cable after that many minutes without console traffic. Cable configurations without an explicit timeout
@@ -80,8 +108,7 @@ in the form. Compare it before accepting a new host key. After authentication, t
 assigned serial cable. The connected device can still ask for its own login.
 
 The station's web administrator can manage remote access. To grant this capability to another web account, run
-`auth:serial-console <email> --grant --manage` as the application user on the station. The list of allowed addresses
-applies to both protocols. For existing Raw TCP clients, select **Raw TCP**.
+`auth:serial-console <email> --grant --manage` as the application user on the station. For existing Raw TCP clients, select **Raw TCP**.
 
 ### Configure Raw TCP from the station shell
 

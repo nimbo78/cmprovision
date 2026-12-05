@@ -1,0 +1,13 @@
+[Unit]
+Description=Submit registered switch addresses for enrolled SSH inventory
+ConditionPathExists=/var/lib/cmprovision-device-vault/vault.json
+ConditionPathExists=!/var/lib/cmprovision-backups/boot-blocked
+After=cmprovision-device-vault.socket
+
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/usr/bin/php /var/lib/cmprovision/artisan switches:queue-ssh-inventory
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

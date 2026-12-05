@@ -37,7 +37,7 @@ def active(settings):
 
 
 def check(settings):
-    tcp.check_management(tcp.Config(settings["interface"], settings["address"], frozenset(), ()))
+    tcp.check_management(tcp.Config(settings["interface"], settings["address"], (), ()))
 
 
 async def pipe(reader, writer):
@@ -84,7 +84,7 @@ async def publish(settings):
         try:
             check(settings)
             endpoint = SimpleNamespace(port=WEB_PORT)
-            with tcp.open_listener(tcp.Config(settings["interface"], settings["address"], frozenset(), ()),
+            with tcp.open_listener(tcp.Config(settings["interface"], settings["address"], (), ()),
                                    endpoint) as listener:
                 server = await asyncio.start_server(connect, sock=listener, limit=65536)
                 try:

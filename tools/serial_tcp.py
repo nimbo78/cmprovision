@@ -4,10 +4,10 @@ import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import fcntl
-from functools import cache
+from functools import cache, partial
 import hashlib
 import importlib.util
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
 import os
@@ -47,6 +47,7 @@ def sibling(name, filename):
 
 
 cli = sibling("cmprovision_serial_console_tcp", "serial-console.py")
+remote_ids = cli.RemoteInventory()
 binding = sibling("cmprovision_serial_binding", "serial_binding.py")
 BindingUnavailable = binding.BindingUnavailable
 
@@ -67,24 +68,52 @@ class Endpoint:
 class Config:
     interface: str
     address: str
-    clients: frozenset[str]
+    clients: tuple[binding.ClientRange, ...]
     ports: tuple[Endpoint, ...]
+    protected_networks: tuple[IPv4Network, ...] = ()
+
+    def allows_client(self, peer, rescue_network=None):
+        address = IPv4Address(peer)
+        if str(address) == self.address or any(address in network for network in self.protected_networks):
+            return False
+        if rescue_network and address in rescue_network:
+            return False
+        return any(rule.first <= address <= rule.last for rule in self.clients)
+
+    def check_connected_ports(self, lines):
+        adapters = {port.adapter for port in self.ports}
+        if any(has_multiple_listeners(line, adapters) for line in lines):
+            raise ValueError("Assign each USB serial line to only one TCP port.")
 
 
 def unicast(value):
     return binding.unicast(value, binding.STAND_AND_RESCUE if profile() == "station" else ())
 
 
+def has_multiple_listeners(line, adapters):
+    return len(adapters.intersection(line.aliases)) > 1
+
+
+def connected_lines():
+    return remote_ids.resolve(cli.inventory())
+
+
 def parse_config(data):
     if not isinstance(data, dict) or set(data) != {"interface", "address", "clients", "ports"}:
         raise ValueError("Expected interface, address, clients and ports.")
     interface = data["interface"]
-    binding.pair(interface, data["address"])
-    address = unicast(data["address"])
+    blocked = binding.STAND_AND_RESCUE if profile() == "station" else ()
+    address = binding.pair(interface, data["address"], blocked)["address"]
     if not isinstance(data["clients"], list) or not 1 <= len(data["clients"]) <= 32:
-        raise ValueError("List 1–32 allowed client IPv4 addresses.")
-    clients = frozenset(unicast(value) for value in data["clients"])
-    if address in clients:
+        raise ValueError("List 1–32 client IPv4 addresses, CIDR prefixes or ranges.")
+    clients = tuple(binding.ClientRange.parse(rule) for rule in data["clients"])
+    if any(rule.overlaps(network) for rule in clients for network in binding.NON_UNICAST):
+        raise ValueError("Client IPv4 rules must contain only permitted unicast management addresses.")
+    for network in blocked:
+        if any(rule.within(network) for rule in clients):
+            raise ValueError(f"Client rules entirely inside the protected network {network} cannot grant access.")
+    local = IPv4Address(address)
+    if any(rule.first == rule.last == local for rule in clients):
         raise ValueError("The station address cannot be a client address.")
     if not isinstance(data["ports"], list) or not 1 <= len(data["ports"]) <= 16:
         raise ValueError("Configure 1–16 console ports.")
@@ -120,9 +149,10 @@ def parse_config(data):
         if (protocol == "ssh") != bool(keys or password):
             raise ValueError("SSH requires a password or public key. Raw TCP uses the IP allowlist.")
         ports.append(Endpoint(port, adapter, baud, frame, protocol, tuple(keys), password, idle_timeout))
-    if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
+    adapters = {port.adapter for port in ports}
+    if len({port.port for port in ports}) != len(ports) or len(adapters) != len(ports):
         raise ValueError("Each TCP port and USB identifier must be unique.")
-    return Config(interface, address, clients, tuple(ports))
+    return Config(interface, address, clients, tuple(ports), blocked)
 
 
 def read_root_text(path, limit):
@@ -210,7 +240,7 @@ def check_management(config):
     if IPv4Address(config.address) not in addresses:
         raise BindingUnavailable("The bind address is not assigned to the management interface.")
     if profile() == "station":
-        binding.check_station(config.interface, addresses, config.clients, stand_interface(), rescue_status())
+        return binding.check_station(config.interface, addresses, config.clients, stand_interface(), rescue_status())
 
 
 def open_listener(config, endpoint):
@@ -228,9 +258,12 @@ def open_listener(config, endpoint):
 
 
 @contextmanager
-def open_console(endpoint):
+def open_console(endpoint, *, assigned_adapters=frozenset()):
     def refresh():
-        return cli.select_line(cli.inventory(), endpoint.adapter)
+        line = cli.select_line(connected_lines(), endpoint.adapter)
+        if has_multiple_listeners(line, assigned_adapters):
+            raise cli.Unavailable("Multiple listeners refer to this USB serial line.")
+        return line
 
     line = refresh()
     with cli.operator_lock(line), cli.claim(line, refresh, writable=True) as fd:
@@ -305,10 +338,10 @@ def bridge(client, serial, stop, idle_seconds):
                     return
 
 
-def serve_client(client, peer, endpoint, stop):
+def serve_client(client, peer, endpoint, stop, *, open_port=open_console):
     with client:
         try:
-            with open_console(endpoint) as fd:
+            with open_port(endpoint) as fd:
                 LOG.info("TCP %d opened by %s", endpoint.port, peer)
                 bridge(client, fd, stop, endpoint.idle_timeout_minutes * 60)
         except cli.Busy:
@@ -337,13 +370,21 @@ def notify_ready():
             sender.sendall(b"READY=1")
 
 
+@dataclass
+class ClientSession:
+    peer: str
+    stop: threading.Event
+    thread: threading.Thread
+
+
 def serve(config, stop):
     sessions = {}
-    stop_sessions = threading.Event()
     try:
-        check_management(config)
+        rescue_network = check_management(config)
+        open_port = partial(open_console, assigned_adapters={port.adapter for port in config.ports})
+        raw_handler = partial(serve_client, open_port=open_port)
         ssh_ports = [endpoint for endpoint in config.ports if endpoint.protocol == "ssh"]
-        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_console, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
+        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_port, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
         with ExitStack() as stack:
             listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
             LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
@@ -353,7 +394,10 @@ def serve(config, stop):
                 ready, _, _ = select.select(listeners, [], [], POLL_MILLISECONDS / 1000)
                 now = time.monotonic()
                 if now >= next_network_check:
-                    check_management(config)
+                    rescue_network = check_management(config)
+                    for session in sessions.values():
+                        if not config.allows_client(session.peer, rescue_network):
+                            session.stop.set()
                     next_network_check = now + NETWORK_CHECK_SECONDS
                 for listener in ready:
                     try:
@@ -362,22 +406,27 @@ def serve(config, stop):
                         continue
                     endpoint = listeners[listener]
                     previous = sessions.get(endpoint)
-                    if peer not in config.clients or stop.is_set() or (previous and previous.is_alive()):
+                    if (stop.is_set() or (previous and previous.thread.is_alive())
+                            or not config.allows_client(peer, rescue_network)):
                         client.close()
                         continue
                     try:
-                        check_management(config)
-                        handler = handlers.get(endpoint, serve_client)
-                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, stop_sessions))
+                        if not config.allows_client(peer, check_management(config)):
+                            client.close()
+                            continue
+                        handler = handlers.get(endpoint, raw_handler)
+                        cancel = threading.Event()
+                        thread = threading.Thread(target=handler, args=(client, peer, endpoint, cancel))
                         thread.start()
                     except (OSError, ValueError, RuntimeError, cli.Unavailable):
                         client.close()
                         raise
-                    sessions[endpoint] = thread
+                    sessions[endpoint] = ClientSession(peer, cancel, thread)
     finally:
-        stop_sessions.set()
-        for thread in sessions.values():
-            thread.join()
+        for session in sessions.values():
+            session.stop.set()
+        for session in sessions.values():
+            session.thread.join()
 
 
 def watch_binding(config, stop):
@@ -403,6 +452,7 @@ def main():
     try:
         config = parse_config(with_timeouts(read_root_text(CONFIG, 65536), read_timeouts()))
         if args.check:
+            config.check_connected_ports(connected_lines())
             check_management(config)
             print(f"{len(config.ports)} TCP consoles configured on {config.address} via {config.interface}")
             return 0

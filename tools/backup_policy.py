@@ -10,7 +10,8 @@ import stat
 from update_manifest import UpdateError, canonical_bytes
 
 APP = 'var/lib/cmprovision'
-FIXED = ('etc/hostname', 'etc/hosts', 'etc/default/locale', 'etc/locale.conf', 'etc/default/keyboard', 'etc/locale.gen',
+VAULT_FILE = 'var/lib/cmprovision-device-vault/vault.json'
+FIXED = (VAULT_FILE, 'etc/hostname', 'etc/hosts', 'etc/default/locale', 'etc/locale.conf', 'etc/default/keyboard', 'etc/locale.gen',
     'etc/timezone', 'etc/localtime', 'etc/systemd/timesyncd.conf', 'etc/dhcpcd.conf',
     'etc/NetworkManager/NetworkManager.conf', 'etc/ssh/sshd_config', 'etc/sudoers',
     'etc/nginx/sites-available/cmprovision', 'etc/default/cmprovision-stand-interface',

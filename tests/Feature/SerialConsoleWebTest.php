@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\SerialConsoleBinding;
 use App\Services\SerialConsoleBroker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -85,6 +86,23 @@ class SerialConsoleWebTest extends TestCase
         $this->get('/dashboard')->assertOk()->assertDontSee($link, false);
         $this->travel(20)->seconds();
         $this->assertEquals(2, substr_count($this->get('/dashboard')->assertOk()->getContent(), $link));
+    }
+
+    public function test_section_navigation_is_above_the_terminal_and_respects_management_access(): void
+    {
+        $user = $this->operator();
+        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
+        $this->get('/console')->assertOk()
+            ->assertSeeInOrder(['class="sc-section-nav"', 'aria-current="page"', 'id="sc-screen"'], false)
+            ->assertDontSee('href="'.secure_url('/console/device-accounts').'"', false)
+            ->assertDontSee('href="'.route('serial-console.remote-access').'"', false);
+
+        $this->mock(SerialConsoleBinding::class)->shouldReceive('status')->once()->andReturn(['ok' => false]);
+        $user->forceFill(['serial_console_manage' => true])->save();
+        $this->get('/console')->assertOk()->assertSeeInOrder([
+            'class="sc-section-nav"', 'aria-current="page"', 'href="'.route('serial-console.remote-access').'"',
+            'href="'.secure_url('/console/device-accounts').'"', 'id="sc-screen"',
+        ], false);
     }
 
     public function test_password_confirmation_and_body_only_rpc_preserve_exact_file_text(): void

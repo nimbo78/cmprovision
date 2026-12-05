@@ -73,9 +73,17 @@ Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'ca
             Route::post('ports/label', 'label');
             Route::post('session/open', 'operation')->defaults('operation', 'open')->middleware('throttle:30,1');
             Route::post('session/{operation}', 'operation')->whereIn('operation', [
-                'poll', 'write', 'file_preview', 'file_page', 'file_action',
+                'poll', 'write', 'file_preview', 'file_page', 'file_action', 'inventory_start',
             ]);
         });
+    });
+Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'can:manage-serial-console'])
+    ->prefix('console')->controller(\App\Http\Controllers\DeviceVaultController::class)->group(function () {
+        Route::get('device-accounts', 'show')->name('serial-console.accounts');
+        Route::post('device-accounts/confirm', 'confirm')->name('serial-console.accounts.confirm')->middleware('throttle:5,1');
+        Route::post('device-accounts/{action}', 'change')->name('serial-console.accounts.change')
+            ->whereIn('action', ['initialize', 'unlock', 'lock', 'profile', 'resume', 'delete', 'enroll', 'remove'])->middleware('throttle:15,1');
+        Route::post('session/saved_inventory', 'usb')->middleware('throttle:10,1');
     });
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'can:manage-serial-console', 'password.confirm'])
     ->prefix('console/remote-access')->name('serial-console.remote-access')

@@ -40,7 +40,7 @@ Keep the SSH session open and go to [https://localhost:18443/console](https://lo
 1. Plug the USB end into the station or Pi and the serial end into the target's **CONSOLE** port. Use the cable and voltage level specified for the target. [Cable and port details](serial-console.md)
 2. In **Console**, choose the adapter by its USB path or label. **Last seen** helps identify the most recently observed device on that cable. Press **Connect**. If the device is quiet, press Enter in the terminal. Use **Port details** to select a known baud rate and framing when Auto cannot read the device.
 3. At an authenticated device prompt, open **Port details → Read serial number**. **Last seen** displays the device hostname and **S/N** once the station has read it. On Huawei this is the equipment ESN. On Cisco it is the system serial number. [Commands and source fields](serial-console.md#read-the-device-serial-number)
-4. Use **Paste config from file** to review and send a configuration. **Step through** lets you review the result of each line before continuing. Use **Disconnect** to release the cable. The device controls its CLI login timeout. [File transfer modes](serial-console.md#send-a-configuration)
+4. Choose **Send file…** above the terminal to review and send a configuration. **Step through** lets you review the result of each line before continuing. **Disconnect** on the same toolbar releases the cable. The device controls its CLI login timeout. [File transfer modes](serial-console.md#send-a-configuration)
 
 ### Connect from an SSH client
 

@@ -86,6 +86,7 @@ class BrokerTest(unittest.TestCase):
     def test_passive_inventory_stale_selection_and_cli_lock(self):
         port, = self.request("ports")["ports"]
         self.assertEqual((port["id"], self.claims), (self.line.by_id, 0))
+        self.assertEqual(port.get("aliases"), [self.line.by_id, self.line.by_path])
         self.assertEqual(self.open(generation="0" * 64)["error"], "unavailable")
         self.assertEqual(self.open(port="/dev/null")["error"], "unavailable")
         with web.cli.operator_lock(self.line, self.attr):
@@ -117,6 +118,115 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.request("poll", session=lease, cursor=len(keys))["data"], "")
         self.assertTrue(self.request("close", session=lease)["ok"])
         self.assertTrue(self.request("close", session=lease)["ok"])
+
+    def test_manager_login_pty_keeps_device_echo_private_and_updates_only_this_cable(self):
+        proof, ticket = "d"*64, "e"*64
+        lease = self.open(proof=proof)["session"]
+        self.until(lease, "connected")
+        os.write(self.master, b"Password:")
+        for _ in range(100):
+            offer = self.request("poll", session=lease, cursor=0)["saved_offer"]
+            if offer:
+                break
+            time.sleep(.01)
+        body = dict(session=lease, challenge=offer["challenge"], ticket=ticket)
+        with patch.object(web, "protect_process"), patch.object(web, "vault_request", return_value={"username": "", "password": "sim-only-token"}) as redeem:
+            self.assertFalse(self.request("saved_start", **body, proof="f"*64)["ok"])
+            self.assertFalse(self.request("saved_start", **body, proof=proof, owner="b"*64)["ok"])
+            redeem.assert_not_called()
+            self.assertTrue(self.request("saved_start", **body, proof=proof)["ok"])
+            self.assertEqual(self.read_peer(15), b"sim-only-token\r")
+            os.write(self.master, b"sim-only-")
+            time.sleep(.05)
+            self.assertEqual(base64.b64decode(self.request("poll", session=lease, cursor=0)["data"]), b"Password:")
+            os.write(self.master, b"token\r\nswitch-a#")
+            self.assertEqual(self.read_peer(13), b"show version\r")
+            os.write(self.master, b"show version\r\nCisco IOS Software, Version 15.2(7)E\r\n"
+                     b"Model number : WS-C2960CX-8PC-L\r\nSystem serial number : TEST001\r\nswitch-a#")
+            end = self.until(lease, "identified")
+            self.assertEqual(end["inventory"]["device_serial"], "TEST001")
+            self.assertNotIn("sim-only-token", str(end))
+            self.assertEqual(self.request("ports")["ports"][0]["device_serial"], "TEST001")
+            self.assertFalse(self.request("saved_start", **body, proof=proof)["ok"])
+            redeem.assert_called_once()
+            os.write(self.master, b"sim-only-token\r\n")
+            with self.assertRaises(web.cli.Busy), web.cli.operator_lock(self.line, self.attr):
+                self.fail("physical line released during protected drain")
+            self.assertTrue(self.server.leases[lease][1].released.wait(4))
+            second = self.open()["session"]
+            state = self.until(second, "connected")
+            self.assertNotIn(b"sim-only-token", base64.b64decode(state["data"]))
+
+    def test_inventory_after_manual_login_does_not_consult_the_vault(self):
+        lease = self.open()["session"]
+        self.until(lease, "connected")
+        command = b"fixture-login\r"
+        self.request("write", session=lease, seq=1, data=base64.b64encode(command).decode())
+        self.assertEqual(self.read_peer(len(command)), command)
+        os.write(self.master, b"\r\n<test-switch>")
+        for _ in range(120):
+            if self.request("poll", session=lease, cursor=0)["read_inventory_ready"]:
+                break
+            time.sleep(.015)
+        with patch.object(web, "vault_request") as vault:
+            self.assertTrue(self.request("inventory_start", session=lease, family="huawei")["ok"])
+            self.assertEqual(self.read_peer(16), b"display version\r")
+            vault.assert_not_called()
+
+    def test_reconnect_and_partial_inventory_preserve_the_last_confirmed_serial_and_time(self):
+        self.server.observe(self.line, "switch-a", "earlier", 9600, "8n1", "TEST001")
+        session = self.open()["session"]
+        self.until(session, "connected")
+        os.write(self.master, b"\r\nswitch-a#")
+        for _ in range(120):
+            if self.request("poll", session=session, cursor=0)["read_inventory_ready"]:
+                break
+            time.sleep(.015)
+        self.assertTrue(self.request("inventory_start", session=session, family="ios")["ok"])
+        self.assertEqual(self.read_peer(13), b"show version\r")
+        os.write(self.master, b"show version\r\nCisco IOS Software, Version 15.2(7)E\r\n"
+                 b"Model number : WS-C2960CX-8PC-L\r\nswitch-a#")
+        result = self.until(session, "identified")
+        self.assertIsNone(result["inventory"]["device_serial"])
+        self.assertTrue(self.server.leases[session][1].released.wait(3))
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"], port["seen_at"]),
+                         ("switch-a", "TEST001", "earlier"))
+
+    def test_partial_usb_inventory_drops_previous_device_serial_after_cable_move(self):
+        self.server.observe(self.line, "first", "older", 9600, "8n1", "TEST001")
+        self.server.observe(self.line, "first", "recent", 9600, "8n1", partial=True)
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"], port["seen_at"]), ("first", "TEST001", "older"))
+        self.server.observe(self.line, "second", "recent", 9600, "8n1", partial=True)
+        port, = self.request("ports")["ports"]
+        self.assertEqual((port["hostname"], port["device_serial"]), ("second", None))
+
+    def test_disconnect_before_password_response_retains_physical_lock_for_late_echo(self):
+        proof = "d"*64
+        session = self.open(proof=proof)["session"]
+        lease = self.server.leases[session][1]
+        self.until(session, "connected")
+        os.write(self.master, b"Password:")
+        for _ in range(120):
+            offer = self.request("poll", session=session, cursor=0)["saved_offer"]
+            if offer: break
+            time.sleep(.015)
+        with patch.object(web, "protect_process"), patch.object(web, "vault_request", return_value={"password":"fixture-secret"}):
+            self.assertTrue(self.request("saved_start", session=session, challenge=offer["challenge"],
+                                         ticket="e"*64, proof=proof)["ok"])
+            self.assertEqual(self.read_peer(15), b"fixture-secret\r")
+            with lease.lock:
+                # Shorten the hardware timeout for this PTY test.
+                lease.saved_login.expires = time.monotonic() + 3
+            self.request("close", session=session)
+            time.sleep(.85)
+            self.assertEqual(self.open()["error"], "busy")
+            os.write(self.master, b"fixture-secret\r\n")
+            self.assertTrue(lease.released.wait(5))
+            second = self.open()["session"]
+            state = self.until(second, "connected")
+            self.assertNotIn(b"fixture-secret", base64.b64decode(state["data"]))
 
     def test_wake_sends_one_cr_and_leaves_a_quiet_auto_console_interactive(self):
         lease = self.open(baud="auto", frame="auto", wake=True)["session"]
@@ -193,14 +303,31 @@ class BrokerTest(unittest.TestCase):
                     self.assertFalse(select.select([self.master], [], [], .1)[0])
                 self.assertTrue(self.request("close", session=lease)["ok"])
 
+    def test_only_the_broker_records_duplicate_serials_for_later_scans(self):
+        tcp = web.cli.RemoteInventory()
+        broker = self.server.remote_ids
+        control = web.cli.RemoteInventory()
+        clone = replace(self.line, usb_path="/sys/devices/usb1/1-3", by_path="by-path/other")
+        pair = [self.line, clone]
+        self.assertEqual([None, None], [line.by_id for line in tcp.resolve(pair)])
+        for inventory in (tcp, broker, control):
+            self.assertEqual([self.line.by_id, self.line.by_path], inventory.resolve([self.line])[0].aliases)
+        broker.resolve(pair)
+        for inventory in (tcp, broker, control):
+            self.assertEqual([self.line.by_path], inventory.resolve([self.line])[0].aliases)
+
     def test_a_known_duplicate_usb_serial_cannot_recover_the_other_cables_wake_identity(self):
         other = replace(self.line, by_path="by-path/other", usb_path="/sys/devices/usb1/1-3", generation="5")
         self.ports.append(other)
-        self.assertEqual([p["id"] for p in self.request("ports")["ports"]], [self.line.by_path, other.by_path])
+        ports = self.request("ports")["ports"]
+        self.assertEqual([p["id"] for p in ports], [self.line.by_path, other.by_path])
+        self.assertEqual([p.get("aliases") for p in ports], [[self.line.by_path], [other.by_path]])
         self.ports[:] = [other]
         self.server = web.Broker(inventory=lambda: self.ports, claim=self.server.claim, busy=lambda _: False)
         self.addCleanup(self.server.shutdown)
-        self.assertEqual(self.request("ports")["ports"][0]["id"], other.by_path)
+        remaining, = self.request("ports")["ports"]
+        self.assertEqual(remaining["id"], other.by_path)
+        self.assertEqual(remaining.get("aliases"), [other.by_path])
         self.assertFalse(self.open(port=self.line.by_id, wake=True)["ok"])
 
     def test_noise_rescan_displays_winning_sample_and_remembers_frame_without_arming_a_transfer(self):
@@ -492,7 +619,8 @@ class BrokerTest(unittest.TestCase):
         src = Path(web.__file__).parent
         shutil.copyfile(src / "serial-console.py", commands / "cmprovision-console")
         (lib / "serial-console.py").symlink_to("../../../bin/cmprovision-console")
-        for name in ("serial_web_broker.py", "serial_transfer.py"):
+        for name in ("serial_web_broker.py", "serial_transfer.py", "serial_saved_login.py",
+                     "switch_inventory_reader.py", "vault_socket.py", "vault_memory.py"):
             shutil.copyfile(src / name, lib / name)
         (self.root / "serial_transfer.py").write_text("raise RuntimeError('unexpected import')")
         path = str(self.root / "activation.sock")

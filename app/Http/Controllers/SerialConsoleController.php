@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Services\DeviceVault;
 use App\Services\SerialConsoleBinding;
 use App\Services\SerialConsoleBroker;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,8 @@ class SerialConsoleController extends Controller
     public function index(Request $request, SerialConsoleBinding $binding)
     {
         $status = $request->user()->can('manage-serial-console') ? $binding->status() : ['ok' => false];
-        return response()->view('serial-console', ['consoleNetwork' => $status['ok'] ? $status['result'] : null])
+        $accounts = DeviceVault::proof($request) ? app(DeviceVault::class)->request(['op' => 'status']) : [];
+        return response()->view('serial-console', ['consoleNetwork' => $status['ok'] ? $status['result'] : null, 'accounts' => $accounts])
             ->header('Cache-Control', 'no-store, private')
             ->header('X-Frame-Options', 'DENY')->header('Referrer-Policy', 'same-origin');
     }
@@ -65,6 +67,7 @@ class SerialConsoleController extends Controller
                 'baud' => ['required', Rule::in(['auto', 9600, 19200, 38400, 57600, 115200])],
                 'frame' => ['required', 'string', 'regex:/\A(?:auto|[5-8][neo][12])\z/'], 'wake' => 'sometimes|boolean:strict'],
             'poll' => ['session' => self::KEY, 'cursor' => 'required|integer:strict|min:0'],
+            'inventory_start' => ['session' => self::KEY, 'family' => 'sometimes|in:auto,ios,huawei'],
             'close' => ['session' => self::KEY],
             'write' => ['session' => self::KEY, 'seq' => self::SEQUENCE, 'data' => 'required|string|max:5464'],
             'file_preview' => ['session' => self::KEY, 'seq' => self::SEQUENCE, 'filename' => ['required', 'string', 'max:255', 'not_regex:/[\p{C}]/u'],
@@ -90,6 +93,7 @@ class SerialConsoleController extends Controller
             if ($bytes === false || strlen($bytes) > 4096 || base64_encode($bytes) !== $body['data']) return $this->invalid();
         }
         $userId = $request->user()->getAuthIdentifier();
+        if ($operation === 'open' && ($proof = DeviceVault::proof($request))) $body['proof'] = $proof;
         $result = $broker->request(['op' => $operation, 'owner' => SerialConsoleBroker::owner($request, $userId)] + $body);
         if ($operation === 'open' || $operation === 'close') {
             $lease = $result['session'] ?? $body['session'] ?? null;

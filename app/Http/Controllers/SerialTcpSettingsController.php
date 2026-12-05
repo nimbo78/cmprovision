@@ -42,12 +42,29 @@ class SerialTcpSettingsController extends Controller
 
     public function save(Request $request, SerialTcpControl $control, SerialConsoleBinding $binding)
     {
-        $validator = Validator::make($request->post(), [
+        $input = $request->post();
+        $portsOnly = false;
+        if (isset($input['action'])) {
+            $status = $binding->status();
+            if (!$status['ok']) {
+                return redirect()->route('serial-console.remote-access')->withErrors(['console' => $status['error']]);
+            }
+            if (($input['revision'] ?? null) !== $status['result']['revision']) {
+                return redirect()->route('serial-console.remote-access')->withErrors(['console' => 'Console settings changed. Reload the page before saving.']);
+            }
+            $portsOnly = $status['result']['config'] && in_array($input['action'], ['save-port', 'remove-port'], true);
+            try {
+                $input = $this->editorForm($request, $status['result']);
+            } catch (\InvalidArgumentException $error) {
+                return redirect()->route('serial-console.remote-access')->withErrors(['console' => $error->getMessage()]);
+            }
+        }
+        $validator = Validator::make($input, [
             'revision' => 'required|regex:/\A[a-f0-9]{64}\z/',
             'enabled' => 'sometimes|boolean',
             'bind' => ['required', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\|[0-9.]{7,15}\z/'],
             'inherited' => 'sometimes|boolean',
-            'clients' => 'required|string|max:640',
+            'clients' => 'required|string|max:2048',
             'ports' => 'required|list|min:1|max:16',
             'ports.*' => 'required|array:adapter,port,baud,frame,protocol,idle_timeout_minutes,keys,password,keep_password',
             'ports.*.adapter' => 'required|string|max:263',
@@ -88,9 +105,13 @@ class SerialTcpSettingsController extends Controller
             }
             $ports[] = $endpoint;
         }
-        $clients = preg_split('/[\s,]+/', trim($form['clients']), -1, PREG_SPLIT_NO_EMPTY);
-        if (count($clients) > 32 || collect($clients)->contains(fn ($client) => !filter_var($client, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))) {
-            return redirect()->route('serial-console.remote-access')->withErrors(['clients' => 'Enter up to 32 individual IPv4 addresses.']);
+        if ($portsOnly) {
+            return $this->apply($request, $control, ['action' => 'save-ports', 'revision' => $form['revision'], 'ports' => $ports]);
+        }
+        $clientText = preg_replace('/[ \t]*-[ \t]*/', '-', $form['clients']);
+        $clients = preg_split('/[\s,]+/', $clientText, -1, PREG_SPLIT_NO_EMPTY);
+        if (!$clients || count($clients) > 32) {
+            return redirect()->route('serial-console.remote-access')->withErrors(['clients' => 'Enter 1–32 client IPv4 addresses, CIDR prefixes or ranges.']);
         }
         return $this->apply($request, $control, [
             'action' => 'save', 'revision' => $form['revision'], 'enabled' => (bool) ($form['enabled'] ?? false),
@@ -102,6 +123,43 @@ class SerialTcpSettingsController extends Controller
     {
         $form = $request->validate(['revision' => 'required|regex:/\A[a-f0-9]{64}\z/']);
         return $this->apply($request, $control, ['action' => 'disable'] + $form);
+    }
+
+    private function editorForm(Request $request, array $state): array
+    {
+        $action = $request->input('action');
+        if (!in_array($action, ['save-network', 'save-port', 'remove-port'], true)) {
+            throw new \InvalidArgumentException('Unknown settings action.');
+        }
+        $config = $state['config'];
+        $network = $request->only(['bind', 'clients', 'enabled', 'inherited']);
+        if ($config && $action !== 'save-network') {
+            $network = ['bind' => $config['interface'].'|'.$config['address'], 'clients' => implode(', ', $config['clients'])];
+        }
+        $ports = array_map(fn (array $port) => [
+            'adapter' => $port['adapter'], 'port' => $port['port'], 'baud' => $port['baud'], 'frame' => $port['frame'],
+            'protocol' => $port['protocol'] ?? 'raw', 'idle_timeout_minutes' => $port['idle_timeout_minutes'] ?? 30,
+            'keys' => implode("\n", $port['ssh_keys'] ?? []), 'keep_password' => $port['has_password'] ?? false,
+        ], $config['ports'] ?? []);
+        if ($action !== 'save-network') {
+            $original = $request->input('saved_adapter') ?? '';
+            $index = $original === '' ? count($ports) : array_search($original, array_column($ports, 'adapter'), true);
+            if ($index === false || ($action === 'remove-port' && ($original === '' || count($ports) < 2))) {
+                throw new \InvalidArgumentException('Select a configured port. To stop the last port, disable network access.');
+            }
+            if ($action === 'remove-port') {
+                unset($ports[$index]);
+            } else {
+                $port = $request->only(['adapter', 'port', 'baud', 'frame', 'protocol', 'idle_timeout_minutes', 'keys', 'password', 'keep_password']);
+                if (($port['protocol'] ?? null) !== 'ssh') {
+                    unset($port['keys'], $port['password'], $port['keep_password']);
+                } elseif (($port['adapter'] ?? null) !== $original || ($port['password'] ?? '') !== '') {
+                    unset($port['keep_password']);
+                }
+                $ports[$index] = $port;
+            }
+        }
+        return ['revision' => $state['revision'], 'ports' => array_values($ports)] + $network;
     }
 
     private function apply(Request $request, SerialTcpControl $control, #[\SensitiveParameter] array $input)

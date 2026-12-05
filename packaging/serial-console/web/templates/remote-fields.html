@@ -1,0 +1,13 @@
+<label class="sc-field">Management address
+    {% set address_field = 'bind' %}{% set required_address = true %}{% set allow_unavailable = true %}
+    {% include 'addresses.html' %}
+</label>
+<label class="sc-field">Allowed client IPv4 addresses
+    <textarea class="cmp-field" name="clients" rows="3" maxlength="2048" spellcheck="false"
+              placeholder="192.0.2.10" required>{{ network.config.clients|join(', ') if network.config else '' }}</textarea>
+    <span class="sc-help">Enter up to 32 addresses, CIDR prefixes (192.0.2.0/24) or ranges (192.0.2.40-192.0.2.49), separated by commas or new lines.</span>
+</label>
+<label class="sc-remote-toggle">
+    <input type="checkbox" name="enabled" value="1" {% if network.active or network.enabled %}checked{% endif %}>
+    Enable access and start at boot
+</label>

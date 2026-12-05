@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import shutil
@@ -12,7 +13,7 @@ import tempfile
 import uuid
 
 from backup_archive import RESERVE, create, verify_stream
-from backup_policy import APP, read, safe_open, validate_payloads
+from backup_policy import APP, VAULT_FILE, read, safe_open, validate_payloads
 from backup_restore import file_group, json_member, parent_fd, write_file, restore_backup_configuration
 from backup_system import LinuxBackupSystem, RUNTIME_TABLES
 from backup_worker import Worker
@@ -20,7 +21,64 @@ from update_manifest import UpdateError, canonical_bytes, is_minisign_public_key
 from update_system import BOOT_SERVICES, parse_plan
 
 
+VAULT_UNITS = ('cmprovision-device-vault.socket', 'cmprovision-device-vault.service',
+               'cmprovision-switch-inventory.timer')
+INVENTORY_JOB = 'cmprovision-switch-inventory.service'
+
+
 class LinuxRestoreSystem(LinuxBackupSystem):
+    def capture_services(self):
+        vault = self.platform.service_states(VAULT_UNITS)
+        if (vault.get('cmprovision-device-vault.socket', {}).get('active')
+                and vault.get('cmprovision-device-vault.service', {}).get('enabled', '').startswith('masked')):
+            raise UpdateError('Stop cmprovision-device-vault.socket before restoring while its service is masked.')
+        # Retain this distinction across a process/power loss in dpkg.
+        return {**super().capture_services(), **{unit: vault.get(unit, {'enabled': 'absent', 'active': False})
+                                                 for unit in VAULT_UNITS}}
+
+    def quiesce_restore(self, services):
+        for unit in VAULT_UNITS:
+            if services.get(unit, {}).get('enabled') == 'absent':
+                # Mask before unpack, even if the package introducing the socket is still to be installed.
+                self.command(['/usr/bin/systemctl', 'mask', '--runtime', unit])
+        super().quiesce_restore({unit: state for unit, state in services.items() if state['enabled'] != 'absent'})
+        # Stopping the timer does not wait for an already running Artisan process to release SQLite.
+        if (self.root/'usr/lib/systemd/system'/INVENTORY_JOB).is_file():
+            self.command(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
+
+    def resume(self, services, *, boot=True):
+        # systemd refuses to listen while the socket's backing service is masked,
+        # and a running vault requires its socket to be listening first.
+        daemon = 'cmprovision-device-vault.service'
+        if (daemon in services and not services[daemon]['enabled'].startswith('masked')
+                and (self.root/'usr/lib/systemd/system'/daemon).is_file()):
+            self.command(['/usr/bin/systemctl', 'unmask', '--runtime', daemon])
+        others = {name: state for name, state in services.items() if name not in VAULT_UNITS}
+        installed = {}
+        for unit in VAULT_UNITS:
+            if unit not in services:
+                continue
+            state = services[unit]
+            if (self.root/'usr/lib/systemd/system'/unit).is_file():
+                if state['enabled'] == 'absent':
+                    activated = unit.endswith(('.socket', '.timer'))
+                    state = {'enabled': 'enabled' if activated else 'static', 'active': activated}
+                self.platform.resume({unit: state})
+                installed[unit] = state
+            elif not state['enabled'].startswith('masked'):
+                self.command(['/usr/bin/systemctl', 'unmask', '--runtime', unit])
+        if boot:
+            super().resume(others)
+        else:
+            self.platform.resume(others, boot=False)
+        return {**others, **installed}
+
+    def _stop_package_services(self, services):
+        for unit in services:
+            if unit in VAULT_UNITS and not (self.root/'usr/lib/systemd/system'/unit).is_file():
+                continue
+            self.command(['/usr/bin/systemctl', 'stop', unit])
+
     def validate_restore_payloads(self, archive, plan=None):
         from stand_time import managed_chrony
         if plan and managed_chrony(self.root):
@@ -223,21 +281,38 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if (self.root/'usr/sbin/cmprovision-stand-ntp').is_file():
             self.command(['/usr/sbin/cmprovision-stand-ntp', 'suspend-locked'])
         self.quiesce_restore(pending['services'])
+        self._remove('var/lib/cmprovision-device-vault/station-binding')
         self.command(['/usr/sbin/cmprovision-first-admin', 'close'])
         if paths:
             if self.package_plan(paths, archive) != installation: raise UpdateError('The package restore plan changed before installation.')
             self.command(['/usr/bin/dpkg', '--force-confold', '--unpack', *paths], timeout=600)
-            for name in pending['services']: self.command(['/usr/bin/systemctl', 'stop', name])
+            self._stop_package_services(pending['services'])
         self._application(stage, archive)
         if paths:
             # postinst must see the matching snapshot schema, including during downgrade/recovery.
             self.command(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '-o', 'Dpkg::Options::=--force-confold', '--fix-broken', 'install',
                 *(item['package']+'='+item['version'] for item in installation)], timeout=1800)
-            for name in pending['services']: self.command(['/usr/bin/systemctl', 'stop', name])
+            self._stop_package_services(pending['services'])
+            self._remove('var/lib/cmprovision-device-vault/station-binding')
         for name in plan['remove']:
             if name not in ('etc/localtime', 'etc/timezone'): self._remove(name)
         for name in plan['system']:
             if name in ('etc/localtime', 'etc/timezone'): continue
+            if name == VAULT_FILE:
+                # Restore only ciphertext. Prior authorizations never travel with it.
+                data = read(stage, 'system/'+name, 2 * 1024**2)
+                try:
+                    envelope = json.loads(data)
+                    if set(envelope) != {'version', 'salt', 'wrapped', 'catalog'} or envelope['version'] != 1:
+                        raise ValueError
+                    service_user = pwd.getpwnam('cmprov-vault')
+                except (KeyError, TypeError, ValueError):
+                    raise UpdateError('Unsupported switch vault or missing vault service account.') from None
+                with parent_fd(self.root, name) as (parent, _):
+                    os.fchmod(parent, 0o700)
+                    os.fchown(parent, service_user.pw_uid, service_user.pw_gid)
+                write_file(self.root, name, data, 0o600, service_user.pw_uid, service_user.pw_gid)
+                continue
             with safe_open(stage, 'system/'+name) as source:
                 mode = 0o440 if name.startswith('etc/sudoers') else 0o600
                 if name in ('etc/default/cmprovision-fpms.json', 'etc/default/cmprovision-wallboard.json',
@@ -330,12 +405,12 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         pending = self.store.configuration()['pending']
         services = pending['services']
         if plan['restore_role']:
-            saved = json_member(archive, 'system/service-state.json')
+            saved = {unit: state for unit, state in json_member(archive, 'system/service-state.json').items() if unit not in VAULT_UNITS}
             for name, state in saved.items():
                 if name not in services or type(state) is not dict or set(state) != {'active', 'enabled'} or type(state['active']) is not bool or state['enabled'] not in ('enabled', 'enabled-runtime', 'disabled', 'static', 'indirect', 'masked', 'masked-runtime'):
                     raise UpdateError('The saved station service role is incompatible with installed services.')
             services = dict(services, **saved)
-        self.platform.resume(services, boot=False)
+        services = self.resume(services, boot=False)
         self.platform.health({'version': archive.manifest['version'], 'component': 'application'}, services)
         self.platform.utility_health(self.context()['utility_selector'])
         self.resume({key: state for key, state in services.items() if key in BOOT_SERVICES})

@@ -1,5 +1,5 @@
-<section class="cmp-card sc-remote-card">
-    <h2>Management address</h2>
+<section{% if not in_editor %} class="cmp-card sc-remote-card"{% endif %} aria-labelledby="sc-binding-title">
+    <h2 id="sc-binding-title"{% if in_editor %} class="sr-only"{% endif %}>Management address</h2>
     <form method="post" action="{{ url_for('remote') }}" class="sc-field">
         <input type="hidden" name="csrf" value="{{ session.csrf }}">
         <input type="hidden" name="revision" value="{{ network.revision }}">

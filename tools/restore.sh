@@ -57,6 +57,9 @@ stop_readers()
 {
     systemctl stop nginx 'php*-fpm' cmprovision-queue cmprovision-queue-images cmprovision-dnsmasq cmprovision-rpiboot cmprovision-usb-diagnostics 2>/dev/null || true
     systemctl stop cmprovision-wallboard cmprovision-wallboard-display cmprovision-fpms cmprovision-fpms-data cmprovision-wallboard-data 2>/dev/null || true
+    for unit in cmprovision-switch-inventory.timer cmprovision-switch-inventory.service cmprovision-device-vault.socket cmprovision-device-vault.service; do
+        if [ -f "/usr/lib/systemd/system/$unit" ]; then systemctl stop "$unit"; fi
+    done
 }
 
 network_guard
@@ -86,6 +89,15 @@ if [ -x /usr/sbin/cmprovision-stand-ntp ]; then
     fi
     /usr/sbin/cmprovision-stand-ntp suspend-locked
 fi
+# Keep the local activation policy across the package reinstall, including a disabled timer.
+# The oneshot is drained but never replayed; its timer handles the next inventory.
+SWITCH_ACTIVE=
+SWITCH_ABSENT=
+for unit in cmprovision-device-vault.socket cmprovision-device-vault.service cmprovision-switch-inventory.timer; do
+    if [ ! -f "/usr/lib/systemd/system/$unit" ]; then SWITCH_ABSENT="$SWITCH_ABSENT $unit"
+    elif systemctl is-active --quiet "$unit"; then SWITCH_ACTIVE="$SWITCH_ACTIVE $unit"
+    fi
+done
 stop_readers
 
 # A restored empty database must never reopen first registration.
@@ -119,6 +131,8 @@ else
     tar xzf "$SRC/app.tar.gz" -C /
 fi
 if [ -f "$SRC/database.sqlite" ]; then
+    # Enrolment approvals belong to the previous switch registry. Keep the encrypted accounts.
+    rm -f /var/lib/cmprovision-device-vault/station-binding
     # a journal left from the replaced database would be rolled into the restored one
     rm -f "$APP/database/database.sqlite-journal" "$APP/database/database.sqlite-wal" "$APP/database/database.sqlite-shm"
     install -o www-data -g www-data -m 600 "$SRC/database.sqlite" "$APP/database/database.sqlite"
@@ -183,5 +197,15 @@ systemctl restart cmprovision-queue-images 2>/dev/null || true
 systemctl restart cmprovision-wallboard 2>/dev/null || true
 systemctl restart cmprovision-fpms 2>/dev/null || true
 systemctl restart cmprovision-usb-diagnostics 2>/dev/null || true
+for unit in $SWITCH_ABSENT; do
+    if [ -f "/usr/lib/systemd/system/$unit" ]; then
+        case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
+            enabled|enabled-runtime) SWITCH_ACTIVE="$SWITCH_ACTIVE $unit" ;;
+        esac
+    fi
+done
+for unit in $SWITCH_ACTIVE; do
+    if [ -f "/usr/lib/systemd/system/$unit" ]; then systemctl start "$unit"; fi
+done
 systemctl is-active nginx cmprovision-dnsmasq cmprovision-queue cmprovision-queue-images cmprovision-rpiboot | tr '\n' ' '; echo
 echo "restored from $SRC; installed package: $(dpkg-query -W -f='${Version}' cmprovision4)"

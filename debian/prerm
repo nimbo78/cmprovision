@@ -107,6 +107,11 @@ if [ "$1" = "remove" ] || { [ "$1" = "upgrade" ] && [ -n "${2:-}" ] && dpkg --co
     deb-systemd-invoke stop cmprovision-serial-tcp.service >/dev/null || true
 fi
 
+# The old postinst cannot stop a removed service holding an unlocked key.
+if [ "$1" = "remove" ] || { [ "$1" = "upgrade" ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "2.30.22~"; }; then
+    deb-systemd-invoke stop cmprovision-switch-inventory.timer cmprovision-device-vault.socket cmprovision-device-vault.service >/dev/null || true
+fi
+
 #DEBHELPER#
 
 exit 0
