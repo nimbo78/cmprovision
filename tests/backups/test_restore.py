@@ -359,6 +359,24 @@ class RestoreTest(unittest.TestCase):
         self.assertFalse(target.status()['targets'][0]['approved'])
         self.assertEqual(target.path.stat().st_mode & 0o777, 0o600)
 
+    def test_full_restore_waits_for_the_inventory_reader_after_pausing_the_timer(self):
+        from unittest.mock import Mock, patch
+        from backup_restore_system import INVENTORY_JOB, LinuxRestoreSystem
+        from backup_system import LinuxBackupSystem
+        system = object.__new__(LinuxRestoreSystem)
+        system.root = self.root
+        unit = self.root/'usr/lib/systemd/system'/INVENTORY_JOB
+        unit.parent.mkdir(parents=True)
+        unit.touch()
+        calls = Mock()
+        system.command = calls.command
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'enabled', 'active': True}}
+        with patch.object(LinuxBackupSystem, 'quiesce_restore', calls.pause):
+            system.quiesce_restore(states)
+        self.assertEqual([call[0] for call in calls.mock_calls], ['pause', 'command'])
+        calls.pause.assert_called_once_with(states)
+        calls.command.assert_called_once_with(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
+
     def test_vault_socket_mask_and_inactive_service_survive_restore(self):
         from unittest.mock import Mock, patch
         from backup_restore_system import LinuxRestoreSystem, VAULT_UNITS
@@ -369,7 +387,8 @@ class RestoreTest(unittest.TestCase):
         units.mkdir(parents=True)
         for unit in VAULT_UNITS:
             (units/unit).touch()
-        states = {VAULT_UNITS[1]: {'enabled': 'static', 'active': False},
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'disabled', 'active': False},
+                  VAULT_UNITS[1]: {'enabled': 'static', 'active': False},
                   VAULT_UNITS[0]: {'enabled': 'masked', 'active': False}}
         with patch.object(LinuxBackupSystem, 'resume'):
             system.resume(states)
@@ -386,7 +405,8 @@ class RestoreTest(unittest.TestCase):
         system.command = Mock()
         system.context = lambda: {'utility_selector': 'bundled-modern'}
         system.admission_lock = nullcontext
-        states = {VAULT_UNITS[1]: {'enabled': 'static', 'active': True},
+        states = {'cmprovision-switch-inventory.timer': {'enabled': 'enabled', 'active': True},
+                  VAULT_UNITS[1]: {'enabled': 'static', 'active': True},
                   VAULT_UNITS[0]: {'enabled': 'enabled', 'active': True}}
         system.store.configuration.return_value = {'pending': {'services': states}}
         units = self.root/'usr/lib/systemd/system'

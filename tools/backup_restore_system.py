@@ -21,7 +21,9 @@ from update_manifest import UpdateError, canonical_bytes, is_minisign_public_key
 from update_system import BOOT_SERVICES, parse_plan
 
 
-VAULT_UNITS = ('cmprovision-device-vault.socket', 'cmprovision-device-vault.service')
+VAULT_UNITS = ('cmprovision-device-vault.socket', 'cmprovision-device-vault.service',
+               'cmprovision-switch-inventory.timer')
+INVENTORY_JOB = 'cmprovision-switch-inventory.service'
 
 
 class LinuxRestoreSystem(LinuxBackupSystem):
@@ -37,6 +39,9 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                 # Mask before unpack, even if the package introducing the socket is still to be installed.
                 self.command(['/usr/bin/systemctl', 'mask', '--runtime', unit])
         super().quiesce_restore({unit: state for unit, state in services.items() if state['enabled'] != 'absent'})
+        # Stopping the timer does not wait for an already running Artisan process to release SQLite.
+        if (self.root/'usr/lib/systemd/system'/INVENTORY_JOB).is_file():
+            self.command(['/usr/bin/systemctl', 'stop', INVENTORY_JOB])
 
     def resume(self, services, *, boot=True):
         # A previously running service requires its socket to be unmasked first.
@@ -48,7 +53,8 @@ class LinuxRestoreSystem(LinuxBackupSystem):
             state = services[unit]
             if (self.root/'usr/lib/systemd/system'/unit).is_file():
                 if state['enabled'] == 'absent':
-                    state = {'enabled': 'enabled', 'active': True} if unit.endswith('.socket') else {'enabled': 'static', 'active': False}
+                    activated = unit.endswith(('.socket', '.timer'))
+                    state = {'enabled': 'enabled' if activated else 'static', 'active': activated}
                 self.platform.resume({unit: state})
                 installed[unit] = state
             elif not state['enabled'].startswith('masked'):
