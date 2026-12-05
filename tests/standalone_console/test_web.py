@@ -39,6 +39,7 @@ class FirstAccessTest(unittest.TestCase):
         self.messages.append(data)
         if data["op"] == "ports":
             return {"ok": True, "ports": [{"id": "by-id/huawei", "generation": "1", "wake_scope": "fake",
+                                           "aliases": ["by-id/huawei", "by-path/rack"],
                                            "hostname": "test-switch", "device_serial": "4E23TEST8387",
                                            "seen_at": "2026-12-01T10:00:00+00:00"}]}
         return {"ok": True, "session": "lease"}
@@ -127,6 +128,18 @@ class FirstAccessTest(unittest.TestCase):
         self.assertEqual(("by-id/offline", ["ssh-ed25519 test-key"], True, 17),
                          (ssh["adapter"], ssh["ssh_keys"], ssh["keep_password"], ssh["idle_timeout_minutes"]))
         self.assertEqual(7712, raw["port"])
+
+    def test_listener_saved_by_path_uses_the_attached_cable_only_once(self):
+        self.register()
+        self.status["config"] = {**self.address, "clients": ["192.0.2.10"], "ports": [
+            {"adapter": "by-path/rack", "port": 7711, "baud": 9600, "frame": "8n1"},
+        ]}
+        body = self.get("/console/remote-access").get_data(as_text=True)
+        self.assertIn("<strong>test-switch</strong>", body)
+        self.assertNotIn("Disconnected", body)
+        self.assertIn('<option value="by-path/rack">test-switch · by-path/rack</option>', body)
+        self.assertNotIn('<option value="by-id/huawei">', body)
+        self.assertIn("Connect an unassigned USB cable to add a port.", body)
 
     def test_editing_one_port_keeps_global_settings_and_rejects_an_obsolete_revision(self):
         self.register()

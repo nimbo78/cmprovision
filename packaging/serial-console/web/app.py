@@ -242,9 +242,15 @@ def create_app(database=None, broker=broker_request, control=control_request):
                 problem = "Choose a valid interface, adapter and port."
         network = status.get("result")
         ports = ((network or {}).get("config") or {}).get("ports", [])
-        attached = {cable["id"]: cable for cable in inventory().get("ports", [])}
         assigned = {port["adapter"] for port in ports}
-        candidates = [cable for key, cable in attached.items() if key not in assigned]
+        attached = {}
+        candidates = []
+        for cable in inventory().get("ports", []):
+            aliases = cable.get("aliases", [cable["id"]])
+            for alias in aliases:
+                attached[alias] = {**cable, "id": alias}
+            if assigned.isdisjoint(aliases):
+                candidates.append(cable)
         number = 17701
         used = {port["port"] for port in ports}
         while number in used:

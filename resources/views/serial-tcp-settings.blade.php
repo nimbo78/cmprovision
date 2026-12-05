@@ -22,16 +22,24 @@
                 $selected = $pair ? $pair['interface'].'|'.$pair['address'] : null;
                 $knownBinding = $bindings->contains(fn ($item) => $item['interface'].'|'.$item['address'] === $selected);
                 $ports = array_map(fn ($entry) => $entry + ['protocol' => 'raw'], $saved['ports'] ?? []);
+                $assigned = array_column($ports, 'adapter');
                 $attached = [];
+                $candidates = [];
                 foreach ($adapters as $cable) {
                     $id = $cable['id'];
                     $label = ($cable['label'] ?? '') ?: ($cable['hostname'] ?? '');
-                    $location = !empty($cable['usb']) ? 'USB '.$cable['usb'].(!empty($cable['driver']) ? ' · '.$cable['driver'] : '') : $id;
-                    $name = $label ?: $location;
-                    $detail = $label ? $location : ($location !== $id ? $id : '');
-                    $attached[$id] = ['name' => $name, 'detail' => $detail, 'choice' => $name.($detail ? ' · '.$detail : '')];
+                    $usbLocation = !empty($cable['usb']) ? 'USB '.$cable['usb'].(!empty($cable['driver']) ? ' · '.$cable['driver'] : '') : '';
+                    $aliases = $cable['aliases'] ?? [$id];
+                    foreach ($aliases as $alias) {
+                        $location = $usbLocation ?: $alias;
+                        $name = $label ?: $location;
+                        $detail = $label ? $location : ($location !== $alias ? $alias : '');
+                        $attached[$alias] = ['name' => $name, 'detail' => $detail, 'choice' => $name.($detail ? ' · '.$detail : '')];
+                    }
+                    if (!array_intersect($assigned, $aliases)) {
+                        $candidates[$id] = $attached[$id];
+                    }
                 }
-                $candidates = array_diff_key($attached, array_flip(array_column($ports, 'adapter')));
                 $needAddress = !$pair && $bindings->isEmpty();
                 $addUnavailable = match (true) {
                     count($ports) >= 16 => 'The limit is 16 console ports.',

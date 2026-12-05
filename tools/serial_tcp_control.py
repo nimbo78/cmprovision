@@ -146,7 +146,7 @@ def status():
             "ssh_fingerprint": fingerprint, "binding": binding_info}
 
 
-def effective_config(document, raw, timeouts=""):
+def effective_config(document, raw, timeouts="", *, ports_only=False):
     if not isinstance(document, dict) or not isinstance(document.get("ports"), list) or len(document["ports"]) > 16:
         raise ValueError("Configure up to 16 USB consoles.")
     try:
@@ -154,7 +154,8 @@ def effective_config(document, raw, timeouts=""):
     except (ValueError, TypeError, KeyError):
         existing = ()
     old_ports = {entry.adapter: entry for entry in existing}
-    current_ids = {name for device in tcp.cli.inventory() for name in (device.by_id, device.by_path) if name}
+    connected = tcp.connected_lines()
+    current_ids = {name for device in connected for name in device.aliases}
     known_ids = old_ports.keys() | current_ids
     for endpoint in document["ports"]:
         if not isinstance(endpoint, dict) or "password_hash" in endpoint:
@@ -180,6 +181,10 @@ def effective_config(document, raw, timeouts=""):
         elif keep or password:
             raise ValueError("Passwords apply only to SSH consoles.")
     config = tcp.parse_config(document)
+    # A scoped removal can repair multiple old collisions one listener at a time.
+    removing_only = ports_only and set(config.ports) < set(existing)
+    if not removing_only:
+        config.check_connected_ports(connected)
     for entry in config.ports:
         if entry.protocol == "ssh":
             tcp.ssh_module().public_keys(entry.ssh_keys)
@@ -249,7 +254,7 @@ def change(enabled, document, raw, previous, timeouts=""):
     was_running = previous[0] == "active"
     current, next_timeouts = raw, timeouts
     if document is not None:
-        config = effective_config(document, raw, timeouts)
+        config = effective_config(document, raw, timeouts, ports_only=preserve_state)
         if enabled or (preserve_state and was_running):
             tcp.check_management(config)
         ensure_host_key(config)

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\NetworkStatus;
+use App\Services\SerialConsoleBroker;
 use App\Services\SerialTcpControl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -178,6 +179,23 @@ class SerialTcpSettingsTest extends TestCase
         $this->post('/console/remote-access', ['action' => 'save-network', 'revision' => $revision,
             'bind' => 'wlan1|192.0.2.20', 'clients' => '192.0.2.12'])
             ->assertRedirect()->assertSessionHas('status')->assertSessionHasNoErrors();
+    }
+
+    public function test_listener_saved_by_path_uses_the_attached_cable_only_once(): void
+    {
+        $this->partialMock(SerialConsoleBroker::class)->shouldReceive('request')->with(['op' => 'ports'])->andReturn(['ok' => true, 'ports' => [[
+            'id' => 'by-id/huawei', 'aliases' => ['by-id/huawei', 'by-path/rack'], 'hostname' => 'test-switch',
+        ]]]);
+        $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()->with(['action' => 'status'])->andReturn([
+            'ok' => true, 'result' => ['active' => true, 'enabled' => false, 'revision' => str_repeat('a', 64), 'addresses' => [],
+                'ssh_fingerprint' => null, 'config' => ['address' => '192.0.2.20', 'interface' => 'wlan1',
+                    'clients' => ['192.0.2.10'], 'ports' => [['adapter' => 'by-path/rack', 'port' => 7711, 'baud' => 9600,
+                        'frame' => '8n1']]]],
+        ]);
+        $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
+            ->get('/console/remote-access')->assertOk()->assertSee('<strong>test-switch</strong>', false)
+            ->assertDontSee('Disconnected')->assertSee('<option value="by-path/rack">test-switch · by-path/rack</option>', false)
+            ->assertDontSee('<option value="by-id/huawei">', false)->assertSee('Connect an unassigned USB cable to add a port.');
     }
 
     public function test_existing_port_edits_and_removals_submit_only_port_mappings(): void

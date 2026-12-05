@@ -1,9 +1,7 @@
 #!/usr/bin/python3 -I
 """Socket-activated local UART broker for authenticated cmprovision requests."""
 import base64
-from collections import Counter
 from contextlib import contextmanager, suppress
-from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -666,8 +664,7 @@ class Broker:
     def __init__(self, inventory=cli.inventory, claim=claim_port, busy=port_busy):
         self.read_inventory, self.claim, self.busy = inventory, claim, busy
         self.wake_scope = wake_scope_for_install()
-        self.ambiguous = set()
-        self.identity_lock = threading.Lock()
+        self.remote_ids = cli.RemoteInventory(write_markers=True)
         self.lock = threading.RLock()
         self.leases = {}
         self.revoked = {}
@@ -676,24 +673,7 @@ class Broker:
         self.observed_lock = threading.Lock()
 
     def inventory(self):
-        lines = self.read_inventory()
-        counts = Counter((line.serial, line.interface) for line in lines if line.serial)
-        result = []
-        with self.identity_lock:
-            for line in lines:
-                if line.serial:
-                    identity = (line.serial, line.interface)
-                    marker = "duplicate-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-                    if counts[identity] > 1:
-                        self.ambiguous.add(identity)
-                        if not (cli.CACHE / marker).is_file():
-                            with suppress(OSError, cli.Unavailable):
-                                cli.write_cache_entry(cli.CACHE, marker, True)
-                    # Once two cables claimed this serial, neither may inherit its saved consent.
-                    if identity in self.ambiguous or (cli.CACHE / marker).is_file():
-                        line = replace(line, by_id=None)
-                result.append(line)
-        return result
+        return self.remote_ids.resolve(self.read_inventory())
 
     @staticmethod
     def hint_key(line):
@@ -742,8 +722,8 @@ class Broker:
         lines = self.inventory()
         ports = []
         for line in lines:
-            port = line.by_id or line.by_path
-            if not port:
+            aliases = line.aliases
+            if not aliases:
                 continue
             gen = generation(line)
             occupied = False
@@ -755,9 +735,9 @@ class Broker:
                         occupied |= not lease.released.is_set()
             with self.observed_lock:
                 host, seen, device_serial = self.observed.get(gen, (None, None, None))[:3]
-            ports.append(dict(id=port, generation=gen, wake_scope=self.wake_scope if line.by_id else gen, usb=Path(line.usb_path).name,
-                              driver=line.driver, busy=occupied or self.busy(line), hostname=host, seen_at=seen,
-                              device_serial=device_serial))
+            ports.append(dict(id=aliases[0], aliases=aliases, generation=gen, wake_scope=self.wake_scope if line.by_id else gen,
+                              usb=Path(line.usb_path).name, driver=line.driver, busy=occupied or self.busy(line),
+                              hostname=host, seen_at=seen, device_serial=device_serial))
         return {"ports": ports}
 
     def open(self, owner, body):

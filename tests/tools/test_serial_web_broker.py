@@ -86,6 +86,7 @@ class BrokerTest(unittest.TestCase):
     def test_passive_inventory_stale_selection_and_cli_lock(self):
         port, = self.request("ports")["ports"]
         self.assertEqual((port["id"], self.claims), (self.line.by_id, 0))
+        self.assertEqual(port.get("aliases"), [self.line.by_id, self.line.by_path])
         self.assertEqual(self.open(generation="0" * 64)["error"], "unavailable")
         self.assertEqual(self.open(port="/dev/null")["error"], "unavailable")
         with web.cli.operator_lock(self.line, self.attr):
@@ -305,11 +306,15 @@ class BrokerTest(unittest.TestCase):
     def test_a_known_duplicate_usb_serial_cannot_recover_the_other_cables_wake_identity(self):
         other = replace(self.line, by_path="by-path/other", usb_path="/sys/devices/usb1/1-3", generation="5")
         self.ports.append(other)
-        self.assertEqual([p["id"] for p in self.request("ports")["ports"]], [self.line.by_path, other.by_path])
+        ports = self.request("ports")["ports"]
+        self.assertEqual([p["id"] for p in ports], [self.line.by_path, other.by_path])
+        self.assertEqual([p.get("aliases") for p in ports], [[self.line.by_path], [other.by_path]])
         self.ports[:] = [other]
         self.server = web.Broker(inventory=lambda: self.ports, claim=self.server.claim, busy=lambda _: False)
         self.addCleanup(self.server.shutdown)
-        self.assertEqual(self.request("ports")["ports"][0]["id"], other.by_path)
+        remaining, = self.request("ports")["ports"]
+        self.assertEqual(remaining["id"], other.by_path)
+        self.assertEqual(remaining.get("aliases"), [other.by_path])
         self.assertFalse(self.open(port=self.line.by_id, wake=True)["ok"])
 
     def test_noise_rescan_displays_winning_sample_and_remembers_frame_without_arming_a_transfer(self):

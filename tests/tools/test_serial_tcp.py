@@ -58,6 +58,34 @@ class ConfigurationTest(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 tcp.parse_config(dict(self.document, ports=[entry, other]))
 
+    def test_check_rejects_an_attached_collision_but_start_keeps_the_other_listener(self):
+        first = self.document["ports"][0]
+        second = dict(first, port=7702, adapter="by-path/rack")
+        third = dict(first, port=7703, adapter="by-id/independent")
+        raw = json.dumps(dict(self.document, ports=[first, second, third]))
+        line = tcp.cli.Line(Path("/dev/ttyUSB0"), 0, "ftdi_sio", "1-2", "00", "FTDI", "1",
+                            first["adapter"], second["adapter"])
+        independent = tcp.cli.Line(Path("/dev/ttyUSB1"), 1, "ftdi_sio", "1-3", "00", "independent", "1",
+                                   third["adapter"], "by-path/other")
+        connected = []
+        with (patch.object(sys, "argv", ["serial_tcp.py", "--check"]),
+              patch.object(tcp, "read_root_text", return_value=raw), patch.object(tcp, "read_timeouts", return_value=""),
+              patch.object(tcp, "profile", return_value="station"), patch.object(tcp, "check_management"),
+              patch.object(tcp.logging, "basicConfig"), patch("builtins.print"),
+              patch.object(tcp.cli, "inventory", side_effect=lambda: list(connected))):
+            self.assertEqual(0, tcp.main())
+            connected.extend([line, independent])
+            with self.assertLogs(tcp.LOG, level="ERROR"):
+                self.assertEqual(1, tcp.main())
+            with (patch.object(sys, "argv", ["serial_tcp.py"]), patch.object(tcp.signal, "signal"),
+                  patch.object(tcp, "watch_binding") as serve):
+                self.assertEqual(0, tcp.main())
+                config = serve.call_args.args[0]
+            with (patch.object(tcp.cli, "operator_lock", return_value=nullcontext()),
+                  patch.object(tcp.cli, "claim", return_value=nullcontext(17)), patch.object(tcp.cli, "set_frame"),
+                  tcp.open_console(config.ports[2], assigned_adapters={port.adapter for port in config.ports}) as fd):
+                self.assertEqual(17, fd)
+
     def test_client_rules_match_exact_addresses_cidrs_and_inclusive_ranges(self):
         config = tcp.parse_config(dict(self.document, clients=[
             "192.0.2.0/24", "198.51.100.254-198.51.101.2", "203.0.113.11/32",
@@ -188,12 +216,11 @@ class RelayTest(unittest.TestCase):
                 yield lines[endpoint]
 
             threads = []
-            with (patch.object(tcp, "time", SimpleNamespace(monotonic=lambda: clock.now)),
-                  patch.object(tcp, "open_console", side_effect=open_console)):
+            with patch.object(tcp, "time", SimpleNamespace(monotonic=lambda: clock.now)):
                 try:
                     for endpoint, client, accepted, device in clients:
                         thread = threading.Thread(target=tcp.serve_client,
-                                                  args=(accepted, "test", endpoint, stop))
+                                                  args=(accepted, "test", endpoint, stop), kwargs={"open_port": open_console})
                         thread.start()
                         threads.append(thread)
                         client.sendall(b"ready")
@@ -241,14 +268,14 @@ class RelayTest(unittest.TestCase):
             data.extend(chunk)
         self.assertEqual(expected, data)
 
-    def sockets_and_ptys(self, stack):
+    def sockets_and_ptys(self, stack, adapters=("by-id/test-0", "by-id/test-1")):
         listeners = {}
         pairs = {}
-        for index in range(2):
+        for adapter in adapters:
             listener = stack.enter_context(socket.socket())
             listener.bind(("127.0.0.1", 0))
             listener.listen()
-            endpoint = tcp.Endpoint(listener.getsockname()[1], f"by-id/test-{index}", 9600, "8n1")
+            endpoint = tcp.Endpoint(listener.getsockname()[1], adapter, 9600, "8n1")
             master, slave = pty.openpty()
             tty.setraw(slave)
             os.set_blocking(slave, False)
@@ -257,6 +284,31 @@ class RelayTest(unittest.TestCase):
             stack.callback(lambda pair: os.close(pair[0]) if pair[0] is not None else None, pairs[endpoint])
             listeners[endpoint] = listener
         return listeners, pairs
+
+    def test_replug_cannot_open_one_uart_through_two_existing_listeners(self):
+        with ExitStack() as stack:
+            adapters = ("by-id/cable", "by-path/rack")
+            listeners, _ = self.sockets_and_ptys(stack, adapters)
+            config = tcp.Config("lo", "127.0.0.1", (tcp.binding.ClientRange.parse("127.0.0.2"),), tuple(listeners))
+            ready, stop = threading.Event(), threading.Event()
+            connected = []
+            stack.enter_context(patch.object(tcp, "check_management", return_value=None))
+            stack.enter_context(patch.object(tcp, "open_listener", side_effect=lambda cfg, port: listeners[port]))
+            stack.enter_context(patch.object(tcp, "notify_ready", side_effect=ready.set))
+            stack.enter_context(patch.object(tcp.cli, "inventory", side_effect=lambda: list(connected)))
+            stack.enter_context(patch.object(tcp.cli, "operator_lock", return_value=nullcontext()))
+            claim = stack.enter_context(patch.object(tcp.cli, "claim", side_effect=tcp.cli.Unavailable("test UART")))
+            server = threading.Thread(target=tcp.serve, args=(config, stop), daemon=True)
+            server.start()
+            try:
+                self.assertTrue(ready.wait(3))
+                connected.append(tcp.cli.Line(Path("/dev/ttyUSB0"), 0, "ftdi_sio", "1-2", "00", "FTDI", "1", *adapters))
+                for endpoint in config.ports:
+                    self.assertEqual(b"", self.tcp_client(endpoint).recv(1))
+                claim.assert_not_called()
+            finally:
+                stop.set()
+                server.join(4)
 
     def test_new_rescue_subnet_disconnects_only_matching_clients(self):
         with ExitStack() as stack:
@@ -267,7 +319,7 @@ class RelayTest(unittest.TestCase):
             stack.enter_context(patch.object(tcp, "check_management",
                                              side_effect=lambda _: IPv4Network("127.0.0.2/32") if changed.is_set() else None))
             stack.enter_context(patch.object(tcp, "open_listener", side_effect=lambda cfg, port: listeners[port]))
-            stack.enter_context(patch.object(tcp, "open_console", side_effect=lambda port: nullcontext(pairs[port][1])))
+            stack.enter_context(patch.object(tcp, "open_console", side_effect=lambda port, **_: nullcontext(pairs[port][1])))
             stack.enter_context(patch.object(tcp, "notify_ready", side_effect=ready.set))
             stack.enter_context(patch.object(tcp, "NETWORK_CHECK_SECONDS", 0.05))
             server = threading.Thread(target=tcp.serve, args=(config, stop), daemon=True)
@@ -300,7 +352,7 @@ class RelayTest(unittest.TestCase):
             finished = threading.Event()
 
             @contextmanager
-            def line(endpoint):
+            def line(endpoint, **_):
                 opened.append(endpoint)
                 try:
                     yield pairs[endpoint][1]

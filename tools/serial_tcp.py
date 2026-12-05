@@ -4,7 +4,7 @@ import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import fcntl
-from functools import cache
+from functools import cache, partial
 import hashlib
 import importlib.util
 from ipaddress import IPv4Address, IPv4Network
@@ -47,6 +47,7 @@ def sibling(name, filename):
 
 
 cli = sibling("cmprovision_serial_console_tcp", "serial-console.py")
+remote_ids = cli.RemoteInventory()
 binding = sibling("cmprovision_serial_binding", "serial_binding.py")
 BindingUnavailable = binding.BindingUnavailable
 
@@ -79,9 +80,22 @@ class Config:
             return False
         return any(rule.first <= address <= rule.last for rule in self.clients)
 
+    def check_connected_ports(self, lines):
+        adapters = {port.adapter for port in self.ports}
+        if any(has_multiple_listeners(line, adapters) for line in lines):
+            raise ValueError("Assign each USB serial line to only one TCP port.")
+
 
 def unicast(value):
     return binding.unicast(value, binding.STAND_AND_RESCUE if profile() == "station" else ())
+
+
+def has_multiple_listeners(line, adapters):
+    return len(adapters.intersection(line.aliases)) > 1
+
+
+def connected_lines():
+    return remote_ids.resolve(cli.inventory())
 
 
 def parse_config(data):
@@ -135,7 +149,8 @@ def parse_config(data):
         if (protocol == "ssh") != bool(keys or password):
             raise ValueError("SSH requires a password or public key. Raw TCP uses the IP allowlist.")
         ports.append(Endpoint(port, adapter, baud, frame, protocol, tuple(keys), password, idle_timeout))
-    if len({port.port for port in ports}) != len(ports) or len({port.adapter for port in ports}) != len(ports):
+    adapters = {port.adapter for port in ports}
+    if len({port.port for port in ports}) != len(ports) or len(adapters) != len(ports):
         raise ValueError("Each TCP port and USB identifier must be unique.")
     return Config(interface, address, clients, tuple(ports), blocked)
 
@@ -243,9 +258,12 @@ def open_listener(config, endpoint):
 
 
 @contextmanager
-def open_console(endpoint):
+def open_console(endpoint, *, assigned_adapters=frozenset()):
     def refresh():
-        return cli.select_line(cli.inventory(), endpoint.adapter)
+        line = cli.select_line(connected_lines(), endpoint.adapter)
+        if has_multiple_listeners(line, assigned_adapters):
+            raise cli.Unavailable("Multiple listeners refer to this USB serial line.")
+        return line
 
     line = refresh()
     with cli.operator_lock(line), cli.claim(line, refresh, writable=True) as fd:
@@ -320,10 +338,10 @@ def bridge(client, serial, stop, idle_seconds):
                     return
 
 
-def serve_client(client, peer, endpoint, stop):
+def serve_client(client, peer, endpoint, stop, *, open_port=open_console):
     with client:
         try:
-            with open_console(endpoint) as fd:
+            with open_port(endpoint) as fd:
                 LOG.info("TCP %d opened by %s", endpoint.port, peer)
                 bridge(client, fd, stop, endpoint.idle_timeout_minutes * 60)
         except cli.Busy:
@@ -363,8 +381,10 @@ def serve(config, stop):
     sessions = {}
     try:
         rescue_network = check_management(config)
+        open_port = partial(open_console, assigned_adapters={port.adapter for port in config.ports})
+        raw_handler = partial(serve_client, open_port=open_port)
         ssh_ports = [endpoint for endpoint in config.ports if endpoint.protocol == "ssh"]
-        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_console, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
+        handlers = ssh_module().handlers(ssh_ports, read_root_text, open_port, bridge, cli.Busy, cli.Unavailable) if ssh_ports else {}
         with ExitStack() as stack:
             listeners = {stack.enter_context(open_listener(config, port)): port for port in config.ports}
             LOG.info("Listening on %s via %s for %d USB consoles", config.address, config.interface, len(listeners))
@@ -394,7 +414,7 @@ def serve(config, stop):
                         if not config.allows_client(peer, check_management(config)):
                             client.close()
                             continue
-                        handler = handlers.get(endpoint, serve_client)
+                        handler = handlers.get(endpoint, raw_handler)
                         cancel = threading.Event()
                         thread = threading.Thread(target=handler, args=(client, peer, endpoint, cancel))
                         thread.start()
@@ -432,6 +452,7 @@ def main():
     try:
         config = parse_config(with_timeouts(read_root_text(CONFIG, 65536), read_timeouts()))
         if args.check:
+            config.check_connected_ports(connected_lines())
             check_management(config)
             print(f"{len(config.ports)} TCP consoles configured on {config.address} via {config.interface}")
             return 0

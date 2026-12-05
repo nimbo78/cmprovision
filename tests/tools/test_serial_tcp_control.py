@@ -1,11 +1,11 @@
 import copy
+import hashlib
 from contextlib import nullcontext
 import importlib.util
 import json
 from pathlib import Path
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -38,8 +38,9 @@ class SerialTcpControlTest(unittest.TestCase):
         self.enterContext(patch.object(control.tcp, "read_root_text", side_effect=read_fixture))
         self.enterContext(patch.object(control, "management_addresses", return_value=[]))
         self.enterContext(patch.object(control.tcp, "check_management"))
-        self.enterContext(patch.object(control.tcp.cli, "inventory",
-                                       return_value=[SimpleNamespace(by_id="by-id/huawei", by_path=None)]))
+        line = control.tcp.cli.Line(Path("/dev/ttyUSB0"), 0, "ftdi_sio", "1-2", "00", "FTDI", "1",
+                                    "by-id/huawei", "by-path/rack")
+        self.enterContext(patch.object(control.tcp.cli, "inventory", return_value=[line]))
 
     def test_first_binding_requires_no_port_and_preserves_service_state(self):
         self.config.unlink()
@@ -86,6 +87,50 @@ class SerialTcpControlTest(unittest.TestCase):
         updated = control.effective_config(copy.deepcopy(self.original), json.dumps(stored))
 
         self.assertEqual(12, updated.ports[0].idle_timeout_minutes)
+
+    def test_rejects_a_second_listener_for_the_same_attached_cable_before_applying(self):
+        candidate = copy.deepcopy(self.original)
+        candidate["ports"].append(dict(candidate["ports"][0], port=17702, adapter="by-path/rack"))
+        with patch.object(control, "systemctl") as service:
+            with self.assertRaisesRegex(ValueError, "USB"):
+                control.change(True, candidate, self.raw, ("active", "enabled"))
+            service.assert_not_called()
+        self.assertEqual(self.raw, self.config.read_text())
+
+    def test_a_recorded_duplicate_serial_cannot_be_assigned_or_reopened_by_id(self):
+        cache = self.config.parent / "cache"
+        cache.mkdir(mode=0o700)
+        marker = "duplicate-" + hashlib.sha256(b'["FTDI", "00"]').hexdigest()
+        (cache / marker).write_text("true")
+        with patch.object(control.tcp.cli, "CACHE", cache):
+            with self.assertRaisesRegex(ValueError, "connected USB"):
+                control.effective_config(copy.deepcopy(self.original), "")
+            old = control.tcp.parse_config(self.original).ports[0]
+            with self.assertRaises(control.tcp.cli.Unavailable), control.tcp.open_console(old):
+                self.fail("A previously duplicated by-id opened a UART")
+            document = copy.deepcopy(self.original)
+            document["ports"][0]["adapter"] = "by-path/rack"
+            self.assertEqual("by-path/rack", control.effective_config(document, "").ports[0].adapter)
+        self.assertEqual([marker], [entry.name for entry in cache.iterdir()])
+
+    def test_two_old_alias_conflicts_can_be_removed_one_at_a_time(self):
+        lines = [control.tcp.cli.Line(Path(f"/dev/ttyUSB{n}"), n, "ftdi_sio", f"1-{n}", "00", f"serial-{n}", "1",
+                                      f"by-id/{n}", f"by-path/{n}") for n in range(3)]
+        base = self.original["ports"][0]
+        ports = [dict(base, port=17701 + n, adapter=alias) for n, alias in enumerate(
+            ["by-id/0", "by-path/0", "by-id/1", "by-path/1", "by-id/2"])]
+        raw = json.dumps(dict(self.original, ports=ports))
+        self.config.write_text(raw)
+        with (patch.object(control.tcp.cli, "inventory", return_value=lines),
+              patch.object(control, "service_state", return_value=("inactive", "disabled")), patch.object(control, "systemctl")):
+            def save(rows):
+                return control.request({"action": "save-ports", "revision": control.status()["revision"], "ports": rows})
+            with self.assertRaisesRegex(ValueError, "USB"):
+                save([ports[0], ports[4], dict(ports[1], adapter="by-path/2")])
+            self.assertEqual(raw, self.config.read_text())
+            for remaining in ([ports[0], *ports[2:]], [ports[0], ports[2], ports[4]]):
+                result = save(copy.deepcopy(remaining))
+                self.assertEqual([p["adapter"] for p in remaining], [p["adapter"] for p in result["config"]["ports"]])
 
     def test_scoped_port_changes_keep_runtime_and_boot_policy_on_both_packages(self):
         admin_spec = importlib.util.spec_from_file_location("standalone_admin",

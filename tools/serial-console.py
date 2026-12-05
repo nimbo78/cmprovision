@@ -2,7 +2,7 @@
 """Identify a local USB console and listen for a baud rate. Linux only."""
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import errno
@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import tty
 
@@ -58,11 +59,43 @@ class Line:
     by_path: str | None
     usb_instance: int = 0
 
+    @property
+    def aliases(self):
+        return [name for name in (self.by_id, self.by_path) if name]
+
 
 def unique_ids(lines):
     counts = Counter((p.serial, p.interface) for p in lines)
     return [p if p.serial and counts[p.serial, p.interface] == 1 else replace(p, by_id=None)
             for p in lines]
+
+
+class RemoteInventory:
+    """Keep ambiguous USB serials out of web sessions and remote listeners."""
+
+    def __init__(self, *, write_markers=False):
+        self.write_markers = write_markers
+        self.ambiguous = set()
+        self.lock = threading.Lock()
+
+    def resolve(self, lines):
+        counts = Counter((line.serial, line.interface) for line in lines if line.serial)
+        result = []
+        with self.lock:
+            for line in lines:
+                if line.serial:
+                    identity = (line.serial, line.interface)
+                    marker = "duplicate-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+                    if counts[identity] > 1:
+                        self.ambiguous.add(identity)
+                        # The broker owns the private cache. The TCP service mounts it read-only.
+                        if self.write_markers and not (CACHE / marker).is_file():
+                            with suppress(OSError, Unavailable):
+                                write_cache_entry(CACHE, marker, True)
+                    if identity in self.ambiguous or (CACHE / marker).is_file():
+                        line = replace(line, by_id=None)
+                result.append(line)
+        return result
 
 
 def inventory(sysfs=Path("/sys"), dev=Path("/dev")):
@@ -103,7 +136,7 @@ def inventory(sysfs=Path("/sys"), dev=Path("/dev")):
 
 
 def select_line(lines, identifier):
-    matches = [line for line in lines if identifier and identifier in (line.by_id, line.by_path)]
+    matches = [line for line in lines if identifier in line.aliases]
     if len(matches) != 1:
         raise Unavailable("choose a current, unique by-id or by-path entry from list")
     return matches[0]
