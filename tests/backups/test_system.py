@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -14,6 +15,23 @@ from update_manifest import UpdateError
 
 
 class SystemTest(unittest.TestCase):
+    def test_artisan_runs_from_the_application_when_restore_has_an_external_working_directory(self):
+        from backup_restore_system import LinuxRestoreSystem
+
+        app = self.root/'var/lib/cmprovision'
+        app.mkdir(parents=True)
+        outside = self.root/'operator-home'
+        outside.mkdir()
+        (app/'utility-health.json').write_text('{"ok": true, "current": "bundled-modern"}')
+
+        def run_verifier(argv, **options):
+            options.setdefault('cwd', outside)
+            verifier = 'from pathlib import Path; print(Path("utility-health.json").read_text())'
+            return subprocess.run([sys.executable, '-c', verifier], **options)
+
+        system = LinuxRestoreSystem(self.store, root=self.root, runner=run_verifier)
+        self.assertEqual({'ok': True, 'current': 'bundled-modern'}, system.platform.validate_utility('bundled-modern'))
+
     def test_restore_maps_wifi_to_its_permanent_address_instead_of_a_random_scan_address(self):
         from backup_restore_system import LinuxRestoreSystem
         from types import SimpleNamespace

@@ -54,7 +54,8 @@ class LinuxBackupSystem:
         return output.strip()
 
     def www(self, *arguments):
-        raw = self.command(['/usr/sbin/runuser', '-u', 'www-data', '--', '/usr/bin/php', self.app/'artisan', *arguments], timeout=120)
+        raw = self.command(['/usr/sbin/runuser', '-u', 'www-data', '--', '/usr/bin/php', self.app/'artisan', *arguments],
+            timeout=120, cwd=self.app)
         try: return json.loads(raw)
         except ValueError as error: raise UpdateError('Application backup inspection returned invalid JSON.') from error
 
