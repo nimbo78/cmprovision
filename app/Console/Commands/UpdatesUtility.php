@@ -17,7 +17,7 @@ class UpdatesUtility extends Command
             $selector = $this->option('activate') ?? $this->option('validate');
             if (!is_string($selector)) throw new \InvalidArgumentException('Choose a Utility OS selector.');
             if (str_starts_with($selector, 'managed:')) {
-                $process = new Process(['/usr/bin/python3', '-I', '/usr/lib/cmprovision/update_utility.py', '--validate', $selector]);
+                $process = new Process(['/usr/bin/python3', '-I', '/usr/lib/cmprovision/update_utility.py', '--validate', $selector], base_path());
                 $process->setTimeout(120);
                 $process->mustRun();
             }
