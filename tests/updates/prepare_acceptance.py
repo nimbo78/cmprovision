@@ -28,6 +28,7 @@ def prepare(package):
     shutil.copyfile(Path(__file__).with_name('run_acceptance.py'), fixture/'run_acceptance.py')
     shutil.copyfile(Path(__file__).with_name('acceptance_version.py'), fixture/'acceptance_version.py')
     shutil.copyfile(Path(__file__).with_name('acceptance_wait.py'), fixture/'acceptance_wait.py')
+    shutil.copyfile(Path(__file__).with_name('acceptance_management_https.py'), fixture/'acceptance_management_https.py')
     shim = fixture/'usbboot-shim'
     (shim/'DEBIAN').mkdir(parents=True, exist_ok=True)
     (shim/'DEBIAN/control').write_text('Package: cmprovision-acceptance-usbboot\nVersion: 1\nArchitecture: all\nProvides: rpiboot (= 20261002)\nMaintainer: Test <test@example.test>\nDescription: No hardware USB boot in the isolated updater acceptance container\n')
@@ -47,6 +48,9 @@ def prepare(package):
     if state != {'state': 'awaiting-boot'} or (root/'run/cmprovision-bootstrap/display.json').exists():
         raise RuntimeError('Offline package installation must leave the first setup code for boot.')
     (root/'etc/hostname').write_text('cmprovision-update-bench\n')
+    # The private network namespace has no multicast DNS peer. Keep SNI and hostname validation active.
+    with (root/'etc/hosts').open('a') as hosts:
+        hosts.write('\n127.0.0.1 cmprovision-update-bench.local\n')
     (root/'usr/sbin/policy-rc.d').unlink()
     print('Prepared isolated package acceptance; boot this tree with systemd-nspawn --private-network.')
 

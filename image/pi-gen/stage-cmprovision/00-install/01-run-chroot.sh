@@ -53,4 +53,8 @@ if [ -e /var/lib/cmprovision-image/firstboot-ready ]; then
     exit 1
 fi
 rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+if [ -e /etc/cmprovision-https ] || [ -e /etc/cmprovision/management-origin ] || [ -e /etc/nginx/sites-enabled/cmprovision-https.conf ]; then
+    echo 'Refusing to export an image with an existing management TLS identity or origin.' >&2
+    exit 1
+fi
 systemctl enable cmprovision-image-firstboot.service

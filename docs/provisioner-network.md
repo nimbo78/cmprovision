@@ -4,6 +4,10 @@
 
 ## HTTPS for station management
 
+On a fresh station, open the exact address shown on HDMI or FPMS, usually **https://station-name.local:8443/setup**. A key and certificate are generated on the individual station. Before entering the setup code or a password, compare the browser’s certificate SHA-256 fingerprint with the output of `sudo cmprovision-https verify` on the local console or through previously trusted SSH. For a managed fleet, enroll the public certificate in the client trust store or install a certificate from a trusted issuer. The local name also works on Rescue Wi-Fi with mDNS. If the client lacks mDNS, map that name to the current station address on the client. The private key remains on its station.
+
+Port 80 serves the module callbacks and downloads on the stand, including image ranges. Management requires HTTPS. Configure clients with the final HTTPS URL before sending cookies, credentials or API tokens. If an earlier integration used HTTP, rotate the credentials it sent. Upgrading preserves existing trusted listeners and their client restrictions. A port conflict or customized site may require an explicit choice on the local console.
+
 Run `cmprovision-https` as root over SSH. Use a PEM full chain with the server certificate first and an unencrypted PEM key. The certificate must cover the DNS name in `--name`. Point that name at the management address in `--listen`.
 
 ```sh
@@ -15,7 +19,13 @@ HTTPS uses port 443 by default. Use `--port` to choose another port and repeat `
 
 Run the same command with the new files to renew the certificate. The command keeps the previous listener if validation or reload fails. The installed key is readable only by root. Use `sudo cmprovision-https disable` to remove this managed listener.
 
+For an existing HTTPS site, register its origin with `sudo cmprovision-https external --origin https://provisioner.example.com`. This suppresses the built-in listener. The external site must terminate TLS itself and pass nginx’s actual TLS state to the application over FastCGI, or use authenticated HTTPS to the station. With a separate terminator use an isolated FastCGI backend, and set its server-side `HTTPS` parameter only for TLS requests. Preserve the actual client address and keep the module routes on their direct stand listener. Install any internal issuer in the station’s trust store for the updater’s certificate check. An administrator can restore access after disabling HTTPS or finding port 8443 occupied by installing an explicit certificate on an available port.
+
 On an existing nginx HTTPS host you manage separately, add `include /usr/share/cmprovision/nginx/update-maintenance*.conf;` inside its cmprovision `server` block. Check `nginx -t` with that instance's configuration and reload the instance.
+
+The external proxy must let the station reach `GET /login` and pass the `X-Cmprovision-Probe` request header and `X-Cmprovision-Proof` response header. The check validates the certificate, the login and a fresh value issued on this station. A failed switch restores the previous management address and listener.
+
+After the HTTPS upgrade, sign in again on each browser. The migration retires earlier sessions and remember-me cookies. Existing integration tokens continue to work over HTTPS. Revoke and replace any token known to have been exposed.
 
 For optional engineer access during management Wi-Fi outages, see [Rescue Wi-Fi access](rescue-wifi.md): a separate protected AP with routed access to attached sensors and VLANs.
 

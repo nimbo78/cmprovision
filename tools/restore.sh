@@ -64,6 +64,12 @@ stop_readers()
 }
 
 network_guard
+# This conffile may own the destination's HTTPS listener, certificates and ACLs.
+# Capture the choice before a snapshot package can replace the installed helper.
+KEEP_WEB_SITE=0
+if [ -f /usr/share/cmprovision/nginx/http-transport.conf ] && { [ -e /etc/nginx/sites-available/cmprovision ] || [ -L /etc/nginx/sites-available/cmprovision ]; }; then
+    KEEP_WEB_SITE=1
+fi
 # the version is the end of the directory name cmprovision-backup gives: <date>-<time>-<version>
 SNAPVER=$(basename "$SRC" | sed -n 's/^[0-9]\{8\}-[0-9]\{6\}-//p')
 INSTALLED=$(dpkg-query -W -f='${Version}' cmprovision4 2>/dev/null || true)
@@ -120,7 +126,11 @@ else
         # Package prerm performs its own guarded recovery. Do not hold the same flock across apt.
         exec 9<&-
         echo "reinstalling $DEB"
-        apt-get install -y --allow-downgrades "$DEB" || dpkg -i "$DEB"
+        if [ "$KEEP_WEB_SITE" = 1 ]; then
+            apt-get -o Dpkg::Options::=--force-confold install -y --allow-downgrades "$DEB" || dpkg --force-confold -i "$DEB"
+        else
+            apt-get install -y --allow-downgrades "$DEB" || dpkg -i "$DEB"
+        fi
         network_guard
     fi
 
@@ -176,10 +186,12 @@ else
             /etc/systemd/system/multi-user.target.wants/cmprovision-dnsmasq.service \
             /etc/systemd/system/multi-user.target.wants/cmprovision-rpiboot.service
     fi
+    set --
+    if [ "$KEEP_WEB_SITE" = 1 ]; then set -- --exclude=etc/nginx/sites-available/cmprovision; fi
     if [ "$STRICT" = 1 ]; then
-        tar xzf "$SRC/system-config.tar.gz" -C /
+        tar xzf "$SRC/system-config.tar.gz" "$@" -C /
     else
-        tar xzf "$SRC/system-config.tar.gz" -C / 2>/dev/null || true
+        tar xzf "$SRC/system-config.tar.gz" "$@" -C / 2>/dev/null || true
     fi
     systemctl daemon-reload
     if command -v cmprovision_time_restore >/dev/null 2>&1; then cmprovision_time_restore "$SRC" "$DATA_ONLY"; fi
@@ -203,6 +215,9 @@ runuser -u www-data -- "$APP/artisan" view:clear >/dev/null
 runuser -u www-data -- "$APP/artisan" route:clear >/dev/null
 # the cache holds the queue's locks of jobs the restored table no longer has: they would hold new jobs back for minutes
 runuser -u www-data -- "$APP/artisan" cache:clear >/dev/null
+if [ -f /usr/share/cmprovision/nginx/http-transport.conf ]; then
+    /usr/sbin/cmprovision-https stage
+fi
 systemctl restart 'php*-fpm' cmprovision-dnsmasq cmprovision-queue cmprovision-rpiboot \
     || echo "not every service restarted, see their states:"
 if [ "$STRICT" = 1 ]; then

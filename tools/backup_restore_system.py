@@ -119,6 +119,9 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                     'architecture': self.command(['/usr/bin/dpkg', '--print-architecture'])}}
         value['accounts'] = []
         value['recovering'] = recovery
+        site = self.root/'etc/nginx/sites-available/cmprovision'
+        value['preserve_nginx_site'] = ((self.root/'usr/share/cmprovision/nginx/http-transport.conf').is_file()
+                                        and (site.exists() or site.is_symlink()))
         value['verified_packages'] = {package: self.package_files_verified(package) for package in ('cmprovision4', 'fpms-lite')}
         for line in read(self.root, 'etc/passwd').decode().splitlines():
             fields = line.split(':')
@@ -353,6 +356,8 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if not all(archive.manifest['options'].values()): args.append('--deactivate-project')
         self.www(*args)
         self._restore_utility(archive, plan, stage)
+        if (self.root/'usr/share/cmprovision/nginx/http-transport.conf').is_file():
+            self.command(['/usr/sbin/cmprovision-https', 'stage'])
         self.command(['/usr/sbin/nginx', '-t'])
         if 'network' in plan['groups']: self.command(['/usr/bin/nmcli', 'connection', 'reload'])
         if 'ssh' in plan['groups']: self.command(['/usr/bin/systemctl', 'reload', 'ssh.service'])

@@ -87,10 +87,16 @@ class StationSetupTest extends TestCase
 
         $script = app(StationSetup::class)->prepare($cm, $project, \App\Support\ModuleTransport::ENROLLED);
         $this->assertStringContainsString('status=$(cmprovision-request -sS', $script);
-        $this->assertStringContainsString("'/station-setup'", $script);
-        $this->deliver()->assertForbidden();
+        $this->assertStringContainsString(escapeshellarg('/station-setup'), $script);
+
+        $origin = tmpfile();
+        fwrite($origin, "https://management.example:9443\n");
+        $this->app->instance(\App\Support\ManagementOrigin::class,
+            new \App\Support\ManagementOrigin(stream_get_meta_data($origin)['uri']));
 
         $data = ['serial' => $cm->serial, 'run' => $run->run, 'host_key' => $this->key()];
+        $this->withServerVariables(['REMOTE_ADDR' => '172.20.100.25']);
+        $this->post('http://stand.test:8444/station-setup', $data)->assertForbidden();
         $this->post('https://stand.test:8444/station-setup', $data)->assertStatus(202);
         $this->authorize($cm);
         $this->post('https://stand.test:8444/station-setup', $data)->assertOk()->assertSee('applied');

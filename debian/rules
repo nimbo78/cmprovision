@@ -37,6 +37,7 @@ override_dh_install:
 	sh tools/install-serial-runtime.sh debian/cmprovision4 station
 	install -d -m 755 debian/cmprovision4/usr/sbin
 	install -D -m 755 tools/hdmi-wallboard.py debian/cmprovision4/usr/lib/cmprovision/hdmi-wallboard.py
+	install -m 644 tools/display_management.py debian/cmprovision4/usr/lib/cmprovision/
 	install -m 644 -t debian/cmprovision4/usr/lib/cmprovision tools/hdmi_graphics.py tools/hdmi_output.py tools/hdmi_port_info.py tools/hdmi_presentation.py tools/hdmi_rotation.py tools/display_marquee.py tools/display_details.py
 	install -D -m 755 tools/wallboard-control debian/cmprovision4/usr/lib/cmprovision/wallboard-control
 	install -D -m 755 tools/fpms-control.py debian/cmprovision4/usr/lib/cmprovision/fpms-control.py
@@ -59,6 +60,7 @@ override_dh_install:
 	install -D -m 644 tools/time_provider.py debian/cmprovision4/usr/lib/cmprovision/time_provider.py
 	install -D -m 755 tools/stand-ntp-admin debian/cmprovision4/usr/sbin/cmprovision-stand-ntp
 	install -D -m 755 tools/station-https.py debian/cmprovision4/usr/sbin/cmprovision-https
+	install -D -m 644 debian/cmprovision debian/cmprovision4/usr/share/cmprovision/nginx/original-site
 	install -D -m 644 tools/time-backup.sh debian/cmprovision4/usr/lib/cmprovision/time-backup.sh
 	install -D -m 755 tools/station-updates debian/cmprovision4/usr/lib/cmprovision/station-updates
 	install -D -m 644 tools/station-updates.py debian/cmprovision4/usr/lib/cmprovision/station-updates.py

@@ -92,6 +92,7 @@ def initialize(app, state, run):
         run(app, 'ssh-host-keys')
         run(app, 'config:clear')
         _verify_application_key(app)
+        run(app, 'management-https')
         run(app, 'first-admin')
         fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
@@ -112,6 +113,12 @@ def initialize(app, state, run):
 def artisan(app, command):
     if command == 'ssh-host-keys':
         args = ['/usr/bin/ssh-keygen', '-A']
+    elif command == 'management-https':
+        helper = Path('/usr/sbin/cmprovision-https')
+        # Custom image builds may target a release preceding management transport.
+        if not Path('/usr/share/cmprovision/nginx/http-transport.conf').is_file():
+            return
+        args = [str(helper), 'stage']
     elif command == 'first-admin':
         args = ['/usr/sbin/cmprovision-first-admin', 'image-fresh']
     else:
