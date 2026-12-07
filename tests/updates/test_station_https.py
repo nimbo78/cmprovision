@@ -3,6 +3,7 @@ from importlib.util import module_from_spec, spec_from_loader
 from datetime import datetime, timedelta, timezone
 import ipaddress
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import http.client
 import json
@@ -11,7 +12,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -44,9 +45,14 @@ class StationHttpsTest(unittest.TestCase):
             site = root/'bootstrap-nginx.conf'
             private = root/'private'
             unit.write_text(f'[Service]\nExecStart=/usr/sbin/nginx -c {config} -g "daemon off;"\n')
-            config.write_text('http {\nserver {\n    listen 192.0.2.3:443 ssl;\n'
-                              f'    ssl_certificate {cert};\n'
-                              '    fastcgi_pass unix:/run/php/cmprovision-fpm.sock;\n}\n}\n')
+            wants = root/'multi-user.target.wants'
+            wants.mkdir()
+            enable_link = wants/unit.name
+            enable_link.symlink_to(unit)
+            config.write_bytes(b'# Comment: caf\xe9\n' +
+                               ('http {\nserver {\n    listen 192.0.2.3:443 ssl;\n'
+                                f'    ssl_certificate {cert};\n'
+                                '    fastcgi_pass unix:/run/php/cmprovision-fpm.sock;\n}\n}\n').encode())
             key = ec.generate_private_key(ec.SECP256R1())
             subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'legacy station')])
             now = datetime.now(timezone.utc)
@@ -70,7 +76,7 @@ class StationHttpsTest(unittest.TestCase):
                 https.stage()
                 https.stage()
                 self.assertEqual(origin.read_text().strip(), 'https://192.0.2.3')
-                self.assertEqual((private/'policy').read_text().strip(), 'external')
+                self.assertEqual((private/'policy').read_text().strip(), 'legacy')
                 self.assertEqual(config.read_bytes(), original_config)
                 self.assertFalse(site.exists())
                 self.assertFalse((private/'bootstrap').exists())
@@ -82,16 +88,58 @@ class StationHttpsTest(unittest.TestCase):
                     context.assert_called_once_with(cadata=pem.decode('ascii'))
                     context.reset_mock()
                     origin.write_text('https://192.0.2.4\n')
+                    with self.assertRaisesRegex(ValueError, 'legacy HTTPS configuration changed'):
+                        https.verify()
+                    context.assert_not_called()
+                    (private/'policy').write_text('external\n')
                     with self.assertRaises(OSError):
                         https.verify()
                     context.assert_called_once_with()
 
-                origin.unlink()
-                (private/'policy').unlink()
+                origin.write_text('https://192.0.2.3\n')
+                (private/'policy').write_text('legacy\n')
+                probes = MagicMock(spec=Path)
+                probes.is_symlink.return_value = False
+                probes.stat.return_value = SimpleNamespace(st_uid=0, st_mode=0o40711)
+                proof_file = root/'probe'
+                probes.__truediv__.return_value = proof_file
+                with patch.object(https.ssl, 'create_default_context') as context, \
+                        patch.object(https.socket, 'create_connection'), \
+                        patch.object(https, 'PROBES', probes), \
+                        patch.object(https, 'check_management_http') as check_http:
+                    peer = context.return_value.wrap_socket.return_value.__enter__.return_value
+                    other = https.bootstrap_pair('other.example')/'fullchain.pem'
+                    wrong = x509.load_pem_x509_certificate(other.read_bytes())
+                    peer.getpeercert.return_value = wrong.public_bytes(serialization.Encoding.DER)
+                    with self.assertRaisesRegex(ValueError, 'certificate differs'):
+                        https.verify()
+                    check_http.assert_not_called()
+                    peer.getpeercert.return_value = certificate.public_bytes(serialization.Encoding.DER)
+                    https.verify()
+                    check_http.assert_called_once()
+                    self.assertFalse(proof_file.exists())
+
+                enable_link.unlink()
+                https.stage()
+                self.assertFalse(origin.exists())
+                self.assertFalse(site.exists())
+                enable_link.symlink_to(unit)
+                https.stage()
+                self.assertEqual(origin.read_text().strip(), 'https://192.0.2.3')
                 cert.chmod(0o666)
                 https.stage()
                 self.assertFalse(origin.exists())
                 self.assertFalse(site.exists())
+
+    def test_package_verifier_has_an_identity_separate_from_the_legacy_nginx(self):
+        verifier = 'cmprovision-management-https-check.service'
+        unit = (ROOT/'debian'/verifier).read_text()
+        install = (ROOT/'debian/install').read_text().splitlines()
+        self.assertIn(f'debian/{verifier} lib/systemd/system', install)
+        self.assertNotIn('debian/cmprovision-management-https.service lib/systemd/system', install)
+        after = next(line for line in unit.splitlines() if line.startswith('After='))
+        self.assertIn('cmprovision-management-https.service', after.split('=', 1)[1].split())
+        self.assertIn('ExecStart=/usr/sbin/cmprovision-https verify', unit.splitlines())
 
     def test_bootstrap_stages_unique_persistent_keys_and_the_mdns_origin_without_nginx(self):
         fingerprints = []

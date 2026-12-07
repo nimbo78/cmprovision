@@ -1,6 +1,6 @@
 [Unit]
 Description=Verify the station management HTTPS certificate
-After=nginx.service network-online.target cmprovision-image-firstboot.service
+After=nginx.service network-online.target cmprovision-image-firstboot.service cmprovision-management-https.service
 Wants=nginx.service network-online.target
 ConditionPathExists=/etc/cmprovision/management-origin
 

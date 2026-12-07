@@ -357,7 +357,7 @@ def foreign_site():
 def administrator_owned(path, file_type):
     try:
         info = path.lstat()
-    except FileNotFoundError:
+    except OSError:
         return False
     return file_type(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
 
@@ -370,10 +370,14 @@ def legacy_management_endpoint():
             and administrator_owned(LEGACY_CERTIFICATE, stat.S_ISREG)):
         return None
 
-    command = rf'^ExecStart=/usr/sbin/nginx -c {re.escape(str(LEGACY_CONFIG))}(?:[ \t]|$)'
-    if not re.search(command, LEGACY_UNIT.read_text(), re.M):
+    try:
+        unit = LEGACY_UNIT.read_text()
+        content = re.sub(r'#[^\n]*', '', LEGACY_CONFIG.read_text(errors='replace'))
+    except (OSError, UnicodeError):
         return None
-    content = re.sub(r'#[^\n]*', '', LEGACY_CONFIG.read_text())
+    command = rf'^ExecStart=/usr/sbin/nginx -c {re.escape(str(LEGACY_CONFIG))}(?:[ \t]|$)'
+    if not re.search(command, unit, re.M):
+        return None
     listeners = re.findall(r'^[ \t]*listen\s+([^;]+);', content, re.M)
     if len(listeners) != 1:
         return None
@@ -388,11 +392,19 @@ def legacy_management_endpoint():
         address = management_address(listener[1])
         certificate = x509.load_pem_x509_certificate(pem(LEGACY_CERTIFICATE))
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-    except (argparse.ArgumentTypeError, ValueError, x509.ExtensionNotFound):
+    except (argparse.ArgumentTypeError, OSError, ValueError, x509.ExtensionNotFound):
         return None
     if address not in names.value.get_values_for_type(x509.IPAddress):
         return None
     return origin_for(str(address), 443), certificate
+
+
+def legacy_service_enabled():
+    link = LEGACY_UNIT.parent/'multi-user.target.wants'/LEGACY_UNIT.name
+    try:
+        return link.is_symlink() and link.resolve(strict=True) == LEGACY_UNIT
+    except (OSError, RuntimeError):
+        return False
 
 
 def available_port(port):
@@ -448,12 +460,12 @@ def stage():
         choice = (STATE/'policy').read_text().strip() if (STATE/'policy').exists() else ''
         if choice == 'external':
             return
-        if not choice and not SITE.exists() and not SITE.is_symlink():
+        if choice in ('', 'legacy') and not SITE.exists() and not SITE.is_symlink() and legacy_service_enabled():
             legacy = legacy_management_endpoint()
             if legacy:
                 # Publish the origin before recording the choice so an interrupted stage can retry.
                 publish(ORIGIN, (legacy[0]+'\n').encode())
-                publish(STATE/'policy', b'external\n', 0o600)
+                publish(STATE/'policy', b'legacy\n', 0o600)
                 return
         if (choice or SITE.exists() or SITE.is_symlink() or LEGACY_UNIT.exists() or LEGACY_UNIT.is_symlink()
                 or LEGACY_CONFIG.exists() or LEGACY_CONFIG.is_symlink() or foreign_site() or not available_port(8443)):
@@ -507,15 +519,21 @@ def verify():
         verify_listener(args, fingerprint, application=True)
         print(origin, 'SHA-256', fingerprint.hex(':'))
         return
-    if (STATE/'policy').read_text().strip() != 'external':
+    choice = (STATE/'policy').read_text().strip()
+    if choice not in ('external', 'legacy'):
         raise ValueError('The configured management listener is missing.')
-    probe_external(origin)
+    if choice == 'legacy':
+        probe_external(origin, legacy_only=True)
+    else:
+        probe_external(origin)
 
 
-def probe_external(origin):
+def probe_external(origin, legacy_only=False):
     parsed = urlsplit(origin)
     legacy = legacy_management_endpoint()
     certificate = legacy[1] if legacy and origin == legacy[0] else None
+    if legacy_only and certificate is None:
+        raise ValueError('The legacy HTTPS configuration changed. Inspect it locally or register an external HTTPS origin.')
     if certificate is None:
         context = ssl.create_default_context()
     else:
