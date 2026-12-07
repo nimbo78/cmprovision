@@ -5,7 +5,7 @@ namespace Tests\Unit;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** .github/workflows/utility-os.yml (2.7.0): the triggers, the permissions, and what the monthly pull request carries */
+/** Triggers, runner permissions, and routing for Utility OS pull requests. */
 class UtilityOsWorkflowTest extends TestCase
 {
     protected function workflow(): string
@@ -13,12 +13,20 @@ class UtilityOsWorkflowTest extends TestCase
         return file_get_contents(dirname(__DIR__, 2).'/.github/workflows/utility-os.yml');
     }
 
+    private function job(string $workflow, string $name): string
+    {
+        $pattern = '/^  '.preg_quote($name, '/').':\n(.*?)(?=^  [\w-]+:\n|\z)/ms';
+        $this->assertSame(1, preg_match($pattern, $workflow, $match), "Expected a separate $name job");
+
+        return $match[1];
+    }
+
     public function test_it_runs_on_demand_monthly_and_on_pull_requests_that_change_the_os()
     {
         $w = $this->workflow();
         foreach (["  workflow_dispatch:\n", "    - cron: '17 3 1 * *'\n", "      - 'utility-os/**'\n", "      - 'tools/utility-os/**'\n"] as $line)
             $this->assertStringContainsString($line, $w);
-        $this->assertStringContainsString("permissions:\n  contents: write\n  pull-requests: write\n", $w, 'nothing else: listing any permission sets the rest to none');
+        $this->assertMatchesRegularExpression('/^permissions:\n  contents: read\n(?!  )/m', $w);
         $this->assertStringContainsString('runs-on: ubuntu-24.04', $w, 'x86_64: the Bootlin toolchain is built for it');
         $this->assertStringContainsString('timeout-minutes: 300', $w);
     }
@@ -26,13 +34,25 @@ class UtilityOsWorkflowTest extends TestCase
     public function test_the_monthly_run_builds_only_when_something_moved_and_proposes_it_to_main()
     {
         $w = $this->workflow();
-        $this->assertStringContainsString('sh tools/utility-os/update.sh --check', $w);
-        $this->assertStringContainsString("ref: \${{ github.event_name == 'schedule' && 'main' || github.ref }}", $w);
-        foreach (['sh tools/utility-os/update.sh |', 'sh tools/utility-os/build.sh', 'sh tools/utility-os/test.sh'] as $step)
-            $this->assertStringContainsString($step, $w);
-        $this->assertStringContainsString('git add utility-os/versions.env scriptexecute64 scriptexecute/usb scriptexecute/MANIFEST tests/fixtures/utility-os/messages.txt', $w);
-        $this->assertStringContainsString('gh pr create --base main', $w);
-        $this->assertStringContainsString('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}', $w);
+        $pins = $this->job($w, 'pins');
+        $build = $this->job($w, 'build');
+        $writer = $this->job($w, 'pull-request');
+
+        $this->assertStringContainsString('tools/utility-os/update.sh --check', $pins);
+        $this->assertStringContainsString("github.event_name == 'schedule'", $pins);
+        foreach (['tools/utility-os/build.sh', 'tools/utility-os/test.sh'] as $script) {
+            $this->assertStringContainsString($script, $build);
+            $this->assertStringNotContainsString($script, $writer);
+        }
+        foreach ([$pins, $build] as $reader) {
+            $this->assertStringContainsString('persist-credentials: false', $reader);
+            $this->assertStringNotContainsString(': write', $reader);
+        }
+        $this->assertStringContainsString("github.event_name == 'schedule'", $writer);
+        $this->assertStringContainsString("refs/heads/main", $writer);
+        $this->assertStringContainsString('contents: write', $writer);
+        $this->assertStringContainsString('pull-requests: write', $writer);
+        $this->assertStringContainsString('artifact-ids:', $writer);
     }
 
     #[DataProvider('changedFiles')]
@@ -83,6 +103,7 @@ class UtilityOsWorkflowTest extends TestCase
             'legacy USB boot asset' => [['scriptexecute/usb/config.txt'], ['utility-os']],
             'diagnostic fixture' => [['tests/fixtures/utility-os/messages.txt'], ['utility-os']],
             'kernel workflow' => [['.github/workflows/utility-os.yml'], ['utility-os']],
+            'monthly artifact validation' => [['image/ci/monthly_utility.py'], ['utility-os']],
             'display workflow' => [['.github/workflows/fpms.yml'], ['fpms']],
             'mixed' => [['tests/tools/test_hdmi_wallboard.py', 'utility-os/versions.env'], ['utility-os', 'fpms']],
         ];
