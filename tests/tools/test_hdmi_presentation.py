@@ -29,12 +29,23 @@ class AccessAndNetworkTest(unittest.TestCase):
         token = dict(ssid='Rescue', password='demo-placeholder', expires_at=160, created_at=100)
         data = dict(generated_at=1000, rescue_wifi=ap, station={'uplink': {'address': '192.0.2.8/24'}})
         setup = dict(code='ABCDEFGHIJKLMNOP', host='test-station.local')
-        with patch.object(wallboard, 'rescue_access', return_value=token), patch.object(wallboard, 'root_json', return_value=setup):
+        origin = 'https://management.example:9443/setup'
+        with patch.object(wallboard, 'rescue_access', return_value=token), \
+                patch.object(wallboard, 'root_json', return_value=setup), \
+                patch.object(wallboard, 'setup_url', return_value=origin) as read_url:
             self.assertEqual(wallboard.display_cards(data, 1005), (token, None))
             data['rescue_wifi'] = dict(ap, ssid='Other')
             access, details = wallboard.display_cards(data, 1005)
             self.assertIsNone(access)
-            self.assertEqual(details, dict(code=setup['code'], host='192.0.2.8', url='http://192.0.2.8/setup'))
+            self.assertEqual(details, dict(code=setup['code'], host='test-station.local', url=origin))
+            self.assertIn(origin, wallboard.setup_canvas(details, 100, 24).plain())
+            read_url.return_value = None
+            _, unavailable = wallboard.display_cards(data, 1005)
+            self.assertIsNone(unavailable['url'])
+            frame = wallboard.setup_canvas(unavailable, 100, 24).plain()
+            self.assertIn('Configure HTTPS from the local console', frame)
+            self.assertNotIn('http://', frame)
+            self.assertNotIn('192.0.2.8', frame)
             data['rescue_wifi'] = ap
             self.assertIsNone(wallboard.display_cards(data, 1021)[0])
             setup['code'] = 'not a code'
