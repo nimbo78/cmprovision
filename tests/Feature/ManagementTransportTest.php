@@ -59,6 +59,14 @@ class ManagementTransportTest extends TestCase
         $this->withHeader('Authorization', 'Bearer fixture')->get('http://127.0.0.1/login')->assertForbidden();
     }
 
+    public function test_an_integration_token_is_accepted_only_on_https(): void
+    {
+        $token = User::factory()->create()->createToken('test-integration', ['read'])->plainTextToken;
+        $this->withToken($token)->getJson('https://station.example/api/projects')->assertOk();
+        $this->withToken($token)->getJson('http://station.example/api/projects')->assertForbidden()
+            ->assertHeaderMissing('Location')->assertHeaderMissing('Set-Cookie');
+    }
+
     public function test_plain_http_keeps_the_stand_callbacks_sessionless(): void
     {
         $this->withServerVariables(['REMOTE_ADDR' => '172.20.1.15']);
