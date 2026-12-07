@@ -139,10 +139,8 @@ return [
     |
     */
 
-    'cookie' => env(
-        'SESSION_COOKIE',
-        Str::slug(env('APP_NAME', 'laravel'), '_').'_session'
-    ),
+    // Laravel authenticates an encrypted cookie against its name. Retire the pre-TLS name for every driver.
+    'cookie' => env('SESSION_COOKIE', Str::slug(env('APP_NAME', 'laravel'), '_').'_session').'_tls1',
 
     /*
     |--------------------------------------------------------------------------

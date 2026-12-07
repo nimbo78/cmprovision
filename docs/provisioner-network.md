@@ -25,6 +25,8 @@ On an existing nginx HTTPS host you manage separately, add `include /usr/share/c
 
 The external proxy must let the station reach `GET /login` and pass the `X-Cmprovision-Probe` request header and `X-Cmprovision-Proof` response header. The check validates the certificate, the login and a fresh value issued on this station. A failed switch restores the previous management address and listener.
 
+After the HTTPS upgrade, sign in again on each browser. The migration retires earlier sessions and remember-me cookies. Existing integration tokens continue to work over HTTPS. Revoke and replace any token known to have been exposed.
+
 For optional engineer access during management Wi-Fi outages, see [Rescue Wi-Fi access](rescue-wifi.md): a separate protected AP with routed access to attached sensors and VLANs.
 
 Reference guide detailing the provisioner network architecture for three milestones:

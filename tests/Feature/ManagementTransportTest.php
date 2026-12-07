@@ -67,6 +67,25 @@ class ManagementTransportTest extends TestCase
             ->assertHeaderMissing('Location')->assertHeaderMissing('Set-Cookie');
     }
 
+    public function test_https_cutover_retires_old_browser_sessions_and_preserves_integration_tokens(): void
+    {
+        $user = User::factory()->create(['remember_token' => 'previous-browser-remember-token']);
+        $token = $user->createToken('fixture-integration', ['read'])->plainTextToken;
+        $sessionId = str_repeat('a', 40);
+        \Illuminate\Support\Facades\DB::table('sessions')->insert(['id' => $sessionId, 'user_id' => $user->id,
+            'payload' => '', 'last_activity' => time()]);
+        $this->assertStringEndsWith('_tls1', config('session.cookie'));
+        $migration = require database_path('migrations/2026_12_07_140000_retire_plaintext_browser_sessions.php');
+        $migration->up();
+        $this->assertDatabaseMissing('sessions', ['id' => $sessionId]);
+        $this->assertNull($user->fresh()->getRememberToken());
+        $legacy = substr(config('session.cookie'), 0, -strlen('_tls1'));
+        $this->withCookie($legacy, $sessionId)->withCookie(auth()->guard('web')->getRecallerName(),
+            $user->id.'|previous-browser-remember-token|'.$user->getAuthPassword())
+            ->get('https://station.example/settings')->assertRedirect('https://station.example/login');
+        $this->withToken($token)->getJson('https://station.example/api/projects')->assertOk();
+    }
+
     public function test_dedicated_module_tls_host_keeps_the_stand_guard_and_cannot_serve_management(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'cms-origin');
