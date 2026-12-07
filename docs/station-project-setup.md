@@ -48,6 +48,8 @@ queue and before preparing further runs. Backups containing the database and app
 
 After verifying the written image, the target generates a temporary Ed25519 host key in RAM. Its physical HDMI console shows the run generation and the full OpenSSH SHA256 fingerprint. A local operator on the target can also read both values from `/run/cmprovision-enrollment/target` while setup is waiting.
 
+The generation is a public identifier for this run. The utility OS uses a separate credential for diagnostics. An upgrade revokes the old diagnostics credential for recognized installed-OS setup runs.
+
 The temporary SSH service listens on TCP 2224 with a restricted authorized key. Both keys live in RAM and the listener stops when setup ends. Credentials travel through SSH stdin. The shared image, shell script and HTTP response carry no project credentials.
 
 Headless targets also need an independently verified fingerprint. **First web administrator in browser** makes the web setup code available on the source station after delivery. Use a fresh generation if the approved fingerprint was entered incorrectly.

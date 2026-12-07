@@ -80,6 +80,14 @@ class Cm extends Model
         'progress_base' => 'integer',
     ];
 
+    /** Existing target helpers accept a 40-character run ID. Its public value carries no diagnostics authority. */
+    public function stationSetupGeneration(): ?string
+    {
+        $token = $this->diagnostics_token;
+        if (!is_string($token) || !preg_match('/^[A-Za-z0-9]{40}$/D', $token)) return null;
+        return substr(hash('sha256', "cmprovision:station-setup:v1\0".$token), 0, 40);
+    }
+
     /* Only a current utility-OS script that already sent a snapshot understands the request. */
     public function canCollectModuleDiagnostics(): bool
     {

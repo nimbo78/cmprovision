@@ -19,7 +19,7 @@ class CancelStationSetup extends Command
             $rows = Cm::where('station_setup_required', true)->whereIn('phase', Cm::ACTIVE_PHASES)
                 ->orderBy('id')->get(['serial', 'mac', 'project_id', 'phase', 'diagnostics_token']);
             $this->table(['Serial', 'MAC', 'Project', 'Phase', 'Generation'],
-                $rows->map(fn (Cm $cm) => [$cm->serial, $cm->mac, $cm->project_id, $cm->phase, $cm->diagnostics_token])->all());
+                $rows->map(fn (Cm $cm) => [$cm->serial, $cm->mac, $cm->project_id, $cm->phase, $cm->stationSetupGeneration()])->all());
             return self::SUCCESS;
         }
         $target = $setup->target($generation);

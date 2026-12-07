@@ -12,9 +12,10 @@ class StationSetup
 {
     public function begin(Cm $cm, Project $project, ?array $settings = null): void
     {
+        $generation = $cm->stationSetupGeneration();
         if (!$project->verify || !$project->image || !preg_match('#^/dev/mmcblk[0-9]+$#D', $project->storage)
             || !preg_match('/^[a-f0-9]{16}$/D', (string) $cm->serial) || !preg_match('/^[a-f0-9]{32}$/D', (string) $cm->cid)
-            || !preg_match('/^[A-Za-z0-9]{40}$/D', (string) $cm->diagnostics_token))
+            || $generation === null)
             throw new \RuntimeException('Station setup requires verification, eMMC/SD and a reported serial and storage CID.');
         self::prune();
         $settings ??= $project->station_setup;
@@ -27,7 +28,7 @@ class StationSetup
             for ($i = 0; $i < 16; ++$i) $code .= $alphabet[random_int(0, 31)];
         }
         $run = StationSetupRun::updateOrCreate(['cm_id' => $cm->id], [
-            'run' => $cm->diagnostics_token, 'settings' => $settings, 'state' => 'pending',
+            'run' => $generation, 'settings' => $settings, 'state' => 'pending',
             'web_setup_code' => $code, 'target_serial' => $cm->serial, 'target_cid' => $cm->cid,
             'target_mac' => $cm->mac, 'target_project_id' => $project->id,
             'host_key' => null, 'approved_fingerprint' => null, 'expires_at' => now()->addHours(12),
@@ -44,8 +45,9 @@ class StationSetup
     public function target(string $generation): ?Cm
     {
         if (!preg_match('/^[A-Za-z0-9]{40}$/D', $generation)) return null;
-        $matches = Cm::where('diagnostics_token', $generation)->where('station_setup_required', true)
-            ->whereIn('phase', Cm::ACTIVE_PHASES)->limit(2)->get();
+        // A local operator can also retire a disconnected target after its temporary journal expires.
+        $matches = Cm::where('station_setup_required', true)->whereIn('phase', Cm::ACTIVE_PHASES)
+            ->cursor()->filter(fn (Cm $cm) => $cm->stationSetupGeneration() === $generation)->take(2)->collect();
         return $matches->count() === 1 ? $matches->first() : null;
     }
 
@@ -68,7 +70,7 @@ class StationSetup
             $cm = $target->fresh();
             if (!$cm || !$cm->station_setup_required || $cm->phase !== 'postinstall' || $cm->serial !== $target->serial
                 || $cm->mac !== $target->mac || $cm->cid !== $target->cid || $cm->project_id !== $target->project_id
-                || !hash_equals((string) $cm->diagnostics_token, $generation)) return false;
+                || $cm->stationSetupGeneration() !== $generation) return false;
 
             return StationSetupRun::forTarget($cm)->where('state', 'pending')->where('expires_at', '>', now())
                 ->where(fn ($q) => $q->whereNull('approved_fingerprint')->orWhere('approved_fingerprint', $fingerprint))

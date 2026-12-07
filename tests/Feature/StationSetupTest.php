@@ -18,7 +18,8 @@ class StationSetupTest extends TestCase
     use RefreshDatabase;
     const SERIAL = '10000000e611110c';
     const CID = '150100424a5444345203b3f2c00e7800';
-    const NONCE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const DIAGNOSTICS = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const NONCE = '6aed69d15ddb97daa1cf80d8c1faa5be8a509e8a';
 
     private function input(): array
     {
@@ -47,7 +48,7 @@ class StationSetupTest extends TestCase
     {
         $project = $this->project();
         $cm = Cm::create(['serial' => self::SERIAL, 'mac' => 'e4:5f:01:62:9f:d3', 'cid' => self::CID,
-            'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => self::NONCE, 'station_setup_required' => true]);
+            'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => self::DIAGNOSTICS, 'station_setup_required' => true]);
         $run = StationSetupRun::create(['cm_id' => $cm->id, 'run' => self::NONCE,
             'target_serial' => $cm->serial, 'target_cid' => $cm->cid, 'target_mac' => $cm->mac, 'target_project_id' => $project->id,
             'settings' => $project->station_setup, 'expires_at' => now()->addHour()]);
@@ -62,7 +63,7 @@ class StationSetupTest extends TestCase
 
     private function authorize(Cm $cm): void
     {
-        $this->assertTrue(app(StationSetup::class)->authorize($cm, $cm->diagnostics_token, ProvisionerKey::fingerprint($this->key())));
+        $this->assertTrue(app(StationSetup::class)->authorize($cm, $cm->stationSetupGeneration(), ProvisionerKey::fingerprint($this->key())));
     }
 
     public function test_an_unapproved_recipient_waits_without_storing_a_lan_key(): void
@@ -92,6 +93,8 @@ class StationSetupTest extends TestCase
         $this->post($diagnostics, ['diagnostics_token' => $cm->diagnostics_token])->assertUnprocessable();
         $this->assertStringNotContainsString($cm->diagnostics_token, $script);
         $this->assertNull($cm->fresh()->storage_diagnostics);
+        $this->assertNull($setup->target($cm->diagnostics_token));
+        $this->deliver(['run' => $cm->diagnostics_token])->assertStatus(409);
         $this->artisan('station-setup:cancel')->expectsTable(['Serial', 'MAC', 'Project', 'Phase', 'Generation'],
             [[$cm->serial, $cm->mac, $cm->project_id, 'postinstall', $generation]])->assertSuccessful();
     }
@@ -139,6 +142,8 @@ class StationSetupTest extends TestCase
         $migration->down();
         $unfinished = Cm::create(['serial' => str_repeat('b', 16), 'mac' => '02:00:00:00:00:12', 'cid' => str_repeat('b', 32),
             'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => str_repeat('b', 40)]);
+        $ordinary = Cm::create(['serial' => str_repeat('c', 16), 'mac' => '02:00:00:00:00:13',
+            'phase' => 'write', 'diagnostics_token' => str_repeat('c', 40)]);
         foreach ([$finished, $unfinished] as $cm) {
             DB::table('station_setup_runs')->insert(['cm_id' => $cm->id, 'run' => $cm->diagnostics_token, 'host_key' => $this->key(),
                 'web_setup_code' => 'fixture', 'state' => $cm->is($finished) ? 'applied' : 'pending', 'expires_at' => now()->addHour()]);
@@ -146,6 +151,11 @@ class StationSetupTest extends TestCase
         $migration->up();
         $history = StationSetupRun::sole();
         $this->assertSame('legacy_applied', $history->state);
+        $this->assertSame('', $history->run);
+        $this->assertNull($finished->fresh()->diagnostics_token);
+        $this->assertNull($unfinished->fresh()->diagnostics_token);
+        $this->assertSame(str_repeat('c', 40), $ordinary->fresh()->diagnostics_token);
+        $this->assertSame('write', $ordinary->fresh()->phase);
         $this->assertNull($history->approved_fingerprint);
         $this->assertNull($history->host_key);
         $this->assertNull($history->web_setup_code);
@@ -215,9 +225,9 @@ class StationSetupTest extends TestCase
         $setup = app(StationSetup::class);
         $setup->begin($second, $project);
         $this->authorize($first);
-        $this->assertFalse($setup->authorize($second, $first->diagnostics_token, ProvisionerKey::fingerprint($this->key())));
+        $this->assertFalse($setup->authorize($second, $first->stationSetupGeneration(), ProvisionerKey::fingerprint($this->key())));
         $this->app->instance(StationSetupSsh::class, $this->createStub(StationSetupSsh::class));
-        $this->deliver(['serial' => $second->serial, 'run' => $second->diagnostics_token])->assertStatus(202);
+        $this->deliver(['serial' => $second->serial, 'run' => $second->stationSetupGeneration()])->assertStatus(202);
         $this->deliver()->assertOk()->assertContent('applied');
         $this->assertNull(StationSetupRun::forTarget($second)->sole()->approved_fingerprint);
     }
@@ -257,7 +267,7 @@ class StationSetupTest extends TestCase
         $this->get($url.'&alldone=1')->assertStatus(409);
         $this->assertSame(0, $labels());
         $this->authorize($cm->fresh());
-        $this->deliver(['run' => $cm->diagnostics_token])->assertOk();
+        $this->deliver(['run' => $cm->stationSetupGeneration()])->assertOk();
         $this->get($url.'&alldone=1')->assertOk();
         $this->get($url.'&alldone=1')->assertOk();
         $this->assertSame('done', $cm->fresh()->phase);
@@ -283,7 +293,7 @@ class StationSetupTest extends TestCase
         Setting::updateOrCreate(['key' => 'active_project'], ['value' => $project->id]);
         foreach ([$cm->mac, 'e4:5f:01:00:00:02'] as $mac) {
             $this->get('/scriptexecute?serial='.self::SERIAL.'&mac='.$mac.'&cid='.self::CID)->assertOk();
-            $this->assertSame(self::NONCE, $cm->fresh()->diagnostics_token);
+            $this->assertSame(self::DIAGNOSTICS, $cm->fresh()->diagnostics_token);
             $this->assertSame('postinstall', $cm->fresh()->phase);
             $this->assertSame($cm->mac, $cm->fresh()->mac);
         }

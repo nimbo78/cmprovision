@@ -13,7 +13,7 @@ class StationSetupRun extends Model
 
     public static function forTarget(Cm $cm): Builder
     {
-        return self::where('cm_id', $cm->id)->where('run', $cm->diagnostics_token)
+        return self::where('cm_id', $cm->id)->where('run', $cm->stationSetupGeneration())
             ->where('target_mac', $cm->mac)->where('target_project_id', $cm->project_id)
             ->where('target_serial', $cm->serial)->where('target_cid', $cm->cid);
     }
@@ -34,7 +34,7 @@ class StationSetupRun extends Model
         return self::forTarget($cm)->whereKey($this->id)->where('run', $generation)->where('state', 'pending')
             ->where('approved_fingerprint', $fingerprint)->where('expires_at', '>', now())
             ->whereExists(fn ($q) => $q->selectRaw('1')->from('cms')->whereColumn('cms.id', 'station_setup_runs.cm_id')
-                ->whereColumn('cms.diagnostics_token', 'station_setup_runs.run')->where('cms.station_setup_required', true)
+                ->where('cms.diagnostics_token', $cm->diagnostics_token)->where('cms.station_setup_required', true)
                 ->where('cms.phase', 'postinstall'));
     }
 }

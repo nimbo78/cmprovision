@@ -600,14 +600,12 @@ exit 1
             'os_check' => $project->os_check ? ($req->query('bootmode') == 3 ? 'skipped' : 'pending') : null,
         ]));
         $this->cm->resumeWrite(ImagePieces::resumedDetail($from, $total), $from);
-        if ($settings !== null) {
-            $this->cm->diagnostics_token = Str::random(40);
-            app(StationSetup::class)->begin($this->cm, $project, $settings);
-        }
+        if ($settings !== null) $this->cm->diagnostics_token = Str::random(40);
         $batch = NotificationBatch::current($project);
         $batch->touchEvent();
         $this->cm->notification_batch_id = $batch->id;
         $this->cm->save();
+        if ($settings !== null) app(StationSetup::class)->begin($this->cm, $project, $settings);
         $this->logInfo('Provisioning resumed: the module restarted during the write; continuing from '
             .ImagePieces::gb($from).' of '.ImagePieces::gb($total).'.'
             .' Utility OS: '.$this->cm->utilityOsLabel().'.'
@@ -909,7 +907,7 @@ exit 1
             {
                 try
                 {
-                    PrintLabel::dispatch($this->cm->id, $this->cm->diagnostics_token)->afterCommit();
+                    PrintLabel::dispatch($this->cm->id, $this->cm->stationSetupGeneration())->afterCommit();
                 }
                 catch (\Throwable $e)
                 {

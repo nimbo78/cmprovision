@@ -38,7 +38,7 @@ class StationSetupController extends Controller
     {
         $unavailable = 'Station setup is not available for this run.';
         $cm = Cm::where('serial', $serial)->first();
-        if (!$cm || !$cm->station_setup_required || !hash_equals((string) $cm->diagnostics_token, $generation))
+        if (!$cm || !$cm->station_setup_required || $cm->stationSetupGeneration() !== $generation)
             return response($unavailable, 409);
 
         // A poll only reads public enrollment state. The settings snapshot is fetched after matching its independent grant.

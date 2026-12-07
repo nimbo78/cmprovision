@@ -29,7 +29,7 @@ class PrintLabel implements ShouldQueue
     public function handle(): void
     {
         $cm = Cm::find($this->cmId);
-        if (!$cm || ($this->generation !== null && $this->generation !== $cm->diagnostics_token)) return;
+        if (!$cm || ($this->generation !== null && $this->generation !== $cm->stationSetupGeneration())) return;
         if ($cm->station_setup_required && (!$this->generation || !\App\Models\StationSetupRun::applied($cm)->exists())) return;
         LabelPrinter::print($cm);
     }

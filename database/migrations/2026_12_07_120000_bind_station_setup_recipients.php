@@ -25,9 +25,13 @@ return new class extends Migration {
                 DB::table('projects')->select('id')->whereNotNull('station_setup')))
             ->update(['station_setup_required' => true, 'phase' => 'failed',
                 'phase_detail' => 'Installed OS access requires a fresh run after the enrollment upgrade.']);
+        // Earlier setup scripts published the diagnostics token itself as their run ID.
+        DB::table('cms')->where('station_setup_required', true)
+            ->orWhereIn('project_id', DB::table('projects')->select('id')->whereNotNull('station_setup'))
+            ->update(['diagnostics_token' => null, 'diagnostics_requested_at' => null]);
         DB::table('station_setup_runs')->where('state', '!=', 'applied')->delete();
         DB::table('station_setup_runs')->where('state', 'applied')->update([
-            'state' => 'legacy_applied', 'host_key' => null, 'web_setup_code' => null, 'settings' => null,
+            'state' => 'legacy_applied', 'run' => '', 'host_key' => null, 'web_setup_code' => null, 'settings' => null,
         ]);
         // SQLite also sees bulk writes and prevents a changed identity regaining an old grant if later changed back.
         DB::unprepared(<<<'SQL'
@@ -37,7 +41,7 @@ return new class extends Migration {
                 OR OLD.project_id IS NOT NEW.project_id OR OLD.diagnostics_token IS NOT NEW.diagnostics_token
                 OR OLD.station_setup_required IS NOT NEW.station_setup_required
             BEGIN
-                DELETE FROM station_setup_runs WHERE cm_id = OLD.id AND run = OLD.diagnostics_token;
+                DELETE FROM station_setup_runs WHERE cm_id = OLD.id;
             END
             SQL);
     }
