@@ -113,8 +113,9 @@ class UtilityOsInitTest extends TestCase
     /** runs the init as rcS does ("start"); its console */
     protected function boot(): string
     {
-        $env = ['PATH' => $this->dir.'/bin:'.getenv('PATH'), 'UOS_PROC' => $this->dir.'/proc', 'UOS_SYS' => $this->dir.'/sys',
-                'UOS_TMP' => $this->dir.'/tmp'];
+        $env = ['PATH' => $this->dir.'/bin:'.dirname(self::path('rootfs-overlay/usr/bin/cmprovision-request')).':'.getenv('PATH'),
+                'UOS_PROC' => $this->dir.'/proc', 'UOS_SYS' => $this->dir.'/sys', 'UOS_TMP' => $this->dir.'/tmp',
+                'UOS_ETC' => $this->dir.'/etc', 'CMP_TRANSPORT_PROFILE' => $this->dir.'/tmp/transport'];
         $prefix = '';
         foreach ($env as $name => $value)
             $prefix .= $name.'='.escapeshellarg($value).' ';
@@ -148,6 +149,25 @@ class UtilityOsInitTest extends TestCase
             .'&cid=1501004a3a3333475012345678abcd00&csd=d02700328f5903ffffffffef8a404000&bootmode=2&uos=2026.10', $this->startUrl());
         $this->assertSame(['-g', '--retry', '10', '--retry-connrefused', '-o', $this->dir.'/tmp/script', '-w', '%{http_code}'],
             array_slice($this->curlCalls()[0], 0, 8));
+    }
+
+    public function test_an_incomplete_enrollment_stops_before_downloading_or_running_a_script()
+    {
+        $this->world(['proc/cmdline' => $this->cmdline().' cmprovision.transport=spki-v1']);
+        $this->boot();
+        $this->assertSame([], $this->curlCalls());
+        $this->assertFileDoesNotExist($this->dir.'/ran');
+    }
+
+    public function test_an_enrolled_boot_expects_the_new_protocol_from_its_own_station()
+    {
+        $pin = 'sha256//'.base64_encode(str_repeat('x', 32));
+        $this->world(['proc/cmdline' => $this->cmdline().' cmprovision.transport=spki-v1 cmprovision.origin=https://stand.test cmprovision.spki='.$pin,
+                      'etc/cmprovision-uos' => self::VERSION]);
+        $this->boot();
+        $this->assertStringStartsWith('https://stand.test/scriptexecute/secure?serial=', $this->startUrl());
+        $this->assertContains($pin, $this->curlCalls()[0]);
+        $this->assertFileDoesNotExist($this->dir.'/ran', 'the previous HTTP script format is refused');
     }
 
     public function test_without_readjumper_the_jumpers_stay_unread()

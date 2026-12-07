@@ -1,0 +1,54 @@
+#!/bin/sh
+# A single HTTP request to the station enrolled in this boot image. The pin identifies
+# the TLS peer even on a CM4 with no clock. Keep all URLs relative to that peer.
+set -eu
+export LC_ALL=C
+fail() { echo "cmprovision-request: $*" >&2; exit 64; }
+profile=${CMP_TRANSPORT_PROFILE:-/run/cmprovision-stand-profile}
+[ -f "$profile" ] || fail 'station transport profile is missing'
+{
+    IFS= read -r origin && IFS= read -r pin || fail 'incomplete station transport profile'
+    if IFS= read -r extra || [ -n "$extra" ]; then fail 'unexpected station profile data'; fi
+} < "$profile"
+case "$origin" in https://*) authority=${origin#https://} ;; *) fail 'station origin needs HTTPS' ;; esac
+case "$authority" in
+    *:*) host=${authority%:*}; port=${authority##*:}
+         case "$port" in ''|0*|*[!0-9]*) fail 'invalid station port' ;; esac
+         [ "${#port}" -le 5 ] && [ "$port" -le 65535 ] || fail 'invalid station port' ;;
+    *) host=$authority ;;
+esac
+printf '%s\n' "$host" | awk -F. '
+    length > 253 || !NF { exit 1 }
+    { for (i=1; i<=NF; i++) if (length($i)>63 || $i !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) exit 1 }
+' || fail 'invalid station host'
+case "$pin" in sha256//*=) digest=${pin#sha256//}; digest=${digest%=} ;; *) fail 'invalid station SPKI pin' ;; esac
+[ "${#digest}" -eq 43 ] || fail 'invalid station SPKI digest length'
+case "$digest" in *[!A-Za-z0-9+/]*|*[!AEIMQUYcgkosw048]) fail 'invalid station SPKI digest' ;; esac
+[ "$#" -ne 1 ] || [ "$1" != --check-profile ] || exit 0
+
+# These are the options used for reports, multipart forms, ranged downloads and files.
+# A future call needing another option has to declare whether it consumes a value.
+# In particular curl cannot acquire a second URL, options file, redirect, or proxy.
+value=0
+urls=0
+for arg do
+    shift
+    if [ "$value" -eq 1 ]; then
+        value=0
+    else
+        case "$arg" in
+            --connect-timeout|--max-time|--retry|--retry-delay|--keepalive-time|--output|-o|--write-out|-w|--header|-H|--form|-F|--form-string|--data-urlencode|-D|-C) value=1 ;;
+            --fail|--silent|--show-error|--retry-connrefused|-f|-s|-S|-g|-G|-fsS|-sS) ;;
+            //*) fail 'network-path URLs are forbidden' ;;
+            /*) case "$arg" in *[[:cntrl:]]*|*\\*|*'#'*) fail 'invalid station-relative URL' ;; esac
+                urls=$((urls + 1)); arg=$origin$arg ;;
+            *) fail 'expected a station-relative URL or supported transfer option' ;;
+        esac
+    fi
+    set -- "$@" "$arg"
+done
+[ "$urls" -eq 1 ] && [ "$value" -eq 0 ] || fail 'expected one station-relative URL and complete options'
+# -q must be first to suppress curlrc. SPKI is the station credential; a cold
+# clock and the system-wide public CA set do not participate in this trust model.
+exec curl -q --globoff --noproxy '*' --proto '=https' --proto-redir '=https' --max-redirs 0 \
+    --insecure --pinnedpubkey "$pin" "$@"
