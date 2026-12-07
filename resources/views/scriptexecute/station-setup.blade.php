@@ -5,7 +5,9 @@ set -eu
 ROOT=$(mktemp -d /tmp/cmprovision-station.XXXXXX)
 mounted=0
 sshd=
+enrollment=
 cleanup() {
+    if [ -n "$enrollment" ]; then rm -f "$enrollment/target"; rmdir "$enrollment"; enrollment=; fi
     if [ -n "$sshd" ]; then kill "$sshd" 2>/dev/null || true; wait "$sshd" 2>/dev/null || true; fi
     for part in dev proc sys run; do
         if mountpoint -q "$ROOT/$part"; then umount "$ROOT/$part" || return 1; fi
@@ -80,33 +82,43 @@ sshd=$!
 sleep 1
 kill -0 "$sshd" || { echo 'Station setup SSH service failed to start'; exit 1; }
 awk '{print $1" "$2}' "$SETUP/host.pub" >"$SETUP/host-public"
-@if (($stationProfile ?? 'station') === 'raspios')
+# Public values for an operator physically at this target. The private key stays in the chroot's RAM filesystem.
+mkdir -m 0700 /run/cmprovision-enrollment
+enrollment=/run/cmprovision-enrollment
+fingerprint=$(chroot "$ROOT" /usr/bin/ssh-keygen -E sha256 -lf /run/cmprovision-station-setup/host.pub | awk '{print $2}')
+case "$fingerprint" in SHA256:*) ;; *) echo 'Cannot read the local target fingerprint'; exit 1 ;; esac
+{ printf 'Generation %s\n' {!! escapeshellarg($stationRun) !!}; printf 'Fingerprint %s\n' "$fingerprint"; } >"$enrollment/target"
+if [ -c /dev/tty1 ]; then cat "$enrollment/target" >/dev/tty1 || true; fi
 attempt=0
+waiting=0
 while :; do
-    status=$(curl -sS --connect-timeout 5 --max-time 80 -o "$SETUP/result" -w '%{http_code}' \
+    status=$(curl -sS --connect-timeout 5 --max-time 125 -o "$SETUP/result" -w '%{http_code}' \
         --data-urlencode {!! escapeshellarg('serial='.$stationSerial) !!} \
         --data-urlencode {!! escapeshellarg('run='.$stationRun) !!} \
         --data-urlencode "host_key@$SETUP/host-public" \
         {!! escapeshellarg($stationUrl) !!}) || status=000
     result=$(cat "$SETUP/result" 2>/dev/null || true)
     if [ "$status" = 200 ] && [ "$result" = applied ]; then break; fi
+    if [ "$status" = 202 ] || [ "$status" = 503 ]; then
+        waiting=$((waiting + 1))
+        if [ "$waiting" -ge 4320 ]; then echo 'Target authorization expired; start a fresh run'; exit 1; fi
+        sleep 10
+        continue
+    fi
+    case "$status" in
+        403|409) echo 'This target or run is no longer authorized'; exit 1 ;;
+    esac
+@if (($stationProfile ?? 'station') === 'raspios')
     case "$result" in
 @foreach (\App\Support\ImageAccessFailure::MESSAGES as $code => $message)
         {!! escapeshellarg('image-access:error:'.$code) !!}) printf '%s\n' {!! escapeshellarg($message) !!}; exit 1 ;;
 @endforeach
     esac
+@endif
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 3 ]; then echo 'Installed OS access setup was not confirmed; check the board connection and image compatibility'; exit 1; fi
     sleep 2
 done
-@else
-curl -fsS --max-time 80 --retry 2 --retry-delay 2 \
-    --data-urlencode {!! escapeshellarg('serial='.$stationSerial) !!} \
-    --data-urlencode {!! escapeshellarg('run='.$stationRun) !!} \
-    --data-urlencode "host_key@$SETUP/host-public" \
-    {!! escapeshellarg($stationUrl) !!} >"$SETUP/result"
-[ "$(cat "$SETUP/result")" = applied ] || { echo 'Station setup was not confirmed'; exit 1; }
-@endif
 sync
 cleanup
 trap - EXIT

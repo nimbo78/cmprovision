@@ -44,22 +44,34 @@ storage. Each run keeps an encrypted settings snapshot, so editing a project dur
 the destination's credentials. Successful delivery clears that snapshot; expired runs are removed by the
 queue and before preparing further runs. Backups containing the database and application key remain sensitive.
 
-After verification, the utility OS mounts the written system and starts its SSH server temporarily on
-TCP 2224. Its host key and restricted authorized key exist only in a temporary RAM filesystem. The server
-pins the announced SSH host key and checks the serial, storage CID and run identifier before sending settings
-through SSH stdin. Credentials never go into the shared image download, generated shell script or HTTP response.
-The temporary listener is stopped after setup; its authorization is not installed for normal SSH access.
+## Authorize the target
 
-The initial bootstrap still relies on the **isolated provisioning network**, like the image download itself.
-SSH protects settings from passive capture; the unauthenticated PXE/HTTP bootstrap does not protect against
-an attacker actively replacing that bootstrap. A changed host key or identity is refused rather than accepted again.
+After verifying the written image, the target generates a temporary Ed25519 host key in RAM. Its physical HDMI console shows the run generation and the full OpenSSH SHA256 fingerprint. A local operator on the target can also read both values from `/run/cmprovision-enrollment/target` while setup is waiting.
+
+The temporary SSH service listens on TCP 2224 with a restricted authorized key. Both keys live in RAM and the listener stops when setup ends. Credentials travel through SSH stdin. The shared image, shell script and HTTP response carry no project credentials.
+
+Headless targets also need an independently verified fingerprint. **First web administrator in browser** makes the web setup code available on the source station after delivery. Use a fresh generation if the approved fingerprint was entered incorrectly.
+
+Open a local administrator session or a trusted management SSH session **on the source provisioner**. Use the two values you read independently from the intended target.
+
+```sh
+sudo -u www-data /var/lib/cmprovision/artisan station-setup:authorize '<generation>' 'SHA256:<full fingerprint>'
+```
+
+Check the project, serial, MAC, storage CID and fingerprint, then confirm. The next matching target poll starts delivery. SSH verifies possession of the approved key before passing the settings to the image helper. Each target and run needs its own approval, including every device in a batch with **Configure installed OS access** enabled. Ordinary image writing and EEPROM-only USB Prep can proceed without enrollment.
+
+A grant expires 12 hours after the run is prepared. A new generation or a changed target needs a new approval. Backups omit the temporary grants. Upgrading interrupts older unfinished access-setup runs, and the CM history retains their result. The target's own boot chain and the executable code that displays its fingerprint must be trusted. The existing network bootstrap fetches executable content over HTTP.
 
 An identical request can be retried if its success response was lost. A partially applied setup accepts only
 the same settings snapshot. If power fails before setup finishes, the image's first-boot coordinator refuses
 to start application services with an incomplete configuration; repeat the image write. A failure is shown in
 the post-install phase. Do not place credentials in a custom script to work around it.
 
+If a target lost power during setup, run `sudo -u www-data /var/lib/cmprovision/artisan station-setup:cancel` on the source to list active generations. Run the command again with the exact generation as its argument to retire that run. It retains the CM history and revokes further delivery. Stop any previous write on the physical board before starting a fresh run.
+
 ## Validation status
+
+The hardware results below predate per-run fingerprint authorization.
 
 > [!NOTE]
 > Hardware acceptance of the `2.30.2` image found a missing update-recovery dispatcher on first boot.

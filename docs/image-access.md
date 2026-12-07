@@ -15,6 +15,8 @@ flowchart LR
 
 The shared image file remains unchanged. Each device receives the project's access settings after its written image passes verification, before the remaining post-install scripts and first boot.
 
+For each run with installed OS access enabled, confirm the temporary host key fingerprint on the source provisioner using the value read from the physical target. This includes sensors receiving only project SSH settings. [Authorize the target](station-project-setup.md#authorize-the-target)
+
 ## Configure access
 
 1. Select the OS image, `/dev/mmcblk0` storage and **Verify that image was written correctly**.
@@ -64,6 +66,8 @@ The built-in setup is a post-install helper delivered through temporary, restric
 An interrupted application is not success. Identical retries use the same run receipt; different settings require a fresh verified write. Projects and this profile can be [transferred between stations](configuration-transfer.md), with password protection when credentials are included.
 
 ## Validation status
+
+The hardware results below predate per-run fingerprint authorization.
 
 The generic helper has been checked on disposable real arm64 Raspberry Pi OS root filesystems under QEMU: first-user rename, existing-account password update, key-only sudo, preserved IDs/home/groups, real OpenSSH/sudo checks, unsafe-rename and conflicting-policy failures, including SSH chroots. The complete WLAN Pi OS 26.10 image also passed existing `wlanpi` password and key-only tests.
 
