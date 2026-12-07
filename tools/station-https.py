@@ -5,10 +5,13 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import fcntl
 import http.client
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import ipaddress
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -28,8 +31,11 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 SITE = Path('/etc/nginx/sites-enabled/cmprovision-https.conf')
 STATE = Path('/etc/cmprovision-https')
 ORIGIN = Path('/etc/cmprovision/management-origin')
+PROBES = Path('/run/cmprovision-https-probes')
 HTTP_SITE = Path('/etc/nginx/sites-available/cmprovision')
 REFERENCE = Path('/usr/share/cmprovision/nginx/original-site')
+MODULE_SITE = '/etc/nginx/sites-enabled/cmprovision-module-https.conf'
+MODULE_HELPER = Path('/usr/sbin/cmprovision-module-https')
 MANAGED = '# Managed by cmprovision-https\n'
 PEM_LIMIT = 128 * 1024
 
@@ -183,7 +189,7 @@ def update_site(previous, content, verify=None):
         reload_nginx()
         if verify:
             verify()
-    except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt):
+    except BaseException:
         if previous is None:
             SITE.unlink(missing_ok=True)
         else:
@@ -282,6 +288,23 @@ def prepare_http():
         raise
 
 
+def known_module_site(filename, content):
+    if filename != MODULE_SITE or not content.startswith('# Managed by cmprovision-module-https\n') or not MODULE_HELPER.is_file():
+        return False
+    address = re.search(r'^    server_name (172\.20\.0\.[12]);$', content, re.M)
+    port = re.search(r'^    listen (\d{1,5}) ssl;$', content, re.M)
+    if not address or not port:
+        return False
+    # Compare with the installed module helper's complete configuration, including its access rules.
+    loader = SourceFileLoader('cmprovision_module_site', str(MODULE_HELPER))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    try:
+        loader.exec_module(module)
+        return content.rstrip() == module.configuration(address[1], int(port[1])).rstrip()
+    except (AttributeError, ImportError, OSError, ValueError):
+        return False
+
+
 def foreign_site():
     if HTTP_SITE.is_file() and not stock_site(HTTP_SITE.read_text()):
         return True
@@ -291,6 +314,8 @@ def foreign_site():
         return True
     for section in re.split(r'^# configuration file ', result.stdout.decode(errors='replace'), flags=re.M)[1:]:
         filename, _, data = section.partition(':\n')
+        if known_module_site(filename, data):
+            continue
         data = re.sub(r'#[^\n]*', '', data)
         if not re.search(r'\blisten\s+[^;]*\bssl\b', data):
             continue
@@ -369,14 +394,17 @@ def stage():
             raise
 
 
-def check_management_http(tls, origin):
+def check_management_http(tls, origin, proof=None):
     # The ACL can intentionally deny the station as a client. The updater
     # additionally checks the real local Laravel/FPM endpoint independently.
     host = urlsplit(origin).netloc
-    tls.sendall(f'GET /login HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode('ascii'))
+    probe_header = f'X-Cmprovision-Probe: {proof[0]}\r\n' if proof else ''
+    tls.sendall(f'GET /login HTTP/1.1\r\nHost: {host}\r\n{probe_header}Connection: close\r\n\r\n'.encode('ascii'))
     with http.client.HTTPResponse(tls) as response:
         response.begin()
-        if response.status == 403:
+        if proof and response.getheader('X-Cmprovision-Proof') != proof[1]:
+            raise ValueError('The HTTPS endpoint did not prove that it serves this station.')
+        if response.status == 403 and not proof:
             return
         if response.status == 200:
             body = response.read(1024**2)
@@ -405,13 +433,38 @@ def verify():
     probe_external(origin)
 
 
-def probe_external(origin):
+def probe_external(origin, select=False):
     parsed = urlsplit(origin)
     with socket.create_connection((parsed.hostname, parsed.port or 443), timeout=5) as tcp:
         with ssl.create_default_context().wrap_socket(tcp, server_hostname=parsed.hostname) as tls:
             leaf = x509.load_der_x509_certificate(tls.getpeercert(binary_form=True))
-            check_management_http(tls, origin)
+            PROBES.mkdir(mode=0o711, exist_ok=True)
+            if PROBES.is_symlink() or PROBES.stat().st_uid != 0 or PROBES.stat().st_mode & 0o022:
+                raise ValueError('The management probe directory must be owned and writable only by root.')
+            PROBES.chmod(0o711)
+            lookup, expected = secrets.token_hex(16), secrets.token_hex(32)
+            publish(PROBES/lookup, (expected+'\n').encode())
+            try:
+                # Only a verified TLS peer receives the lookup. The expected reply stays on this station.
+                if select:
+                    publish(ORIGIN, (origin+'\n').encode())
+                check_management_http(tls, origin, (lookup, expected))
+            finally:
+                (PROBES/lookup).unlink(missing_ok=True)
             print(origin, 'SHA-256', leaf.fingerprint(hashes.SHA256()).hex(':'))
+
+
+def register_external(origin):
+    previous = ORIGIN.read_bytes() if ORIGIN.exists() else None
+    try:
+        probe_external(origin, select=True)
+        publish(STATE/'policy', b'external\n', 0o600)
+    except BaseException:
+        if previous is None:
+            ORIGIN.unlink(missing_ok=True)
+        else:
+            publish(ORIGIN, previous)
+        raise
 
 
 def apply(args):
@@ -426,22 +479,19 @@ def apply(args):
         custom = SITE.is_symlink() or previous is not None and not previous.startswith(MANAGED.encode())
         if custom:
             if args.action == 'external':
-                probe_external(args.origin)
-                policy('external', args.origin)
+                register_external(args.origin)
                 return
             raise ValueError(f'{SITE} is an existing nginx site. Leave it under its current administrator.')
         prior_certificate = re.search(
             rb'^    ssl_certificate /etc/cmprovision-https/(certificate-[a-zA-Z0-9_]+)/fullchain\.pem;$',
             previous or b'', re.M)
         if args.action in ('disable', 'external'):
-            check = (lambda: probe_external(args.origin)) if args.action == 'external' else None
+            check = (lambda: register_external(args.origin)) if args.action == 'external' else None
             if previous is not None:
                 update_site(previous, None, check)
             elif check:
                 check()
-            if args.action == 'external':
-                policy('external', args.origin)
-            else:
+            if args.action == 'disable':
                 policy('disabled')
         else:
             directory = Path(tempfile.mkdtemp(dir=STATE, prefix='certificate-'))
@@ -497,7 +547,7 @@ def main():
             verify()
             return
         apply(args)
-    except (OSError, ValueError, argparse.ArgumentTypeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, http.client.HTTPException, argparse.ArgumentTypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f'cmprovision-https: {error}\n')
     print({'install': 'HTTPS configuration applied.', 'external': 'External HTTPS origin registered.',
            'disable': 'Managed HTTPS site disabled.'}[args.action])

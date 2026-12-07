@@ -24,6 +24,13 @@ class ManagementTransport
             }
             $response = $next($request);
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
+            if ($request->isMethod('GET') && $request->is('login') && $request->headers->has('X-Cmprovision-Probe')) {
+                $proof = $this->origin->proof((string) $request->header('X-Cmprovision-Probe'));
+                if ($proof !== null) {
+                    $response->headers->set('X-Cmprovision-Proof', $proof);
+                    $response->headers->set('Cache-Control', 'no-store');
+                }
+            }
             return $response;
         }
 

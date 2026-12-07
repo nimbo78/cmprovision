@@ -60,6 +60,37 @@ class StationHttpsTest(unittest.TestCase):
                     self.assertFalse(site.exists())
                     self.assertFalse((root/'etc/origin').exists())
 
+    def test_module_and_management_sites_can_be_installed_in_either_order(self):
+        rendered = ('# Managed by cmprovision-module-https\nserver {\n    listen 8444 ssl;\n'
+                    '    server_name 172.20.0.1;\n    location / { return 404; }\n}\n')
+        for module_first in (True, False):
+            with self.subTest(module_first=module_first), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                enabled = root/'enabled'
+                enabled.mkdir()
+                site = enabled/'management.conf'
+                module = root/'installed-module-helper'
+                module.write_text('def configuration(address, port):\n    return '+repr(rendered)+'\n')
+                dump = (f'# configuration file {https.MODULE_SITE}:\n'+rendered).encode()
+                result = subprocess.CompletedProcess(['nginx', '-T'], 0, stdout=dump if module_first else b'')
+                with patch.multiple(https, STATE=root/'private', SITE=site, ORIGIN=root/'origin',
+                                    HTTP_SITE=root/'absent', MODULE_HELPER=module), \
+                        patch.object(https.subprocess, 'run', return_value=result), \
+                        patch.object(https, 'available_port', return_value=True), \
+                        patch.object(https.socket, 'gethostname', return_value='station1'):
+                    https.stage()
+                    self.assertTrue(site.is_file())
+                    original = site.read_bytes()
+                    result.stdout = dump
+                    https.stage()
+                    self.assertEqual(site.read_bytes(), original)
+                    self.assertFalse(https.foreign_site())
+                    for modified in (dump.replace(b'module-https.conf:', b'admin.conf:'),
+                                     dump.replace(b'return 404;', b'return 200;'),
+                                     dump.replace(b'# Managed by', b'# Created by')):
+                        result.stdout = modified
+                        self.assertTrue(https.foreign_site())
+
     def test_existing_certificate_listener_and_acl_are_adopted_verbatim(self):
         from argparse import Namespace
         import ipaddress

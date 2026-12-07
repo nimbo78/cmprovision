@@ -119,6 +119,9 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                     'architecture': self.command(['/usr/bin/dpkg', '--print-architecture'])}}
         value['accounts'] = []
         value['recovering'] = recovery
+        site = self.root/'etc/nginx/sites-available/cmprovision'
+        value['preserve_nginx_site'] = ((self.root/'usr/share/cmprovision/nginx/http-transport.conf').is_file()
+                                        and (site.exists() or site.is_symlink()))
         value['verified_packages'] = {package: self.package_files_verified(package) for package in ('cmprovision4', 'fpms-lite')}
         for line in read(self.root, 'etc/passwd').decode().splitlines():
             fields = line.split(':')

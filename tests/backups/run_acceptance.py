@@ -129,10 +129,14 @@ def run():
     stale = Path('/var/lib/cmprovision/storage/app/after-backup-'+uuid.uuid4().hex); stale.write_text('must disappear'); os.chown(stale, 33, 33)
     command('ip', 'link', 'set', 'bench0', 'address', '02:00:00:00:01:02')
     command('usermod', '--lock', 'backupoperator'); authorized.write_text('')
+    from acceptance_management_https import add_destination_acl
+    destination_site = add_destination_acl()
     plan = Restorer(store, system).run(archive, 'disposable full archive master password', apply=True,
         groups=['network', 'display', 'web'], selected_accounts=['backupoperator'],
         interfaces={name: name for name in ('bench0', 'restore-trunk', 'cv9c32a815')}, allow_snapshot=True)
     assert plan['preserved'] == ['ssh', 'host', 'role']
+    assert 'etc/nginx/sites-available/cmprovision' not in plan['system_files']
+    assert Path('/etc/nginx/sites-available/cmprovision').read_bytes() == destination_site
     assert not stale.exists()
     assert authorized.read_bytes() == key.with_suffix('.pub').read_bytes()
     assert next(line.split(':')[1] for line in Path('/etc/shadow').read_text().splitlines() if line.startswith('backupoperator:')) == password_hash

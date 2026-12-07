@@ -9,6 +9,9 @@ Type=oneshot
 ExecStart=/usr/sbin/cmprovision-https verify
 NoNewPrivileges=yes
 ProtectSystem=strict
+RuntimeDirectory=cmprovision-https-probes
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
 ProtectHome=yes
 PrivateTmp=yes
 

@@ -4,6 +4,8 @@
 
 Open **Settings → System → Backup** to create an encrypted station copy, configure remote storage and enable a schedule. Full restoration is an administrator command over SSH.
 
+A destination with management HTTPS keeps its existing `/etc/nginx/sites-available/cmprovision` during full and classic snapshot restores. Its TLS listeners and access rules belong to that station. The web restore group still covers the saved PHP configuration.
+
 > [!IMPORTANT]
 > Keep the archive master password separately. It is never included in the copy. Changing it affects future archives; older files still need their original password.
 

@@ -103,6 +103,29 @@ class ManagementTransportTest extends TestCase
         $this->get('http://172.20.0.1/scriptexecute?serial=invalid')->assertHeaderMissing('Set-Cookie');
     }
 
+    public function test_only_the_selected_https_login_returns_the_local_probe_proof(): void
+    {
+        $directory = sys_get_temp_dir().'/cmprov-proof-'.bin2hex(random_bytes(6));
+        mkdir($directory, 0700);
+        $id = bin2hex(random_bytes(16));
+        $proof = bin2hex(random_bytes(32));
+        try {
+            file_put_contents($directory.'/origin', "https://management.example:9443\n");
+            file_put_contents($directory.'/'.$id, $proof."\n");
+            $this->app->instance(\App\Support\ManagementOrigin::class,
+                new \App\Support\ManagementOrigin($directory.'/origin', $directory));
+            $this->withHeader('X-Cmprovision-Probe', $id);
+            $this->get('https://management.example:9443/login')->assertHeader('X-Cmprovision-Proof', $proof);
+            $this->get('https://other.example/login')->assertStatus(421)->assertHeaderMissing('X-Cmprovision-Proof');
+            $this->get('http://management.example:9443/login')->assertHeaderMissing('X-Cmprovision-Proof');
+            $this->get('https://management.example:9443/setup')->assertHeaderMissing('X-Cmprovision-Proof');
+        } finally {
+            unlink($directory.'/'.$id);
+            unlink($directory.'/origin');
+            rmdir($directory);
+        }
+    }
+
     public function test_safe_navigation_uses_the_advertised_origin_and_drops_no_secrets_in_redirects(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'cms-origin');

@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from acceptance_version import candidate_version
 from acceptance_wait import wait_worker_idle
+from acceptance_management_https import add_destination_acl, check_external_transitions
 
 sys.path.insert(0, '/usr/lib/cmprovision')
 from update_manifest import UpdateError, canonical_bytes
@@ -71,6 +72,7 @@ def run():
     system.command(['/usr/bin/systemctl', 'start', 'nginx', 'php8.4-fpm', 'cmprovision-network-init',
                     'cmprovision-first-admin.service'])
     origin, client = commission_station()
+    check_external_transitions(origin)
     system.http_health({})
     for name in ('cmprovision-dnsmasq', 'cmprovision-rpiboot'):
         assert enabled(name) == 'masked'
@@ -155,7 +157,10 @@ def run():
 
     def check_before_recovery(*args, **kwargs):
         check_offline_web()
-        return recover(*args, **kwargs)
+        destination_site = add_destination_acl()
+        result = recover(*args, **kwargs)
+        assert Path('/etc/nginx/sites-available/cmprovision').read_bytes() == destination_site
+        return result
 
     system.backup = check_before_snapshot
     system.recover = check_before_recovery
