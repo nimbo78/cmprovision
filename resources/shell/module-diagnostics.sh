@@ -165,7 +165,7 @@ cmp_diag_report() {
         (umask 077; cp "$DIAG_FILE" "$DIAG_STATE/pending-report.$$" && mv -f "$DIAG_STATE/pending-report.$$" "$DIAG_STATE/pending-report")
         cmp_diag_atomic pending "$DIAG_EVENT $1 $diag_collected $DIAG_TOKEN"
     fi
-    if diag_http=$(curl --silent --show-error --fail --connect-timeout 2 --max-time 5 -g \
+    if diag_http=$("${DIAG_CURL:-curl}" --silent --show-error --fail --connect-timeout 2 --max-time 5 -g \
         --output /dev/null --write-out '%{http_code}' \
         --form-string "diagnostics_token=$DIAG_TOKEN" -F "diagnostics=@$DIAG_FILE" "$DIAG_URL") && [ "$diag_http" = 204 ]; then
         cmp_diag_atomic ethernet-event "$DIAG_TOKEN $DIAG_EVENT"

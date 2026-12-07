@@ -19,8 +19,14 @@ led_cleanup() {
 }
 trap led_cleanup EXIT
 trap 'exit 0' HUP INT TERM
+@if ($server === '')
+LED_RUNTIME=$(mktemp -d "${FIRSTBOOT_RUNTIME_BASE:-/run}/cmprovision-leds.XXXXXX") || exit 1
+cp "$DIR/cmprovision-request" "$LED_RUNTIME/cmprovision-request" && cp "$DIR/transport" "$LED_RUNTIME/transport" || exit 1
+CMP_TRANSPORT_PROFILE=$LED_RUNTIME/transport
+PATH=$LED_RUNTIME:$PATH
+@endif
 if [ -x "$DIR/ledpattern" ] && "$DIR/ledpattern" check 2>/dev/null; then
-    LED_RUNTIME=$(mktemp -d "${FIRSTBOOT_RUNTIME_BASE:-/run}/cmprovision-leds.XXXXXX")
+    [ -n "$LED_RUNTIME" ] || LED_RUNTIME=$(mktemp -d "${FIRSTBOOT_RUNTIME_BASE:-/run}/cmprovision-leds.XXXXXX")
     if [ -n "$LED_RUNTIME" ] && cp "$DIR/ledpattern" "$LED_RUNTIME/ledpattern" && chmod 700 "$LED_RUNTIME/ledpattern"; then
         LEDPATTERN=$LED_RUNTIME/ledpattern
     fi
@@ -59,8 +65,8 @@ led_mode "$CURRENT"
 # request (including a partial response) means the result, never a latched Identify pattern.
 while :; do
     NEXT=$MODE
-    if ANSWER=$(curl -fsS --connect-timeout 2 --max-time 4 \
-            "http://$SERVER/scriptexecute?serial=$SERIAL&identify=poll&identify_run=$IDENTIFY_RUN" 2>/dev/null) \
+    if ANSWER=$({{ $requestCommand }} -fsS --connect-timeout 2 --max-time 4 \
+            "{{ $endpoint }}?serial=$SERIAL&identify=poll&identify_run=$IDENTIFY_RUN" 2>/dev/null) \
             && [ "$ANSWER" = identify ]; then
         NEXT=identify
     fi

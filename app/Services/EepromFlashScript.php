@@ -16,7 +16,7 @@ class EepromFlashScript
            the log as well, so the result is printed from a variable and never spelled out in the script. */
         return "#!/bin/sh\n"
              . "set -e\n"
-             . "curl --retry 10 --silent --show-error -g -o pieeprom.bin \"$url\"\n"
+             . \App\Support\ModuleTransport::command($url)." --retry 10 --silent --show-error -g -o pieeprom.bin \"$url\"\n"
              . "echo \"$sha256  pieeprom.bin\" | sha256sum -c\n"
              . 'flashrom -p "linux_spi:dev=/dev/spidev0.0,spispeed=16000" -w "pieeprom.bin" >flashrom.log 2>&1 || { cat flashrom.log; exit 1; }'."\n"
              . "cat flashrom.log\n"

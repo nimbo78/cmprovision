@@ -22,8 +22,10 @@ class StationSetupController extends Controller
             || !filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || !str_starts_with($address, '172.20.')
             || in_array($address, ['172.20.0.0', '172.20.0.1', '172.20.0.2', '172.20.255.255'], true))
             return response('Invalid station setup request.', 403)->header('Cache-Control', 'no-store');
-        return ModuleOperationLock::run([$serial], function () use ($serial, $nonce, $host, $address) {
+        return ModuleOperationLock::run([$serial], function () use ($serial, $nonce, $host, $address, $request) {
             $cm = Cm::where('serial', $serial)->first();
+            if ($cm?->pinned_transport && !$request->isSecure())
+                return response('', 403)->header('Cache-Control', 'no-store');
             $run = $cm ? StationSetupRun::where('cm_id', $cm->id)->first() : null;
             if (!$cm || !$run || $run->expires_at->isPast() || $cm->phase !== 'postinstall'
                 || !hash_equals((string) $cm->diagnostics_token, $nonce) || !hash_equals($run->run, $nonce)

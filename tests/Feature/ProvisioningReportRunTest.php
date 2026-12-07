@@ -37,6 +37,46 @@ class ProvisioningReportRunTest extends TestCase
         return Cm::where('serial', self::SERIAL)->firstOrFail();
     }
 
+    public function test_enrolled_script_requires_tls_and_uses_only_station_relative_downloads(): void
+    {
+        $path = '/scriptexecute/secure?serial='.self::SERIAL.'&model=CM4&mac=e4:5f:01:00:00:a1&storagesize=62500000';
+        $this->get($path)->assertStatus(403);
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+        $script = $this->get('https://stand.test'.$path)->assertOk()->getContent();
+        $this->assertStringStartsWith("#!/bin/sh\n# cmprovision-transport spki-v1\n", $script);
+        $this->assertStringContainsString('cmprovision-request', $script);
+        $this->assertStringContainsString('/tools/ledpattern', $script);
+        $this->assertStringNotContainsString('http://', $script);
+        $this->assertStringNotContainsString('stand.test', $script);
+        $this->assertDoesNotMatchRegularExpression('/(?:^|[ (])curl [^-\n]*-/', $script);
+    }
+
+    public function test_installed_service_keeps_the_station_profile_for_packages_reports_and_identify(): void
+    {
+        $run = view('scriptexecute.firstboot', ['server' => '', 'serial' => self::SERIAL, 'packages' => collect(),
+            'scripts' => collect(), 'reportToken' => 'example', 'identify_run' => 'example'])->render();
+        $this->assertStringContainsString('cmprovision-request', $run);
+        $this->assertStringContainsString('CMP_TRANSPORT_PROFILE', $run);
+        $this->assertStringNotContainsString('http://', $run);
+        $install = view('scriptexecute.oscheck-install', ['server' => ''])->render();
+        $this->assertStringContainsString('CMP_TRANSPORT_PROFILE', $install);
+        $this->assertStringContainsString('cmprovision-request', $install);
+    }
+
+    public function test_enrolled_run_protects_its_mark_and_cannot_restart_through_plain_http(): void
+    {
+        $path = '/scriptexecute/secure?serial='.self::SERIAL;
+        $this->get('https://stand.test'.$path.'&model=CM4&mac=e4:5f:01:00:00:a1&storagesize=62500000')->assertOk();
+        $cm = Cm::where('serial', self::SERIAL)->firstOrFail();
+        $cm->forceFill(['phase' => 'postinstall'])->save();
+        $token = $cm->report_token;
+        $this->get(self::URL.'&markkey=1')->assertForbidden();
+        $this->get('https://stand.test'.$path.'&markkey=1')->assertForbidden();
+        $this->get(self::URL.'&model=CM4&mac=e4:5f:01:00:00:a1')->assertForbidden();
+        $this->assertSame($token, $cm->fresh()->report_token);
+        $this->withHeader('X-Cmprovision-Run', $token)->get('https://stand.test'.$path.'&markkey=1')->assertNotFound();
+    }
+
     public function test_previous_executor_cannot_rewind_progress_or_finish_a_fresh_run(): void
     {
         $old = $this->start()->report_token;

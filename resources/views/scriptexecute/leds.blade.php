@@ -1,5 +1,6 @@
 {{-- The module's LEDs, for the provisioning script and for the server's refusal and error scripts.
      Defines functions only: the caller runs led_init first. Paths are variables for the tests. --}}
+@php($ledRequest = \App\Support\ModuleTransport::command(\App\Support\ModuleTransport::endpoint($server)))
 # LEDs: ACT by the Ethernet jack, PWR next to it. Patterns, chosen with an operator on a WLAN Pi M4+:
 #   progress  ACT blinks 10 times a second, PWR on (kernel timer)
 #   done      ACT and PWR take turns, each fading in and out
@@ -15,7 +16,7 @@ LEDPATTERN=$LED_TMP/ledpattern
 LED_POLL_SECONDS=${LED_POLL_SECONDS:-5}
 LED_IDENTIFY_POLL_SECONDS=${LED_IDENTIFY_POLL_SECONDS:-2}
 LED_PID=""
-LED_POLL_URL={!! escapeshellarg('http://'.$server.'/scriptexecute?serial='.rawurlencode($serial).'&identify=poll'.(!empty($diagnosticsToken) ? '&diagnostics_token='.$diagnosticsToken : '')) !!}
+LED_POLL_URL={!! escapeshellarg(\App\Support\ModuleTransport::endpoint($server).'?serial='.rawurlencode($serial).'&identify=poll'.(!empty($diagnosticsToken) ? '&diagnostics_token='.$diagnosticsToken : '')) !!}
 led_paths() {
     LED_ACT=$LEDS/led0; [ -e "$LEDS/ACT" ] && LED_ACT=$LEDS/ACT
     LED_PWR=$LEDS/led1; [ -e "$LEDS/PWR" ] && LED_PWR=$LEDS/PWR
@@ -24,7 +25,7 @@ led_paths
 
 # Fetch the helper (best effort: without it only the fading is lost) and show "in progress"
 led_fetch_helper() {
-    if ! { curl --silent --max-time 20 -g -o "$LEDPATTERN" "http://{{ $server }}/tools/ledpattern" \
+    if ! { {{ $ledRequest }} --fail --silent --max-time 20 -g -o "$LEDPATTERN" "{{ \App\Support\ModuleTransport::origin($server) }}/tools/ledpattern" \
            && chmod +x "$LEDPATTERN" && "$LEDPATTERN" check; }; then
         rm -f "$LEDPATTERN"
     fi
@@ -87,7 +88,7 @@ led_mode() {   # led_mode progress|done|fail|identify
 }
 
 led_asked() {   # does the operator want this module to identify itself?
-    LED_REPLY=$(curl --silent --max-time 4 -g "$LED_POLL_URL")
+    LED_REPLY=$({{ $ledRequest }} --silent --max-time 4 -g "$LED_POLL_URL")
     if [ "$LED_REPLY" = diagnostics ] && command -v cmp_diag_report >/dev/null 2>&1; then
         cmp_diag_report manual
         return 1

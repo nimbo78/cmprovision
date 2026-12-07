@@ -24,7 +24,7 @@ fetch_image() {
     got=$1
     quiet_since=$(date +%s)
     while :; do
-        curl -f -s -S -g --keepalive-time 15 --connect-timeout 10 -D "$WORK/fetch.hdr" -C "$got" \
+        {{ \App\Support\ModuleTransport::command($image_url) }} -f -s -S -g --keepalive-time 15 --connect-timeout 10 -D "$WORK/fetch.hdr" -C "$got" \
             -w '%{stderr}FETCHED %{size_download}\n' "$IMAGE_URL" 2>"$WORK/fetch.err"
         rc=$?
         n=$(sed -n 's/^FETCHED \([0-9][0-9]*\)$/\1/p' "$WORK/fetch.err" | tail -n 1)

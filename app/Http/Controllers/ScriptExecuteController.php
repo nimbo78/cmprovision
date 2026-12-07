@@ -72,6 +72,8 @@ class ScriptExecuteController extends Controller
      */
     public function __invoke(Request $req)
     {
+        if ($req->routeIs('module.enrolled') && !$req->isSecure())
+            return response('', 403)->header('Cache-Control', 'no-store');
         $this->serial = $req->query('serial');
         if (!$this->serial)
             abort(401);
@@ -96,7 +98,7 @@ class ScriptExecuteController extends Controller
         {
             if ($req->query("markkey"))
             {
-                return $this->moduleMarkKey();
+                return $this->moduleMarkKey($req);
             }
             else if ($req->query("identify"))
             {
@@ -152,6 +154,8 @@ exit 1
                 $cm = Cm::where('serial', $this->serial)->first();
                 if (!$cm)
                     return response('Unknown provisioning run.', 404);
+                if ($cm->pinned_transport && !$req->routeIs('module.enrolled'))
+                    return response('', 403);
                 $token = $req->header('X-Cmprovision-Run');
                 if ($cm->report_token !== null && (!is_string($token) || !hash_equals($cm->report_token, $token)))
                     return response('This report belongs to another provisioning run.', 409);
@@ -172,18 +176,22 @@ exit 1
     /* The module's key for the provisioner's mark (ModuleMark), asked for by the agent's installer while its run is in the
        post-installation step of a project with the mark: that script runs under sh -v, and a key written in it would land
        in the log. Nothing of it is logged here */
-    protected function moduleMarkKey()
+    protected function moduleMarkKey(Request $req)
     {
         $cm = Cm::where('serial', $this->serial)->first();
+        if ($cm?->pinned_transport && (!$req->routeIs('module.enrolled') || !$cm->report_token ||
+            !hash_equals($cm->report_token, (string) $req->header('X-Cmprovision-Run'))))
+            return response('', 403)->header('Cache-Control', 'no-store');
         $project = $cm && $cm->phase === 'postinstall' && $cm->project_id ? Project::find($cm->project_id) : null;
         $key = $project && $project->reprovision && $project->mark_boots > 0 ? app(ModuleMark::class)->moduleKey($cm->mac) : null;
-        return response($key === null ? '' : $key."\n", $key === null ? 404 : 200)->header('Content-Type', 'text/plain');
+        return response($key === null ? '' : $key."\n", $key === null ? 404 : 200)
+            ->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
     }
 
     /* Address of this server as the module reached it, for the links in the module's script */
     protected function moduleServer(Request $req)
     {
-        return (string) $req->server('HTTP_HOST');
+        return $req->routeIs('module.enrolled') ? \App\Support\ModuleTransport::ENROLLED : $req->getHttpHost();
     }
 
     /* What a module runs when it cannot be provisioned: the reason on its console, the failed state
@@ -269,6 +277,8 @@ exit 1
         if ($reason = ReprovisionIntent::guard($this->serial, Project::getActive(), $req->query('mac')))
             return $this->failureScript($req, $reason);
         $previous = $this->findForStart($req);
+        if ($previous?->pinned_transport && $previous->isActive() && !$req->routeIs('module.enrolled'))
+            return response('', 403)->header('Cache-Control', 'no-store');
         if ($previous && $previous->serial !== $this->serial && Cm::where('serial', $this->serial)->where('id', '!=', $previous->id)->exists())
         {
             // The serial the module says is another module's: it goes on under its own, in the script it gets and in
@@ -280,6 +290,9 @@ exit 1
         /* The USB preparation (2.12): a board that boots over USB while it is on gets the bootloader and no image */
         $usbBoot = $req->query('bootmode') == 3;
         $prep = $usbBoot && app(UsbPrep::class)->active();
+        $project = $prep ? null : Project::getActive();
+        if ($req->routeIs('module.enrolled') && ($prep || $project?->eeprom_firmware))
+            return $this->refuse('Enrolled boot cannot replace the station boot key with a generic EEPROM update. Stop USB Prep and select a project without EEPROM firmware.');
         if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot())
             return $this->failureScript($req, 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
         $known = $previous?->serial ?? $this->serial;
@@ -306,7 +319,6 @@ exit 1
             }
         }
 
-        $project = $prep ? null : Project::getActive();
         $image   = $project ? $project->image : null;
 
         /* The image resume (2.6.1): a module that stopped in its write goes on from its last durable piece, on the storage
@@ -337,6 +349,7 @@ exit 1
             'firmware' => $project ? $project->eeprom_firmware : null,
             'diagnostics_token' => Str::random(40),
             'report_token' => Str::random(40),
+            'pinned_transport' => $req->routeIs('module.enrolled'),
             'storage_diagnostics' => null,
             'storage_diagnostics_at' => null,
             'diagnostics_requested_at' => null,
@@ -444,7 +457,7 @@ exit 1
         if ($project->eeprom_firmware)
         {
             $setting = Setting::findOrFail('active_eeprom_sha256');
-            $eeprom_url = "http://$server/uploads/pieeprom.bin";
+            $eeprom_url = \App\Support\ModuleTransport::origin($server).'/uploads/pieeprom.bin';
             $eeprom_sha256 = $setting->value;
             $fscript = new Script;
             $fscript->id = 0;
@@ -530,7 +543,7 @@ exit 1
             'server' => $server,
             'storage' => $this->cm->provisioning_storage ?: '/dev/mmcblk0',
             'diagnosticsToken' => $this->cm->diagnostics_token,
-            'flash' => EepromFlashScript::make("http://$server/".UsbPrep::IMAGE, (string) $prep->imageSha()),
+            'flash' => EepromFlashScript::make(\App\Support\ModuleTransport::origin($server).'/'.UsbPrep::IMAGE, (string) $prep->imageSha()),
             'flashName' => $name,
         ])->header('Content-Type', 'text/plain');
     }
@@ -556,6 +569,7 @@ exit 1
         $this->adoptMac($previous, $this->macOf($req));
         $this->cm->fill(array_merge($this->moduleFields($req, $lookUp), [
             'report_token' => Str::random(40),
+            'pinned_transport' => $req->routeIs('module.enrolled'),
             'temp2' => null,
             'script_return_code' => null,
             'post_script_output' => null,
@@ -677,7 +691,7 @@ exit 1
                 $mark = app(ModuleMark::class)->key() === null
                     ? ['skip' => 'no mark key on the provisioner (php artisan sensor:mark-key --generate)']
                     : ['station' => ModuleMark::station(), 'boots' => (int) $project->mark_boots,
-                       'url' => 'http://'.$server.'/scriptexecute?serial='.rawurlencode((string) $this->cm->serial).'&markkey=1'];
+                       'url' => \App\Support\ModuleTransport::endpoint($server).'?serial='.rawurlencode((string) $this->cm->serial).'&markkey=1'];
             try {
                 $agent->script = app(ReprovisionAgent::class)->install($project->storage, app(ProvisionerKey::class)->ensure(), $mark);
             } catch (\RuntimeException|\InvalidArgumentException $e) {
@@ -696,12 +710,12 @@ exit 1
         if (!$image)
             return ['image_url' => null, 'image_bytes' => null, 'decompress' => null, 'pieces' => null, 'resume' => null];
         if (!$split)
-            return ['image_url' => "http://$server/uploads/".$image->filename_on_server, 'image_bytes' => (int) $image->filesize(),
+            return ['image_url' => \App\Support\ModuleTransport::origin($server).'/uploads/'.$image->filename_on_server, 'image_bytes' => (int) $image->filesize(),
                     'decompress' => self::DECOMPRESSORS[$image->filename_extension], 'pieces' => null, 'resume' => null];
 
         $mb = (int) $image->split_piece_mb;
         $offsets = $image->splitOffsets();
-        $data = ['image_url' => "http://$server/uploads/".$image->split_filename, 'image_bytes' => (int) end($offsets),
+        $data = ['image_url' => \App\Support\ModuleTransport::origin($server).'/uploads/'.$image->split_filename, 'image_bytes' => (int) end($offsets),
                  'decompress' => self::DECOMPRESSORS['gz'], 'pieces' => ['count' => count($offsets) - 2, 'mb' => $mb], 'resume' => null];
         if ($from !== null)
         {
@@ -757,7 +771,7 @@ exit 1
                 'reportToken' => $this->cm->report_token,
                 'scripts' => $firstboot_scripts, 'packages' => $packages,
                 'identify_run' => (string) $this->cm->provisioning_started_at->getTimestamp()])->render() : null,
-            'oscheck_install' => $osCheck ? view('scriptexecute.oscheck-install')->render() : null,
+            'oscheck_install' => $osCheck ? view('scriptexecute.oscheck-install', ['server' => $server])->render() : null,
         ]))->header('Content-Type', 'text/plain');
         ReprovisionIntent::started($this->cm);
         return $response;
@@ -1019,6 +1033,8 @@ exit 1
         $this->cm = Cm::where('serial', $this->serial)->first();
         if (!$this->cm)
             return '';
+        if ($this->cm->pinned_transport && !$req->routeIs('module.enrolled'))
+            return response('', 403);
 
         // New diagnostic-capable loops carry their run token; a previous run cannot revive this one.
         if ($req->query->has('diagnostics_token') && (!is_string($req->query('diagnostics_token'))
@@ -1050,6 +1066,7 @@ exit 1
     {
         abort_unless($req->isMethod('POST'), 405);
         $cm = Cm::where('serial', $this->serial)->firstOrFail();
+        abort_if($cm->pinned_transport && !$req->routeIs('module.enrolled'), 403);
         $token = $req->input('diagnostics_token');
         abort_unless(is_string($token) && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $token), 403);
         $file = $req->file('diagnostics');

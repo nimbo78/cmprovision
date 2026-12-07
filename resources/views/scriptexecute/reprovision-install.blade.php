@@ -43,7 +43,7 @@ CMPROVISION_AGENT_EOF
                  etc/systemd/system/cmprovision-mark.service; do
             [ ! -L "$ROOT/$p" ] || { echo 'mark skipped: installation path contains a symlink'; return 0; }
         done
-        MARK_KEY=$(curl -fsS --max-time 20 --retry 3 {!! escapeshellarg($mark['url']) !!} 2>/dev/null) || MARK_KEY=
+        MARK_KEY=$({{ \App\Support\ModuleTransport::command($mark['url']) }} -fsS --max-time 20 --retry 3 @if (str_starts_with($mark['url'], '/'))--header "X-Cmprovision-Run: $REPORT_TOKEN" @endif{!! escapeshellarg($mark['url']) !!} 2>/dev/null) || MARK_KEY=
         case "$MARK_KEY" in ''|*[!0-9a-f]*) echo 'mark skipped: the server gave no key'; return 0 ;; esac
         [ "${#MARK_KEY}" -eq 64 ] || { echo 'mark skipped: the server gave no key'; return 0; }
         mkdir -p "$M" "$S/multi-user.target.wants" || return 1

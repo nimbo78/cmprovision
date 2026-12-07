@@ -1,9 +1,17 @@
-#!/bin/sh
+{{ '#!/bin/sh' }}
+{{ $server === \App\Support\ModuleTransport::ENROLLED ? '# cmprovision-transport spki-v1' : '' }}
+@php($endpoint = \App\Support\ModuleTransport::endpoint($server))
+@php($requestCommand = \App\Support\ModuleTransport::command($endpoint))
 set -o pipefail
 
 export SERIAL="{{ $cm->serial }}"
-REPORT_TOKEN={!! escapeshellarg($cm->report_token ?? '') !!}
+export REPORT_TOKEN={!! escapeshellarg($cm->report_token ?? '') !!}
+@if ($server === \App\Support\ModuleTransport::ENROLLED)
+IFS= read -r origin < "$CMP_TRANSPORT_PROFILE" || exit 1
+export SERVER=${origin#https://}
+@else
 export SERVER="{{ $server }}"
+@endif
 export STORAGE="{{ $storage }}"
 export PART1="{{ $part1 }}"
 export PART2="{{ $part2 }}"
@@ -16,7 +24,7 @@ cmp_diag_report startup
 # the operator with a silent module.
 report() {
     for attempt in $(seq 1 60); do
-        status=$(curl --fail --silent --show-error -g --connect-timeout 10 --max-time 120 --retry 2 --retry-connrefused \
+        status=$({{ $requestCommand }} --fail --silent --show-error -g --connect-timeout 10 --max-time 120 --retry 2 --retry-connrefused \
             --header "X-Cmprovision-Run: $REPORT_TOKEN" --output /dev/null --write-out '%{http_code}' "$@")
         rc=$?
         [ "$rc" -eq 0 ] && return 0
@@ -33,7 +41,7 @@ report() {
 # timeouts and no retries, so a slow or missing answer never holds up provisioning.
 STORAGE_STAT=/sys/block/$(basename $STORAGE)/stat
 progress_mark() {
-    curl --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "http://{{ $server }}/scriptexecute" \
+    {{ $requestCommand }} --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "{{ $endpoint }}" \
         --header "X-Cmprovision-Run: $REPORT_TOKEN" \
         --data-urlencode "serial={{ $cm->serial }}" --data-urlencode "progress=$1" \
         --data-urlencode "detail=$2" --data-urlencode "sectors=$3" --data-urlencode "durable_mb=$4" || true
@@ -53,7 +61,7 @@ progress_start() {
 }
 # progress_note <bytes> <of bytes> <curl exit code>: the download broke and goes on from that byte (a line in the log)
 progress_note() {
-    curl --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "http://{{ $server }}/scriptexecute" \
+    {{ $requestCommand }} --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "{{ $endpoint }}" \
         --header "X-Cmprovision-Run: $REPORT_TOKEN" \
         --data-urlencode "serial={{ $cm->serial }}" --data-urlencode "progress=write" \
         --data-urlencode "resumed=$1" --data-urlencode "of=$2" --data-urlencode "curl=$3" || true
@@ -124,7 +132,7 @@ strings /tmp/pieeprom.bin |grep BUILD_TIMESTAMP= >>/tmp/eeprom_version
 vcgencmd bootloader_version >/tmp/eeprom_version || true
 vcgencmd bootloader_config >/tmp/eeprom_config || true
 @endif
-report -F 'eeprom_version=@/tmp/eeprom_version' -F 'eeprom_config=@/tmp/eeprom_config' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}"
+report -F 'eeprom_version=@/tmp/eeprom_version' -F 'eeprom_config=@/tmp/eeprom_config' "{{ $endpoint }}?serial={{ $cm->serial }}"
 @else
 # The run goes on after a restart (2.6.1): the run that flashed the bootloader reported it "before"
 @endif
@@ -140,11 +148,11 @@ sh -v /tmp/pre-{{$script->id}}.sh >>/tmp/pre.log 2>&1{!! $script->bg ? ' &' : ''
 RETCODE=$?
 if [ $RETCODE -ne 0 ]; then
     echo "Pre-installation script failed."
-    report -F 'log=@/tmp/pre.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=$RETCODE&phase=preinstall"
+    report -F 'log=@/tmp/pre.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=$RETCODE&phase=preinstall"
     finish fail
 fi
 @endforeach
-report -F 'log=@/tmp/pre.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=0&phase=preinstall"
+report -F 'log=@/tmp/pre.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=0&phase=preinstall"
 @endif
 
 # flashrom is done with the SPI bus (the EEPROM flash is a pre-install script): ACT can show progress
@@ -156,7 +164,7 @@ led_mode progress
 # A missing device must not turn into a regular file under /dev through dd's of= argument.
 if [ ! -b "$STORAGE" ]; then
     echo "Configured storage device $STORAGE is not present" > /tmp/storage-preflight.log
-    report -F 'log=@/tmp/storage-preflight.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=1&phase=storage"
+    report -F 'log=@/tmp/storage-preflight.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=1&phase=storage"
     finish fail
 fi
 write_image
@@ -168,7 +176,7 @@ else
     # The partition table goes last, so a failed write leaves none: on the next power cycle the module returns to network
     # boot (provisioning). Cleared again in case the write failed after it.
     dd if=/dev/zero of=$STORAGE bs=1M count=1 conv=fsync,notrunc 2>/dev/null || true
-    report -F 'log=@/tmp/dd.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=$RETCODE&phase=dd"
+    report -F 'log=@/tmp/dd.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=$RETCODE&phase=dd"
     finish fail
 fi
 
@@ -194,7 +202,7 @@ progress_stop
 @endif
 if [ $RETCODE -ne 0 ]; then
     echo "Postinstallation script failed."
-    report -F 'log=@/tmp/post.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=$RETCODE&phase=postinstall"
+    report -F 'log=@/tmp/post.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=$RETCODE&phase=postinstall"
     finish fail
 fi
 @endforeach
@@ -207,15 +215,15 @@ sh -v /tmp/oscheck-install.sh >>/tmp/post.log 2>&1
 RETCODE=$?
 if [ $RETCODE -ne 0 ]; then
     echo "Installing the OS check failed."
-    report -F 'log=@/tmp/post.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=$RETCODE&phase=postinstall"
+    report -F 'log=@/tmp/post.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=$RETCODE&phase=postinstall"
     finish fail
 fi
 @endif
-report -F 'log=@/tmp/post.log' "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&retcode=0&phase=postinstall"
+report -F 'log=@/tmp/post.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=0&phase=postinstall"
 @endif
 
 TEMP=`vcgencmd measure_temp`
-report "http://{{ $server }}/scriptexecute?serial={{ $cm->serial }}&alldone=1&temp=${TEMP:5}&verify={{ $project->verify }}"
+report "{{ $endpoint }}?serial={{ $cm->serial }}&alldone=1&temp=${TEMP:5}&verify={{ $project->verify }}"
 
 @if ($os_check)
 echo ""

@@ -115,3 +115,11 @@ The `build.sh` script enriches standard licensing output with `tools/utility-os/
 The OS launches a background CDC ACM diagnostic agent before waiting for eth0/DHCP. Ethernet is the primary reporting link; if no report is received within 90 seconds, a USB-connected provisioner can capture a hardware diagnostic snapshot via `cmprovision-usb-diagnostics`. The snapshot tool shares logic with server scripts; the agent exposes neither a login shell nor a block storage device. Newly detected board snapshots are isolated from future flashing runs. For full details, see [Module Diagnostics](module-diagnostics.md#automatic-usb-fallback).
 
 To limit parallel build jobs: `UOS_JOBS=4 sh tools/utility-os/build.sh`.
+
+## Enrolled CM4 transport
+
+A trusted boot image can bind the utility OS to one provisioning station. The trusted kernel command line supplies one value each for `cmprovision.transport=spki-v1`, `cmprovision.origin=https://<host>[:port]` and `cmprovision.spki=sha256//<base64 digest>`. The digest covers the leaf certificate's DER SubjectPublicKeyInfo. Supply the origin without a trailing slash. The utility OS checks the complete profile before its first request and stops if any field or the station key is invalid. The same profile protects the downloaded script, images (including Range requests), the run reports and the installed first-boot service.
+
+After a trusted USB or network boot, the module downloads the project image over Ethernet. USB Prep and projects that flash a generic EEPROM image stop before writing the module. A public EEPROM update can remove the station boot key. Select a project without an EEPROM update for this mode, and review EEPROM updates in the target OS and operator-authored scripts. [Raspberry Pi HTTP boot and the customer public key](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#http-boot)
+
+The enrolled client checks the public key in the TLS handshake before sending HTTP data. It does not depend on a working clock or public CA roots. Its trust starts with the boot image and its command line. Cold boot over ordinary TFTP alone provides no authenticated copy of either. Follow the [enrolled CM4 boot guide](enrolled-cm4-boot.md) to prepare and verify the boot artifact and station endpoint. [curl public-key pinning](https://curl.se/docs/manpage.html#--pinnedpubkey)
