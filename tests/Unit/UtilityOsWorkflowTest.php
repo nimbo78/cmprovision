@@ -38,8 +38,9 @@ class UtilityOsWorkflowTest extends TestCase
         $build = $this->job($w, 'build');
         $writer = $this->job($w, 'pull-request');
 
-        $this->assertStringContainsString('tools/utility-os/update.sh --check', $pins);
+        $this->assertStringContainsString('sh tools/utility-os/update.sh', $pins);
         $this->assertStringContainsString("github.event_name == 'schedule'", $pins);
+        $this->assertStringContainsString("needs.pins.outputs.changed == 'yes'", $build);
         foreach (['tools/utility-os/build.sh', 'tools/utility-os/test.sh'] as $script) {
             $this->assertStringContainsString($script, $build);
             $this->assertStringNotContainsString($script, $writer);
@@ -49,7 +50,8 @@ class UtilityOsWorkflowTest extends TestCase
             $this->assertStringNotContainsString(': write', $reader);
         }
         $this->assertStringContainsString("github.event_name == 'schedule'", $writer);
-        $this->assertStringContainsString("refs/heads/main", $writer);
+        $this->assertStringContainsString('refs/heads/main', $writer);
+        $this->assertStringContainsString("needs.pins.outputs.changed == 'yes'", $writer);
         $this->assertStringContainsString('contents: write', $writer);
         $this->assertStringContainsString('pull-requests: write', $writer);
         $this->assertStringContainsString('artifact-ids:', $writer);
@@ -104,6 +106,10 @@ class UtilityOsWorkflowTest extends TestCase
             'diagnostic fixture' => [['tests/fixtures/utility-os/messages.txt'], ['utility-os']],
             'kernel workflow' => [['.github/workflows/utility-os.yml'], ['utility-os']],
             'monthly artifact validation' => [['image/ci/monthly_utility.py'], ['utility-os']],
+            'release input validation' => [['image/ci/prepare_utility_release.py'], ['utility-os']],
+            'release packaging' => [['image/ci/package_utility_tree.py'], ['utility-os']],
+            'signed release metadata' => [['image/ci/update_release.py'], ['utility-os']],
+            'independent OS release workflow' => [['.github/workflows/utility-os-release.yml'], ['utility-os']],
             'display workflow' => [['.github/workflows/fpms.yml'], ['fpms']],
             'mixed' => [['tests/tools/test_hdmi_wallboard.py', 'utility-os/versions.env'], ['utility-os', 'fpms']],
         ];

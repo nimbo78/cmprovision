@@ -43,10 +43,10 @@ The temporary micro-OS boots via network or USB, and its local console provides 
 - GitHub Actions CI: `.github/workflows/utility-os.yml` runs identical builds and tests.
 
 Pull requests rebuild the OS when they change its sources, shipped network/USB boot files,
-diagnostic collector or USB protocol tests/fixtures, build helpers, or that workflow.
+diagnostic collector or USB protocol tests/fixtures, build or artifact validation helpers, or that workflow.
 HDMI/FPMS source and tests run in `.github/workflows/fpms.yml` without rebuilding the kernel;
 image-access tests retain their separate workflow. A PR touching both displays and OS inputs
-runs both sets of checks. Manual builds and the monthly update check remain available.
+runs both sets of checks. PR and manual builds also test the artifact handoff on a second read-only runner.
 
 The init system maintains backward compatibility with legacy formats, appending `uos=<version>` to start parameters. The server identifies targets by serial number, so parameter syntax is strictly preserved (`UtilityOsInitTest`).
 
@@ -79,14 +79,18 @@ CLI messages are recorded in `tests/fixtures/utility-os/messages.txt`. PHPUnit (
 Component update policy: Buildroot tracks the active LTS branch, kernel follows the latest `stable_*` tag, firmware uses the latest release, `raspberrypi/utils` tracks latest commit, and usbboot tracks the latest tag. Migration to subsequent Buildroot LTS releases is performed manually. Under [Buildroot LTS policy](https://buildroot.org/lts.html), starting in 2025 LTS releases occur in February of odd years (2025.02, 2027.02). The February 2026 release is not an LTS release.
 Checksums are strictly enforced: downloads with mismatched SHA-256 abort the build immediately. Partial downloads leave pinned versions unchanged.
 
-Scheduled CI runs execute updates monthly. If updates exist, CI compiles, tests, and opens a PR against `main` containing version diffs and binary sizes. (Requires GitHub Actions permissions in fork settings: Settings → Actions → General). PRs opened by `GITHUB_TOKEN` require manual workflow approval before test execution. See [GitHub documentation](https://docs.github.com/en/actions/concepts/security/github_token). Scheduled runs are automatically paused by GitHub after 60 days of repository inactivity; use "Enable workflow" to resume.
+Once a month CI checks the pinned versions. When a component changes, Buildroot compiles and QEMU tests the OS on a runner with read-only repository access. A separate job can then open a PR against `main` with the version changes and boot files. Review the diff and the build log linked from the PR, then check the candidate on the bench.
+
+On a fork, enable Actions and allow it to create pull requests in **Settings → Actions → General**. Approve the PR checks if GitHub requests approval. If GitHub pauses the schedule after 60 days of inactivity, select **Enable workflow**. [GitHub token permissions](https://docs.github.com/en/actions/concepts/security/github_token)
 
 ## Releasing a New OS Version
 
 1. Run `update.sh` (or merge CI PR), `build.sh`, and `test.sh`.
 2. Commit `utility-os/versions.env`, `scriptexecute64/`, and `tests/fixtures/utility-os/messages.txt`; run full PHPUnit test suite.
 3. Package `.deb`, deploy to provisioner, test on hardware via the UI switch: flashing with verification, EEPROM, LEDs, OS check, PoE restart resumption, and boot timings.
-4. Release cmprovision. Concurrently publish GitHub Release `utility-os-<version>` with the `legal-info` archive attached.
+4. On `main`, the independent Utility OS release workflow publishes `utility-os-<version>` with the signed update manifest, boot files and matching `legal-info` sources. Each release starts with an empty build cache so its compiler inputs come from the pinned sources. Allow time for a cold build. Only the release job receives the signing key. It uses a fresh runner and the expected version from the triggering commit. An already published version is skipped.
+
+If publication stops partway through an upload, select **Re-run failed jobs** in the original Actions run. The publisher can resume the draft from the same prepared artifacts while they are retained. It checks the hashes of files already uploaded before adding missing files.
 
 ## Source Code and Licensing
 

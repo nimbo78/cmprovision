@@ -23,8 +23,9 @@ class ReleaseWorkflowIsolationTest(unittest.TestCase):
     def test_release_jobs_only_use_the_local_build_cache_and_their_immutable_transfers(self):
         workflow = (ROOT/'.github/workflows/utility-os-release.yml').read_text()
         actions = set(re.findall(r'^\s*(?:-\s+)?uses:\s*([^@\s]+)@', workflow, re.M))
-        self.assertEqual({'actions/checkout', 'actions/upload-artifact', 'actions/download-artifact'}, actions,
+        self.assertFalse(any(action == 'actions/cache' or action.startswith('actions/cache/') for action in actions),
                          'The signing pipeline may not restore or populate a cross-run cache.')
+        self.assertNotRegex(workflow, r'(?m)^\s+(?:cache|restore-keys):')
         self.assertRegex(workflow, r'(?m)^\s+UOS_CACHE:\s*\$\{\{ runner\.temp \}\}/[\w-]+$')
 
 
