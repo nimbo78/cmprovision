@@ -60,8 +60,11 @@ jobs:
           DOCKERFILE
           docker run --rm --network none --user root \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/var/lib/cmprovision,readonly" \
-            --tmpfs /var/lib/cmprovision/storage/app --entrypoint python3 \
-            cmprovision-ssh-test -B tests/integration/station-setup-ssh.py
+            --tmpfs /var/lib/cmprovision/storage --tmpfs /var/lib/cmprovision/bootstrap/cache \
+            --entrypoint sh cmprovision-ssh-test -ec '
+              mkdir -p storage/app storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
+              exec python3 -B tests/integration/station-setup-ssh.py
+            '
   javascript:
     name: JavaScript
     runs-on: ubuntu-24.04
