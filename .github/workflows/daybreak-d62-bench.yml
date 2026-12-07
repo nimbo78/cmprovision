@@ -19,7 +19,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "3d403d76e4ba94528842f17a7bcdcef637dc049b"
           docker build --pull -f docker/Dockerfile -t cmprovision-d62-builder .
           source="$RUNNER_TEMP/bench-source"
-          mkdir -p "$source/debian"
+          mkdir -p "$source/debian" "$RUNNER_TEMP/d62-packages"
           git archive --format=tar -o "$RUNNER_TEMP/bench-source.tar" HEAD
           git show HEAD:debian/changelog > "$source/debian/changelog"
           sed -i '1s/(2.30.24)/(2.30.24+bench.3d403d7)/' "$source/debian/changelog"
