@@ -90,7 +90,7 @@ On a fork, enable Actions and allow it to create pull requests in **Settings →
 3. Package `.deb`, deploy to provisioner, test on hardware via the UI switch: flashing with verification, EEPROM, LEDs, OS check, PoE restart resumption, and boot timings.
 4. On `main`, the independent Utility OS release workflow publishes `utility-os-<version>` with the signed update manifest, boot files and matching `legal-info` sources. Each release starts with an empty build cache so its compiler inputs come from the pinned sources. Allow time for a cold build. Only the release job receives the signing key. It uses a fresh runner and the expected version from the triggering commit. An already published version is skipped.
 
-If publication stops partway through an upload, select **Re-run failed jobs** in the original Actions run. The publisher can resume the draft from the same prepared artifacts while they are retained. It checks the hashes of files already uploaded before adding missing files.
+If publication stops between uploads, select **Re-run failed jobs** in the original Actions run while the prepared artifacts are retained. The publisher verifies completed files and adds missing ones. If an interrupted upload leaves an empty or mismatched asset in the draft, publication stops for operator review.
 
 ## Source Code and Licensing
 
