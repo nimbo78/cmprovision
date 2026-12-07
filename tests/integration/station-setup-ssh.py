@@ -71,7 +71,8 @@ LogLevel VERBOSE
                 with socket.create_connection(('127.0.0.1', port), timeout=.1): break
             except OSError: time.sleep(.1)
         env = dict(os.environ, CMP_STATION_SSH_FIXTURE=directory, CMP_STATION_SSH_PORT=str(port))
-        result = subprocess.run(['php', 'vendor/bin/phpunit', 'tests/Feature/StationSetupSshTest.php'], cwd=app, env=env)
+        result = subprocess.run(['php', 'vendor/bin/phpunit', '--do-not-cache-result', '--fail-on-skipped',
+                                 'tests/Feature/StationSetupSshTest.php'], cwd=app, env=env)
         if result.returncode:
             print((root / 'sshd.log').read_text())
             raise SystemExit(result.returncode)
