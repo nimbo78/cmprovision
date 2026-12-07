@@ -3,10 +3,15 @@ Description=Verify the station management HTTPS certificate
 After=nginx.service network-online.target cmprovision-image-firstboot.service cmprovision-management-https.service
 Wants=nginx.service network-online.target
 ConditionPathExists=/etc/cmprovision/management-origin
+StartLimitIntervalSec=2min
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/cmprovision-https verify
+TimeoutStartSec=15s
+Restart=on-failure
+RestartSec=2s
 NoNewPrivileges=yes
 ProtectSystem=strict
 RuntimeDirectory=cmprovision-https-probes

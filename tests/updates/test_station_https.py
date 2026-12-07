@@ -140,6 +140,8 @@ class StationHttpsTest(unittest.TestCase):
         after = next(line for line in unit.splitlines() if line.startswith('After='))
         self.assertIn('cmprovision-management-https.service', after.split('=', 1)[1].split())
         self.assertIn('ExecStart=/usr/sbin/cmprovision-https verify', unit.splitlines())
+        self.assertIn('Restart=on-failure', unit.splitlines())
+        self.assertIn('StartLimitBurst=5', unit.splitlines())
 
     def test_bootstrap_stages_unique_persistent_keys_and_the_mdns_origin_without_nginx(self):
         fingerprints = []
