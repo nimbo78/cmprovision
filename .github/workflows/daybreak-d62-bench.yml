@@ -1,0 +1,38 @@
+name: d62 acceptance package
+on:
+  push:
+    branches: [codex/daybreak-d62-bench-3d403d7]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3d403d76e4ba94528842f17a7bcdcef637dc049b
+          persist-credentials: false
+      - name: Build the versioned test package from the reviewed revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "3d403d76e4ba94528842f17a7bcdcef637dc049b"
+          docker build --pull -f docker/Dockerfile -t cmprovision-d62-builder .
+          source="$RUNNER_TEMP/bench-source"
+          mkdir "$source"
+          git archive --format=tar HEAD | tar -xf - -C "$source"
+          sed -i '1s/(2.30.24)/(2.30.24+bench.3d403d7)/' "$source/debian/changelog"
+          test "$(dpkg-parsechangelog -l "$source/debian/changelog" -S Version)" = 2.30.24+bench.3d403d7
+          tar --format=ustar -cf "$RUNNER_TEMP/bench-source.tar" -C "$source" .
+          docker run --rm --user root --entrypoint sh \
+            -v "$GITHUB_WORKSPACE:/source:ro" -v "$RUNNER_TEMP:/output" \
+            cmprovision-d62-builder /source/tools/build-deb.sh /output/bench-source.tar /output/d62-packages
+          cd "$RUNNER_TEMP/d62-packages"
+          test "$(dpkg-deb -f cmprovision4_2.30.24+bench.3d403d7_all.deb Version)" = 2.30.24+bench.3d403d7
+          sha256sum -- *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cmprovision-d62-3d403d7
+          path: ${{ runner.temp }}/d62-packages/
+          if-no-files-found: error
+          retention-days: 3
