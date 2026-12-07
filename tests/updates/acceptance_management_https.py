@@ -74,19 +74,26 @@ def check_external_transitions(origin):
 
     try:
         sites = []
-        for port in (9443, 9444, 9445, 9446):
+        for port in (9443, 9444, 9445, 9446, 9448):
             server = original.replace(old_listener, f'    listen 127.0.0.1:{port} ssl;')
             if port == 9445:
                 server = server.replace('    location / {', '    location = /login { return 403; }\n    location / {')
             elif port == 9446:
                 server = server.replace('    location / {',
                     '''    location = /login { return 200 '<input name="email"><input name="password">'; }\n    location / {''')
+            elif port == 9448:
+                # This otherwise genuine external proxy depends on the managed listener it would replace.
+                proxy = (f'    location = /login {{ proxy_pass https://127.0.0.1:{endpoint.port}; '
+                         f'proxy_ssl_server_name on; proxy_ssl_name {endpoint.hostname}; proxy_ssl_verify on; '
+                         f'proxy_ssl_trusted_certificate {certificate}; proxy_set_header Host $http_host; }}\n')
+                server = server.replace('    location / {', proxy+'    location / {')
             sites.append(server)
         fixture.write_text('\n'.join(sites))
         reload()
         assert login_status(endpoint.port) == 200 and login_status(9443) == 421
         select(9445, success=False)
         select(9446, success=False)
+        select(9448, success=False)
         assert site.read_bytes() == saved_site and advertised.read_bytes() == saved_origin
         assert mode.read_bytes() == saved_mode and login_status(endpoint.port) == 200
         select(9443)

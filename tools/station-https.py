@@ -8,6 +8,7 @@ import http.client
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -155,9 +156,33 @@ def replace_config(content):
             temporary.unlink(missing_ok=True)
 
 
+def accepting_nginx_workers(master):
+    child_list = Path(f'/proc/{master}/task/{master}/children')
+    if not child_list.is_file():
+        return set()
+    accepting = set()
+    for pid in child_list.read_text().split():
+        try:
+            title = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0', 1)[0]
+            if title == b'nginx: worker process':
+                accepting.add(pid)
+        except FileNotFoundError:
+            pass
+    return accepting
+
+
 def reload_nginx():
     subprocess.run(['/usr/sbin/nginx', '-t'], check=True)
+    master = subprocess.check_output(['/usr/bin/systemctl', 'show', '-p', 'MainPID', '--value', 'nginx.service'],
+                                     text=True, timeout=5).strip()
+    previous = accepting_nginx_workers(master) if master.isdigit() else set()
     subprocess.run(['/usr/bin/systemctl', 'reload', 'nginx.service'], check=True)
+    # ExecReload sends HUP and returns before old workers stop accepting new TCP connections.
+    for _ in range(100):
+        if not previous or not previous.intersection(accepting_nginx_workers(master)):
+            return
+        time.sleep(0.05)
+    raise ValueError('nginx did not switch its listening workers to the new configuration.')
 
 
 def verify_listener(args, fingerprint, application=False):
@@ -368,6 +393,7 @@ def stage():
         raise ValueError('The station TLS directory must be private and administrator-owned.')
     with (STATE/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        restore_external_transition(live=False)
         current = existing_endpoint()
         if current:
             args, directory = current
@@ -433,7 +459,7 @@ def verify():
     probe_external(origin)
 
 
-def probe_external(origin, select=False):
+def probe_external(origin):
     parsed = urlsplit(origin)
     with socket.create_connection((parsed.hostname, parsed.port or 443), timeout=5) as tcp:
         with ssl.create_default_context().wrap_socket(tcp, server_hostname=parsed.hostname) as tls:
@@ -443,28 +469,67 @@ def probe_external(origin, select=False):
                 raise ValueError('The management probe directory must be owned and writable only by root.')
             PROBES.chmod(0o711)
             lookup, expected = secrets.token_hex(16), secrets.token_hex(32)
-            publish(PROBES/lookup, (expected+'\n').encode())
+            publish(PROBES/lookup, (origin+'\n'+expected+'\n').encode())
             try:
                 # Only a verified TLS peer receives the lookup. The expected reply stays on this station.
-                if select:
-                    publish(ORIGIN, (origin+'\n').encode())
                 check_management_http(tls, origin, (lookup, expected))
             finally:
                 (PROBES/lookup).unlink(missing_ok=True)
             print(origin, 'SHA-256', leaf.fingerprint(hashes.SHA256()).hex(':'))
 
 
-def register_external(origin):
-    previous = ORIGIN.read_bytes() if ORIGIN.exists() else None
-    try:
-        probe_external(origin, select=True)
-        publish(STATE/'policy', b'external\n', 0o600)
-    except BaseException:
-        if previous is None:
-            ORIGIN.unlink(missing_ok=True)
-        else:
-            publish(ORIGIN, previous)
-        raise
+def restore_external_transition(live):
+    saved = STATE/'external-transition'
+    if not saved.is_file():
+        return
+    data = json.loads(saved.read_bytes())
+    old_site = data['site'].encode()
+    if (STATE/'policy').is_file() and (STATE/'policy').read_bytes() == b'external\n' and ORIGIN.is_file() \
+            and ORIGIN.read_text().strip() == data['candidate']:
+        saved.unlink()
+        return
+    if SITE.is_symlink() or SITE.exists() and SITE.read_bytes() != old_site:
+        raise ValueError('The HTTPS site changed during an interrupted switch. Inspect the local nginx configuration.')
+    replace_config(old_site)
+    if live:
+        reload_nginx()
+    restore_file(ORIGIN, data['origin'], 0o644)
+    restore_file(STATE/'policy', data['policy'], 0o600)
+    saved.unlink()
+
+
+def restore_file(path, previous, mode):
+    if previous is None:
+        path.unlink(missing_ok=True)
+    else:
+        publish(path, previous.encode(), mode)
+
+
+def register_external(origin, previous=None):
+    # First prove the actual candidate while the previous listener and public origin still serve.
+    probe_external(origin)
+    mode = STATE/'policy'
+    old_origin = ORIGIN.read_text() if ORIGIN.exists() else None
+    old_mode = mode.read_text() if mode.exists() else None
+    def commit():
+        if previous is not None:
+            # A proxy can depend on the very listener we are removing.
+            probe_external(origin)
+        try:
+            publish(ORIGIN, (origin+'\n').encode())
+            publish(mode, b'external\n', 0o600)
+        except BaseException:
+            restore_file(ORIGIN, old_origin, 0o644)
+            restore_file(mode, old_mode, 0o600)
+            raise
+    if previous is None:
+        commit()
+        return
+    saved = STATE/'external-transition'
+    publish(saved, json.dumps({'site': previous.decode(), 'origin': old_origin, 'policy': old_mode,
+                               'candidate': origin}).encode(), 0o600)
+    update_site(previous, None, commit)
+    saved.unlink()
 
 
 def apply(args):
@@ -475,6 +540,7 @@ def apply(args):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if Path('/run/cmprovision-updates/pending.json').exists() or Path('/run/cmprovision-backups/pending.json').exists():
             raise ValueError('Wait for station maintenance to finish.')
+        restore_external_transition(live=True)
         previous = SITE.read_bytes() if SITE.is_file() and not SITE.is_symlink() else None
         custom = SITE.is_symlink() or previous is not None and not previous.startswith(MANAGED.encode())
         if custom:
@@ -485,14 +551,12 @@ def apply(args):
         prior_certificate = re.search(
             rb'^    ssl_certificate /etc/cmprovision-https/(certificate-[a-zA-Z0-9_]+)/fullchain\.pem;$',
             previous or b'', re.M)
-        if args.action in ('disable', 'external'):
-            check = (lambda: register_external(args.origin)) if args.action == 'external' else None
+        if args.action == 'external':
+            register_external(args.origin, previous)
+        elif args.action == 'disable':
             if previous is not None:
-                update_site(previous, None, check)
-            elif check:
-                check()
-            if args.action == 'disable':
-                policy('disabled')
+                update_site(previous, None)
+            policy('disabled')
         else:
             directory = Path(tempfile.mkdtemp(dir=STATE, prefix='certificate-'))
             fullchain, key = directory/'fullchain.pem', directory/'privkey.pem'

@@ -17,20 +17,34 @@ class ManagementTransport
         // Only nginx or the administrator's isolated FastCGI terminator sets this parameter.
         if (in_array(strtolower((string) $request->server('HTTPS')), ['on', '1'], true)) {
             $canonical = $this->origin->read();
+            $actual = $request->getSchemeAndHttpHost();
+            $proof = null;
+            if ($request->headers->has('X-Cmprovision-Probe') && $request->isMethod('GET') && $request->is('login')
+                && !$request->getQueryString() && !$request->headers->has('Authorization')
+                && !$request->headers->has('Cookie') && $request->cookies->count() === 0) {
+                $proof = $this->origin->proof((string) $request->header('X-Cmprovision-Probe'), $actual);
+            }
             // The stand can use its own TLS listener for these sessionless module requests.
-            if ($canonical !== null && !$request->is('scriptexecute/secure', 'station-setup')
-                && $request->getSchemeAndHttpHost() !== $canonical) {
+            if ($canonical !== null && $actual !== $canonical && $proof === null
+                && !$request->is('scriptexecute/secure', 'station-setup')) {
                 return response('Use the configured station HTTPS address.', 421, ['Cache-Control' => 'no-store']);
             }
-            $response = $next($request);
-            $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
-            if ($request->isMethod('GET') && $request->is('login') && $request->headers->has('X-Cmprovision-Probe')) {
-                $proof = $this->origin->proof((string) $request->header('X-Cmprovision-Probe'));
-                if ($proof !== null) {
-                    $response->headers->set('X-Cmprovision-Proof', $proof);
-                    $response->headers->set('Cache-Control', 'no-store');
+            if ($proof === null) {
+                $response = $next($request);
+            } else {
+                // Generate the real first-setup redirect on this probe's origin. Other requests use the published origin.
+                $url = app('url');
+                $url->useOrigin($actual);
+                try {
+                    $response = $next($request);
+                } finally {
+                    $url->useOrigin($canonical);
                 }
+                $response->headers->remove('Set-Cookie');
+                $response->headers->set('X-Cmprovision-Proof', $proof);
+                $response->headers->set('Cache-Control', 'no-store');
             }
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
             return $response;
         }
 

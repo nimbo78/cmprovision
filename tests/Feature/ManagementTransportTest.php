@@ -78,7 +78,7 @@ class ManagementTransportTest extends TestCase
         $migration = require database_path('migrations/2026_12_07_140000_retire_plaintext_browser_sessions.php');
         $migration->up();
         $this->assertDatabaseMissing('sessions', ['id' => $sessionId]);
-        $this->assertNull($user->fresh()->getRememberToken());
+        $this->assertDatabaseHas('users', ['id' => $user->id, 'remember_token' => null]);
         $legacy = substr(config('session.cookie'), 0, -strlen('_tls1'));
         $this->withCookie($legacy, $sessionId)->withCookie(auth()->guard('web')->getRecallerName(),
             $user->id.'|previous-browser-remember-token|'.$user->getAuthPassword())
@@ -130,14 +130,21 @@ class ManagementTransportTest extends TestCase
         $proof = bin2hex(random_bytes(32));
         try {
             file_put_contents($directory.'/origin', "https://management.example:9443\n");
-            file_put_contents($directory.'/'.$id, $proof."\n");
+            file_put_contents($directory.'/'.$id, "https://candidate.example:9444\n".$proof."\n");
             $this->app->instance(\App\Support\ManagementOrigin::class,
                 new \App\Support\ManagementOrigin($directory.'/origin', $directory));
+            $candidate = 'https://candidate.example:9444';
+            $this->get($candidate.'/login')->assertStatus(421);
             $this->withHeader('X-Cmprovision-Probe', $id);
-            $this->get('https://management.example:9443/login')->assertHeader('X-Cmprovision-Proof', $proof);
+            $this->get($candidate.'/login')->assertHeader('X-Cmprovision-Proof', $proof);
+            $this->get('http://untrusted.example/setup')->assertRedirect('https://management.example:9443/setup');
+            $this->get('https://management.example:9443/login')->assertHeaderMissing('X-Cmprovision-Proof');
             $this->get('https://other.example/login')->assertStatus(421)->assertHeaderMissing('X-Cmprovision-Proof');
-            $this->get('http://management.example:9443/login')->assertHeaderMissing('X-Cmprovision-Proof');
-            $this->get('https://management.example:9443/setup')->assertHeaderMissing('X-Cmprovision-Proof');
+            $this->get($candidate.'/setup')->assertStatus(421)->assertHeaderMissing('X-Cmprovision-Proof');
+            $this->get($candidate.'/login?from=browser')->assertStatus(421)->assertHeaderMissing('X-Cmprovision-Proof');
+            $this->get($candidate.'/api/projects')->assertStatus(421);
+            $this->post($candidate.'/login')->assertStatus(421);
+            $this->withHeader('Authorization', 'Bearer fixture')->get($candidate.'/login')->assertStatus(421);
         } finally {
             unlink($directory.'/'.$id);
             unlink($directory.'/origin');

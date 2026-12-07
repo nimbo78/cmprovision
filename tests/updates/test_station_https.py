@@ -3,6 +3,8 @@ from importlib.util import module_from_spec, spec_from_loader
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
+import http.client
+import json
 import socket
 import subprocess
 import tempfile
@@ -198,6 +200,55 @@ class StationHttpsTest(unittest.TestCase):
                     https.update_site(b'old server', b'new server', failed_listener)
                 self.assertEqual(reload.call_count, 2)
             self.assertEqual(site.read_bytes(), b'old server')
+
+    def test_bad_http_response_after_removal_restores_owned_listener_and_keeps_old_origin(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            site, origin = root/'site', root/'origin'
+            previous = b'# Managed by cmprovision-https\nold server'
+            site.write_bytes(previous)
+            origin.write_text('https://old.example\n')
+            (private/'policy').write_text('managed\n')
+            observed = []
+            def probe(candidate):
+                observed.append((site.exists(), origin.read_text().strip()))
+                if site.exists():
+                    return
+                client, peer = socket.socketpair()
+                with client, peer:
+                    peer.sendall(b'Service temporarily unavailable\r\n\r\n')
+                    https.check_management_http(client, candidate)
+            with patch.multiple(https, STATE=private, SITE=site, ORIGIN=origin), \
+                    patch.object(https, 'probe_external', side_effect=probe), patch.object(https, 'reload_nginx') as reload:
+                with self.assertRaises(http.client.BadStatusLine):
+                    https.register_external('https://new.example', previous)
+            self.assertEqual(observed, [(True, 'https://old.example'), (False, 'https://old.example')])
+            self.assertEqual(site.read_bytes(), previous)
+            self.assertEqual(origin.read_text(), 'https://old.example\n')
+            self.assertEqual((private/'policy').read_text(), 'managed\n')
+            self.assertEqual(reload.call_count, 2)
+
+    def test_interrupted_external_switch_restores_the_original_site_before_nginx_starts(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            site, origin = root/'site', root/'origin'
+            saved = private/'external-transition'
+            transaction = {'site': '# Managed by cmprovision-https\nprevious server',
+                           'origin': 'https://previous.example\n', 'policy': 'managed\n', 'candidate': 'https://new.example'}
+            origin.write_text('https://new.example\n')
+            (private/'policy').write_text('managed\n')
+            saved.write_text(json.dumps(transaction))
+            with patch.multiple(https, STATE=private, SITE=site, ORIGIN=origin), patch.object(https, 'reload_nginx') as reload:
+                https.restore_external_transition(live=False)
+            self.assertEqual(site.read_text(), transaction['site'])
+            self.assertEqual(origin.read_text(), transaction['origin'])
+            self.assertEqual((private/'policy').read_text(), 'managed\n')
+            self.assertFalse(saved.exists())
+            reload.assert_not_called()
 
 
 if __name__ == '__main__':

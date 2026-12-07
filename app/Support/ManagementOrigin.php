@@ -15,12 +15,14 @@ class ManagementOrigin
             && preg_match('~\Ahttps://[a-z0-9.-]+(?::[0-9]{1,5})?\n?\z~D', $value) ? trim($value) : null;
     }
 
-    public function proof(string $id): ?string
+    public function proof(string $id, string $origin): ?string
     {
         if (!preg_match('/\A[a-f0-9]{32}\z/', $id)) {
             return null;
         }
-        $value = @file_get_contents($this->probes.'/'.$id, false, null, 0, 66);
-        return is_string($value) && preg_match('/\A[a-f0-9]{64}\n\z/', $value) ? trim($value) : null;
+        $value = @file_get_contents($this->probes.'/'.$id, false, null, 0, 580);
+        $fields = is_string($value) ? explode("\n", $value) : [];
+        return count($fields) === 3 && $fields[0] === $origin && $fields[2] === ''
+            && preg_match('/\A[a-f0-9]{64}\z/', $fields[1]) ? $fields[1] : null;
     }
 }
