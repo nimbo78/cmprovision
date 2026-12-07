@@ -37,6 +37,18 @@ class StationSetupSshTest extends TestCase
         $received = json_decode(file_get_contents($this->fixture.'/received'), true);
         $this->assertSame(['identity' => $this->identity(), 'settings' => $settings], $received);
     }
+    public function test_grant_expiring_during_the_ssh_identity_check_stops_apply(): void
+    {
+        $ssh = $this->transport();
+        try {
+            $ssh->deliver('127.0.0.1', $this->host(), $this->identity(), ['fixture' => 'private'], fn () => false);
+            $this->fail('Delivery outlived its authorization');
+        } catch (\RuntimeException $e) {
+            $this->assertFileDoesNotExist($this->fixture.'/received');
+            $this->assertStringContainsString('expired', $e->getMessage());
+        }
+    }
+
     public function test_wrong_identity_receives_no_credentials(): void
     {
         $ssh = $this->transport();

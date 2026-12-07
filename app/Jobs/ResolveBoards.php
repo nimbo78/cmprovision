@@ -110,7 +110,7 @@ class ResolveBoards implements ShouldQueue, ShouldBeUniqueUntilProcessing
         if ($found['warning'])
             Cmlog::create(['cm' => $cm->mac, 'board' => $cm->provisioning_board, 'loglevel' => 'warning', 'msg' => $found['warning']]);
         // a job of its own: a slow or silent printer never holds up the boards of the wave
-        if ($cm->phase !== 'failed' && $cm->project && $cm->project->label_moment === 'preinstall' && $cm->project->label)
+        if (!$cm->station_setup_required && $cm->phase !== 'failed' && $cm->project && $cm->project->label_moment === 'preinstall' && $cm->project->label)
             PrintLabel::dispatch($cm->id);
         return true;
     }

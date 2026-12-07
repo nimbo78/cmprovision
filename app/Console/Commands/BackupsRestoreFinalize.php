@@ -19,7 +19,7 @@ class BackupsRestoreFinalize extends Command
     {
         DB::transaction(function () {
             foreach (['jobs', 'failed_jobs', 'job_batches', 'sessions', 'cache', 'cache_locks', 'password_resets',
-                'password_reset_tokens', 'configuration_transfer_operations'] as $table) {
+                'password_reset_tokens', 'configuration_transfer_operations', 'station_setup_runs'] as $table) {
                 if (Schema::hasTable($table)) DB::table($table)->delete();
             }
             Cm::whereIn('phase', Cm::ACTIVE_PHASES)->update(['phase' => 'failed', 'phase_detail' => 'Interrupted before station backup restoration. Start a fresh run.']);

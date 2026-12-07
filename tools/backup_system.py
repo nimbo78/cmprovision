@@ -158,10 +158,7 @@ class LinuxBackupSystem:
             selected = [name for name in tables.splitlines() if name in RUNTIME_TABLES]
             redact = ''
             if 'station_setup_runs' in tables.splitlines():
-                has_code = self.command([*prefix, '/usr/bin/sqlite3', saved,
-                    "SELECT count(*) FROM pragma_table_info('station_setup_runs') WHERE name='web_setup_code'"])
-                if has_code == '1':
-                    redact = 'DELETE FROM station_setup_runs WHERE web_setup_code IS NOT NULL;'
+                redact = 'DELETE FROM station_setup_runs;'
             sql = 'PRAGMA foreign_keys=OFF; BEGIN; '+''.join('DELETE FROM "'+name+'";' for name in selected)+redact+' COMMIT; PRAGMA quick_check;'
             if redact:
                 # sqlite3 emits the secure_delete value. Keep the final integrity result separate.
