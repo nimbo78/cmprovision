@@ -220,6 +220,7 @@ SH);
         }
         $this->assertStringContainsString('firstboot=1', $calls[1]);
         $this->assertStringContainsString('identify=poll', $calls[2]);
+        $this->assertStringContainsString('X-Cmprovision-Run: '.str_repeat('b', 40), $calls[2]);
         $this->assertFileDoesNotExist($this->dir.'/inputs-remain');
     }
 

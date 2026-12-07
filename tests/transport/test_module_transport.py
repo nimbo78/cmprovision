@@ -48,6 +48,11 @@ class BootTransport(unittest.TestCase):
 
             def do_GET(self):
                 cls.seen.append((self.path, self.headers.get("Range"), self.headers.get("X-Cmprovision-Run")))
+                if self.path == "/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "/elsewhere")
+                    self.end_headers()
+                    return
                 body = b"fixture"
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
@@ -68,14 +73,14 @@ class BootTransport(unittest.TestCase):
         cls.addClassCleanup(cls.server.shutdown)
 
     def setUp(self):
-        self.assertTrue(CLIENT.is_file(), "the Utility OS must ship its pinned request client")
         self.profile = Path(self.temp.name) / "profile"
         self.seen.clear()
 
     def call(self, *args, origin=None, pin=None):
-        self.profile.write_text((self.origin if origin is None else origin) + "\n" +
-                                (self.pin if pin is None else pin) + "\n")
-        return subprocess.run(["sh", CLIENT, *args], env=dict(os.environ, CMP_TRANSPORT_PROFILE=str(self.profile)),
+        self.assertTrue(CLIENT.is_file(), "the Utility OS must ship its pinned request client")
+        content = (self.origin if origin is None else origin) + "\n" + (self.pin if pin is None else pin) + "\n"
+        self.profile.write_bytes(content.encode("ascii"))
+        return subprocess.run(["sh", CLIENT.as_posix(), *args], env=dict(os.environ, CMP_TRANSPORT_PROFILE=self.profile.as_posix()),
                               capture_output=True, timeout=5)
 
     def test_only_the_enrolled_station_receives_range_and_run_headers(self):
@@ -90,6 +95,11 @@ class BootTransport(unittest.TestCase):
         result = self.call("--silent", "--header", "X-Cmprovision-Run: fixture", "/scriptexecute", pin=other)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.seen, [])
+
+    def test_a_redirect_fails_without_sending_the_second_request(self):
+        result = self.call("--silent", "--header", "X-Cmprovision-Run: fixture", "/moved")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.seen, [("/moved", None, "fixture")])
 
     def test_only_one_station_relative_path_is_accepted(self):
         for args in [(self.origin + "/uploads/test",), ("//other.test/data",),

@@ -1033,13 +1033,19 @@ exit 1
         $this->cm = Cm::where('serial', $this->serial)->first();
         if (!$this->cm)
             return '';
-        if ($this->cm->pinned_transport && !$req->routeIs('module.enrolled'))
+        $enrolled = $req->routeIs('module.enrolled');
+        if (($this->cm->pinned_transport && !$enrolled) || ($enrolled && $req->query->has('diagnostics_token')))
             return response('', 403);
-
-        // New diagnostic-capable loops carry their run token; a previous run cannot revive this one.
-        if ($req->query->has('diagnostics_token') && (!is_string($req->query('diagnostics_token'))
-            || !$this->cm->diagnostics_token || !hash_equals($this->cm->diagnostics_token, $req->query('diagnostics_token'))))
+        // Keep the utility OS bearer out of URLs. The installed system polls with its own run credential.
+        $diagnosticPoll = $enrolled ? $req->hasHeader('X-Cmprovision-Diagnostics') : $req->query->has('diagnostics_token');
+        $diagnosticToken = $enrolled ? $req->header('X-Cmprovision-Diagnostics') : $req->query('diagnostics_token');
+        if ($diagnosticPoll && (!is_string($diagnosticToken) || !$this->cm->diagnostics_token || !hash_equals($this->cm->diagnostics_token, $diagnosticToken)))
             return '';
+        if ($this->cm->pinned_transport && !$diagnosticPoll) {
+            $runToken = $req->header('X-Cmprovision-Run');
+            if (!$req->query->has('identify_run') || !is_string($runToken) || !$this->cm->report_token || !hash_equals($this->cm->report_token, $runToken))
+                return response('', 403);
+        }
 
         // New-system loops belong to one run. Older utility OS scripts have no run parameter.
         if ($req->query->has('identify_run') && $req->query('identify_run') !== (string) $this->cm->provisioning_started_at?->getTimestamp())
@@ -1052,7 +1058,7 @@ exit 1
         }
         if ($this->cm->isIdentifying())
             return 'identify';
-        if ($req->query->has('diagnostics_token') && $this->cm->canCollectModuleDiagnostics()
+        if ($diagnosticPoll && $this->cm->canCollectModuleDiagnostics()
             && $this->cm->diagnostics_requested_at?->gt(now()->subSeconds(ModuleDiagnostics::REQUEST_SECONDS)))
             return 'diagnostics';
         return '';

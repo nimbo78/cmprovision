@@ -134,7 +134,10 @@ while :; do
     # A response may start with 200 and then end early. Only a complete download is executable.
     if [ "$CURL_EXIT" -ne 0 ]; then
         if [ "$protected" -eq 1 ]; then
-            case "$CURL_EXIT" in 1|2|4|51|60|64|77|90) transport_failure "station identity or TLS configuration rejected (curl $CURL_EXIT)" ;; esac
+            case "$CURL_EXIT" in
+                47) transport_failure 'the station returned an HTTP redirect' ;;
+                1|2|4|51|60|64|77|90) transport_failure "station identity or TLS configuration rejected (curl $CURL_EXIT)" ;;
+            esac
         fi
         say "download failed (HTTP $CODE), curl exit $CURL_EXIT: trying again in 10 seconds"
         sleep 10

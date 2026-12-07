@@ -50,5 +50,6 @@ done
 [ "$urls" -eq 1 ] && [ "$value" -eq 0 ] || fail 'expected one station-relative URL and complete options'
 # -q must be first to suppress curlrc. SPKI is the station credential; a cold
 # clock and the system-wide public CA set do not participate in this trust model.
-exec curl -q --globoff --noproxy '*' --proto '=https' --proto-redir '=https' --max-redirs 0 \
+# Redirect responses must fail even for file downloads without a caller-side status check.
+exec curl -q --globoff --noproxy '*' --proto '=https' --proto-redir '=https' --location --max-redirs 0 \
     --insecure --pinnedpubkey "$pin" "$@"

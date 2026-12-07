@@ -66,6 +66,9 @@ led_mode "$CURRENT"
 while :; do
     NEXT=$MODE
     if ANSWER=$({{ $requestCommand }} -fsS --connect-timeout 2 --max-time 4 \
+@if ($server === \App\Support\ModuleTransport::ENROLLED)
+            --header "X-Cmprovision-Run: $REPORT_TOKEN" \
+@endif
             "{{ $endpoint }}?serial=$SERIAL&identify=poll&identify_run=$IDENTIFY_RUN" 2>/dev/null) \
             && [ "$ANSWER" = identify ]; then
         NEXT=identify
