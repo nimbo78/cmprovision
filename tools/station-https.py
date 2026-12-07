@@ -16,6 +16,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,9 @@ HTTP_SITE = Path('/etc/nginx/sites-available/cmprovision')
 REFERENCE = Path('/usr/share/cmprovision/nginx/original-site')
 MODULE_SITE = '/etc/nginx/sites-enabled/cmprovision-module-https.conf'
 MODULE_HELPER = Path('/usr/sbin/cmprovision-module-https')
+LEGACY_UNIT = Path('/etc/systemd/system/cmprovision-management-https.service')
+LEGACY_CONFIG = Path('/etc/nginx/cmprovision-management-tls.conf')
+LEGACY_CERTIFICATE = Path('/etc/cmprovision-management-tls/server.crt')
 MANAGED = '# Managed by cmprovision-https\n'
 PEM_LIMIT = 128 * 1024
 
@@ -350,6 +354,47 @@ def foreign_site():
     return False
 
 
+def administrator_owned(path, file_type):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return file_type(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
+def legacy_management_endpoint():
+    """Recognize the earlier standalone nginx service and its configured public certificate."""
+    if not (administrator_owned(LEGACY_UNIT, stat.S_ISREG)
+            and administrator_owned(LEGACY_CONFIG, stat.S_ISREG)
+            and administrator_owned(LEGACY_CERTIFICATE.parent, stat.S_ISDIR)
+            and administrator_owned(LEGACY_CERTIFICATE, stat.S_ISREG)):
+        return None
+
+    command = rf'^ExecStart=/usr/sbin/nginx -c {re.escape(str(LEGACY_CONFIG))}(?:[ \t]|$)'
+    if not re.search(command, LEGACY_UNIT.read_text(), re.M):
+        return None
+    content = re.sub(r'#[^\n]*', '', LEGACY_CONFIG.read_text())
+    listeners = re.findall(r'^[ \t]*listen\s+([^;]+);', content, re.M)
+    if len(listeners) != 1:
+        return None
+    listener = re.fullmatch(r'(\d+\.\d+\.\d+\.\d+):443\s+ssl', listeners[0])
+    certificates = re.findall(r'^[ \t]*ssl_certificate\s+([^;]+);', content, re.M)
+    if not listener or certificates != [str(LEGACY_CERTIFICATE)]:
+        return None
+    if not re.search(r'^[ \t]*fastcgi_pass\s+unix:/run/php/cmprovision-fpm\.sock;', content, re.M):
+        return None
+
+    try:
+        address = management_address(listener[1])
+        certificate = x509.load_pem_x509_certificate(pem(LEGACY_CERTIFICATE))
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+    except (argparse.ArgumentTypeError, ValueError, x509.ExtensionNotFound):
+        return None
+    if address not in names.value.get_values_for_type(x509.IPAddress):
+        return None
+    return origin_for(str(address), 443), certificate
+
+
 def available_port(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         try:
@@ -403,7 +448,15 @@ def stage():
         choice = (STATE/'policy').read_text().strip() if (STATE/'policy').exists() else ''
         if choice == 'external':
             return
-        if choice or SITE.exists() or SITE.is_symlink() or foreign_site() or not available_port(8443):
+        if not choice and not SITE.exists() and not SITE.is_symlink():
+            legacy = legacy_management_endpoint()
+            if legacy:
+                # Publish the origin before recording the choice so an interrupted stage can retry.
+                publish(ORIGIN, (legacy[0]+'\n').encode())
+                publish(STATE/'policy', b'external\n', 0o600)
+                return
+        if (choice or SITE.exists() or SITE.is_symlink() or LEGACY_UNIT.exists() or LEGACY_UNIT.is_symlink()
+                or LEGACY_CONFIG.exists() or LEGACY_CONFIG.is_symlink() or foreign_site() or not available_port(8443)):
             ORIGIN.unlink(missing_ok=True)
             print('Automatic HTTPS was not opened. Use cmprovision-https install or external from the local console.', file=sys.stderr)
             return
@@ -461,9 +514,19 @@ def verify():
 
 def probe_external(origin):
     parsed = urlsplit(origin)
+    legacy = legacy_management_endpoint()
+    certificate = legacy[1] if legacy and origin == legacy[0] else None
+    if certificate is None:
+        context = ssl.create_default_context()
+    else:
+        # Trust this one administrator-managed certificate for its own origin only.
+        context = ssl.create_default_context(cadata=certificate.public_bytes(serialization.Encoding.PEM).decode('ascii'))
     with socket.create_connection((parsed.hostname, parsed.port or 443), timeout=5) as tcp:
-        with ssl.create_default_context().wrap_socket(tcp, server_hostname=parsed.hostname) as tls:
+        with context.wrap_socket(tcp, server_hostname=parsed.hostname) as tls:
             leaf = x509.load_der_x509_certificate(tls.getpeercert(binary_form=True))
+            fingerprint = leaf.fingerprint(hashes.SHA256())
+            if certificate is not None and fingerprint != certificate.fingerprint(hashes.SHA256()):
+                raise ValueError('The HTTPS listener certificate differs from the legacy nginx configuration.')
             PROBES.mkdir(mode=0o711, exist_ok=True)
             if PROBES.is_symlink() or PROBES.stat().st_uid != 0 or PROBES.stat().st_mode & 0o022:
                 raise ValueError('The management probe directory must be owned and writable only by root.')
@@ -475,7 +538,7 @@ def probe_external(origin):
                 check_management_http(tls, origin, (lookup, expected))
             finally:
                 (PROBES/lookup).unlink(missing_ok=True)
-            print(origin, 'SHA-256', leaf.fingerprint(hashes.SHA256()).hex(':'))
+            print(origin, 'SHA-256', fingerprint.hex(':'))
 
 
 def restore_external_transition(live):
