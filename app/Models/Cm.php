@@ -279,6 +279,10 @@ class Cm extends Model
        rollback) wrote over what they say. $project: the active project, looked up when not given. */
     public function resumableFrom(?Project $project = null)
     {
+        // A pinned connection authenticates the station, so a client report alone cannot prove prior disk contents.
+        if ($this->pinned_transport)
+            return null;
+
         $project = $project ?: Project::getActive();
         if (!$project || !$project->split_image || !$this->durable_bytes || !$this->durable_image_id)
             return null;

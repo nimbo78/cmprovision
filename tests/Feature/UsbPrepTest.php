@@ -102,6 +102,28 @@ class UsbPrepTest extends TestCase
         $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'pinned_transport' => true]);
     }
 
+    public function test_the_enrolled_usb_profile_can_provision_after_prep_released_an_allowed_service(): void
+    {
+        $this->activeProject();
+        $this->prep()->start();
+        $this->travel(60)->minutes();
+        $url = str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', self::USB);
+
+        $this->get($url)->assertSee('Finish USB Prep');
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->get(self::USB)->assertSee('USB Prep ended');
+
+        $this->rpibootLoad = 'masked';
+        $this->get($url)->assertSee('enable USB boot in the station role');
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+
+        $this->rpibootLoad = 'loaded';
+        $this->assertSame('inactive', $this->rpibootActive);
+        $this->get($url)->assertSee('/uploads/img.gz');
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'pinned_transport' => true]);
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+    }
+
     public function test_it_is_off_until_somebody_starts_it_and_goes_off_by_itself_after_an_idle_hour()
     {
         $this->assertFalse($this->prep()->active());

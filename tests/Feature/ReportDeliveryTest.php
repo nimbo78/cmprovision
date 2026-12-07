@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Support\ModuleTransport;
+use Illuminate\Support\Facades\Blade;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
@@ -43,7 +45,9 @@ class ReportDeliveryTest extends TestCase
             $this->assertMatchesRegularExpression('/^[0-9]+$/', $port, $server->getErrorOutput());
             $source = file_get_contents(resource_path('views/'.$template));
             $this->assertSame(1, preg_match('/^report\(\) \{\n.*?^\}/ms', $source, $match));
-            $run = new Process(['busybox', 'sh', '-c', $match[0]."\n".'report "$1"', 'test', 'http://127.0.0.1:'.$port.'/report'],
+            $url = 'http://127.0.0.1:'.$port.'/report';
+            $function = Blade::render($match[0], ['requestCommand' => ModuleTransport::command($url)], true);
+            $run = new Process(['busybox', 'sh', '-c', $function."\n".'report "$1"', 'test', $url],
                 null, ['PATH' => $dir.':'.getenv('PATH'), 'REPORT_TOKEN' => str_repeat('b', 40)]);
             $run->setTimeout(20)->run();
             $this->assertSame($success, $run->isSuccessful(), $run->getOutput().$run->getErrorOutput());

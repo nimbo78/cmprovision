@@ -47,7 +47,7 @@ Introduce the boot files through a physically trusted USB connection or verify t
 
 ### Physically connected CM4
 
-Put the intended board in USB device boot mode and connect it to the station over a trusted USB cable. With the cable free in cmprovision, run `sudo rpiboot -d "$HOME/cm4-boot/generation-1"` from the account that prepared the image. Keep the module's provisioning Ethernet connected for its HTTPS requests. This option applies the trust profile to this boot.
+Use a primary station with USB boot allowed in its role. Finish any USB Prep session and temporarily stop the regular rpiboot service to free the cable. Put the intended board in USB device boot mode and connect it to the station over a trusted USB cable. Run `sudo rpiboot -d "$HOME/cm4-boot/generation-1"` from the account that prepared the image. Keep the module's provisioning Ethernet connected for its HTTPS requests. This option applies the trust profile to this boot.
 
 ### Signed Ethernet boot
 
@@ -61,3 +61,11 @@ rpi-eeprom-digest -i boot.img -k site-public.pem -v boot.sig
 Serve the verified `boot.img` and `boot.sig` together in a fresh directory on the provisioning HTTP server. For example, files served under `/uploads/cm4-boot/generation-1/` on the primary station correspond to `HTTP_HOST=172.20.0.1` and `HTTP_PATH=uploads/cm4-boot/generation-1` in the board's EEPROM. The public-key pin in the signed image protects subsequent module requests over HTTPS.
 
 Enroll the site's **public** key in the CM4 EEPROM using the site's trusted USB procedure. Choose eMMC first, followed by signed network boot (`BOOT_ORDER=0xf71`), where the board should start from a completed installation. An empty eMMC then reaches signed HTTP boot. Mode 2 selects unsigned TFTP, so omit it from the enrolled configuration. A stock EEPROM update can remove the enrolled public key. Preserve the enrollment when planning a bootloader update. The station-side image builder only produces files. [Raspberry Pi HTTP boot configuration](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#http-boot)
+
+## Plan recovery and access to the provisioning network
+
+If the connection drops while Utility OS is running, it can continue downloading the current image by byte range. After a board restarts mid-write, the next enrolled run executes the project's pre-install scripts again and writes the image from the beginning. Make any project pre-install scripts safe to repeat. A progress report alone cannot verify the blocks on the restarted board.
+
+The public-key pin lets the board authenticate the station. Restrict access to the provisioning network to trusted devices. If untrusted peers can join, disable fleet ownership marks by setting their boot count to zero. To authenticate the board before applying first-boot settings, use the separate target enrollment procedure where available.
+
+Changing the HTTP directory alone leaves earlier images signed by the same site key valid. For a compromised endpoint key, use your trusted recovery procedure to replace the board's trusted boot key or enforce a minimum trusted boot generation. With eMMC first, the bootloader starts the installed system before trying network boot. Verifying every startup requires a separate hardware Secure Boot policy.

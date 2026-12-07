@@ -274,11 +274,12 @@ exit 1
     /** Select the image and record its run before another writer can retire its files. */
     protected function claimProvisioning(Request $req)
     {
+        $previous = $this->findForStart($req);
+        if ($previous?->pinned_transport && !$req->routeIs('module.enrolled')
+            && ($previous->isActive() || $previous->stoppedInTheWrite()))
+            return response('', 403)->header('Cache-Control', 'no-store');
         if ($reason = ReprovisionIntent::guard($this->serial, Project::getActive(), $req->query('mac')))
             return $this->failureScript($req, $reason);
-        $previous = $this->findForStart($req);
-        if ($previous?->pinned_transport && $previous->isActive() && !$req->routeIs('module.enrolled'))
-            return response('', 403)->header('Cache-Control', 'no-store');
         if ($previous && $previous->serial !== $this->serial && Cm::where('serial', $this->serial)->where('id', '!=', $previous->id)->exists())
         {
             // The serial the module says is another module's: it goes on under its own, in the script it gets and in
@@ -291,10 +292,13 @@ exit 1
         $usbBoot = $req->query('bootmode') == 3;
         $prep = $usbBoot && app(UsbPrep::class)->active();
         $project = $prep ? null : Project::getActive();
-        if ($req->routeIs('module.enrolled') && ($prep || $project?->eeprom_firmware))
+        $enrolled = $req->routeIs('module.enrolled');
+        if ($enrolled && ($prep || $project?->eeprom_firmware))
             return $this->refuse('Enrolled boot cannot replace the station boot key with a generic EEPROM update. Stop USB Prep and select a project without EEPROM firmware.');
-        if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot())
-            return $this->failureScript($req, 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
+        if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot($enrolled))
+            return $this->failureScript($req, $enrolled
+                ? 'Finish USB Prep and enable USB boot in the station role before starting the enrolled USB profile.'
+                : 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
         $known = $previous?->serial ?? $this->serial;
         if (!$prep && ($reason = ReprovisionIntent::guard($known, Project::getActive(), $req->query('mac'))))
             return $this->failureScript($req, $reason);
@@ -323,7 +327,9 @@ exit 1
 
         /* The image resume (2.6.1): a module that stopped in its write goes on from its last durable piece, on the storage
            that write was on */
-        if ($previous && $project && $this->sameStorage($previous, $req) && ($from = $previous->resumableFrom($project)) !== null)
+        // Enrolled starts fetch all the pieces, including after a change from the legacy transport.
+        if ($previous && $project && !$enrolled
+            && $this->sameStorage($previous, $req) && ($from = $previous->resumableFrom($project)) !== null)
             return $this->resumeProvisioning($req, $previous, $project, $from);
 
         $bootmode = $req->query('bootmode');
@@ -349,7 +355,7 @@ exit 1
             'firmware' => $project ? $project->eeprom_firmware : null,
             'diagnostics_token' => Str::random(40),
             'report_token' => Str::random(40),
-            'pinned_transport' => $req->routeIs('module.enrolled'),
+            'pinned_transport' => $enrolled,
             'storage_diagnostics' => null,
             'storage_diagnostics_at' => null,
             'diagnostics_requested_at' => null,
@@ -569,7 +575,6 @@ exit 1
         $this->adoptMac($previous, $this->macOf($req));
         $this->cm->fill(array_merge($this->moduleFields($req, $lookUp), [
             'report_token' => Str::random(40),
-            'pinned_transport' => $req->routeIs('module.enrolled'),
             'temp2' => null,
             'script_return_code' => null,
             'post_script_output' => null,
@@ -1141,7 +1146,8 @@ exit 1
         /* the image resume (2.6.1): how far a run on the pieces copy is written for sure, in MiB (write_pieces): only up, and
            only where a piece of the image starts, so before its end */
         $durable = $req->query('durable_mb');
-        if (is_string($durable) && ctype_digit($durable) && strlen($durable) < 10 && $this->cm->durable_image_id
+        if (!$this->cm->pinned_transport && is_string($durable) && ctype_digit($durable) && strlen($durable) < 10
+            && $this->cm->durable_image_id
             && $this->cm->phase === 'write' && (int) $durable * 1048576 > (int) $this->cm->durable_bytes
             && (int) $durable * 1048576 < (int) $this->cm->progress_total)
         {

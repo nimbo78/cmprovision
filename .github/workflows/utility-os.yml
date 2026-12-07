@@ -15,6 +15,7 @@ on:
       - 'tools/usb-diagnostics.py'
       # Display tests run in fpms.yml; image-access tests have their own workflow.
       - 'tests/tools/test_usb_diagnostics*.py'
+      - 'tests/transport/**'
       - 'tests/fixtures/utility-os/**'
       - 'tools/utility-os/**'
       - 'tools/secure_boot_image.py'
@@ -166,6 +167,8 @@ jobs:
           path: |
             ${{ runner.temp }}/test.txt
             ${{ runner.temp }}/utility-os-build.log
+            ${{ env.UOS_WORK }}/qemu.log
+            ${{ env.UOS_WORK }}/qemu-pinned.log
             ${{ env.UOS_WORK }}/output/build/build-time.log
           retention-days: 30
 
