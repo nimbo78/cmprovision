@@ -132,9 +132,9 @@ fi
 TMPDB=$(runuser -u www-data -- mktemp -d /var/tmp/cmprovision-backup.XXXXXX)
 trap 'runuser -u www-data -- rm -rf "$TMPDB" || :' 0
 runuser -u www-data -- sqlite3 "$@" -cmd '.timeout 10000' "$APP/database/database.sqlite" ".backup '$TMPDB/database.sqlite'"
-HAS_WEB_CODE=$(runuser -u www-data -- sqlite3 "$TMPDB/database.sqlite" "SELECT count(*) FROM pragma_table_info('station_setup_runs') WHERE name='web_setup_code'")
-if [ "$HAS_WEB_CODE" = 1 ]; then
-    runuser -u www-data -- sqlite3 "$TMPDB/database.sqlite" 'PRAGMA secure_delete=ON; DELETE FROM station_setup_runs WHERE web_setup_code IS NOT NULL' >/dev/null
+HAS_SETUP=$(runuser -u www-data -- sqlite3 "$TMPDB/database.sqlite" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='station_setup_runs'")
+if [ "$HAS_SETUP" = 1 ]; then
+    runuser -u www-data -- sqlite3 "$TMPDB/database.sqlite" 'PRAGMA secure_delete=ON; DELETE FROM station_setup_runs' >/dev/null
 fi
 {
     runuser -u www-data -- cat "$TMPDB/database.sqlite"

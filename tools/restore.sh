@@ -185,6 +185,18 @@ else
     if command -v cmprovision_time_restore >/dev/null 2>&1; then cmprovision_time_restore "$SRC" "$DATA_ONLY"; fi
 fi
 
+# Older snapshots can contain live grants. Invalidate those before restoring any listeners.
+if [ -f "$APP/database/database.sqlite" ]; then
+    HAS_SETUP=$(runuser -u www-data -- sqlite3 -readonly "$APP/database/database.sqlite" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='station_setup_runs'")
+    if [ "$HAS_SETUP" = 1 ]; then
+        HAS_REQUIRED=$(runuser -u www-data -- sqlite3 -readonly "$APP/database/database.sqlite" "SELECT count(*) FROM pragma_table_info('cms') WHERE name='station_setup_required'")
+        STOP_SETUP=
+        if [ "$HAS_REQUIRED" = 1 ]; then
+            STOP_SETUP="UPDATE cms SET phase='failed', phase_detail='Installed OS access interrupted by backup restoration.' WHERE station_setup_required=1 AND phase IN ('preinstall','write','verify','postinstall','firstboot');"
+        fi
+        runuser -u www-data -- sqlite3 "$APP/database/database.sqlite" "PRAGMA secure_delete=ON; BEGIN; DELETE FROM station_setup_runs; $STOP_SETUP COMMIT;" >/dev/null
+    fi
+fi
 runuser -u www-data -- "$APP/artisan" config:clear >/dev/null
 runuser -u www-data -- "$APP/artisan" view:clear >/dev/null
 # a route cache made by hand (artisan optimize) goes too: the routes come from the files just put back

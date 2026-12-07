@@ -15,7 +15,8 @@ class ImageAccessProvisioningTest extends TestCase
     use RefreshDatabase;
     private const SERIAL = '10000000e611110c';
     private const CID = '150100424a5444345203b3f2c00e7800';
-    private const NONCE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    private const DIAGNOSTICS = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    private const NONCE = '6aed69d15ddb97daa1cf80d8c1faa5be8a509e8a';
 
     private function key(): string
     {
@@ -39,13 +40,16 @@ class ImageAccessProvisioningTest extends TestCase
         return $project;
     }
 
-    private function fixtureRun(): array
+    private function fixtureRun(bool $authorized = true): array
     {
         $project = $this->project();
         $cm = Cm::create(['serial' => self::SERIAL, 'mac' => 'e4:5f:01:62:9f:d3', 'cid' => self::CID,
-            'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => self::NONCE]);
+            'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => self::DIAGNOSTICS, 'station_setup_required' => true]);
         $run = StationSetupRun::create(['cm_id' => $cm->id, 'run' => self::NONCE, 'settings' => $project->station_setup,
+            'target_mac' => $cm->mac, 'target_project_id' => $project->id, 'target_serial' => $cm->serial, 'target_cid' => $cm->cid,
             'expires_at' => now()->addHour()]);
+        if ($authorized)
+            $this->assertTrue(app(StationSetup::class)->authorize($cm, self::NONCE, ProvisionerKey::fingerprint($this->key())));
         return [$project, $cm, $run];
     }
 
@@ -64,6 +68,7 @@ class ImageAccessProvisioningTest extends TestCase
         $this->assertStringContainsString('/run/cmprovision-station-setup/image-access', $script);
         $this->assertStringNotContainsString('/usr/lib/cmprovision/image-setup', $script);
         $this->assertStringNotContainsString('Fixture-Generic-Password', $script);
+        $this->assertStringNotContainsString(self::DIAGNOSTICS, $script);
         $this->assertStringNotContainsString($project->station_setup['password_hash'], $script);
         $this->assertStringContainsString('image-access:error:rename_references', $script);
         if (is_executable('/bin/sh')) {
@@ -71,6 +76,18 @@ class ImageAccessProvisioningTest extends TestCase
             $syntax->run();
             $this->assertTrue($syntax->isSuccessful(), $syntax->getErrorOutput());
         }
+    }
+
+    public function test_generic_profile_waits_until_its_own_run_is_authorized(): void
+    {
+        [, $cm, $run] = $this->fixtureRun(false);
+        $this->app->instance(StationSetupSsh::class, $this->createStub(StationSetupSsh::class));
+        $this->report()->assertStatus(202);
+        $this->assertNull($run->fresh()->approved_fingerprint);
+        $this->assertNotNull($run->fresh()->settings);
+        $this->assertTrue(app(StationSetup::class)->authorize($cm, self::NONCE, ProvisionerKey::fingerprint($this->key())));
+        $this->report()->assertOk()->assertContent('applied');
+        $this->assertNull($run->fresh()->settings);
     }
 
     public function test_generic_setup_is_inserted_after_verification_and_legacy_utility_os_is_refused(): void

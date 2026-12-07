@@ -10,7 +10,7 @@ class ProvisionerKey
 {
     public function path(): string { return storage_path('app/ssh/id_ed25519'); }
 
-    public function fingerprint(string $public): string
+    public static function fingerprint(string $public): string
     {
         $parts = explode(' ', $public);
         $decoded = base64_decode($parts[1] ?? '', true);

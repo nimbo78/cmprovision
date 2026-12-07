@@ -18,6 +18,7 @@ use App\Models\NotificationBatch;
 use App\Models\Project;
 use App\Models\Script;
 use App\Models\Setting;
+use App\Models\StationSetupRun;
 use App\Services\EepromFlashScript;
 use App\Services\EepromImage;
 use App\Services\UsbPrep;
@@ -25,6 +26,8 @@ use App\Services\LabelPrinter;
 use App\Support\ImagePieces;
 use App\Support\ModuleDiagnostics;
 use App\Services\ModuleOperationLock;
+use App\Services\ModuleOperationBusy;
+use App\Services\StationSetup;
 use App\Services\NetworkChangeGate;
 use App\Services\Sensor\ModuleMark;
 use App\Services\Sensor\ReprovisionAgent;
@@ -159,7 +162,18 @@ exit 1
                 if ($req->has('diagnostics_token') && (!is_string($req->input('diagnostics_token'))
                     || !$cm->diagnostics_token || !hash_equals($cm->diagnostics_token, $req->input('diagnostics_token'))))
                     return response('This report belongs to another provisioning run.', 409);
-                return $this->{$method}($req);
+                if (!$cm->station_setup_required) return $this->{$method}($req);
+                // A report must not supersede an authorized setup while SSH is delivering its settings.
+                try {
+                    return ModuleOperationLock::run([$cm->serial], function () use ($cm, $req, $method) {
+                        if (in_array($method, ['provisioningComplete', 'registerFirstBoot'], true)
+                            && !in_array($cm->phase, ['done', 'failed'], true) && !StationSetupRun::applied($cm)->exists())
+                            return response('Installed OS access is awaiting confirmed delivery.', 409);
+                        return $this->{$method}($req);
+                    });
+                } catch (ModuleOperationBusy $e) {
+                    return response('Installed OS access is busy.', 503)->header('Retry-After', '5');
+                }
             });
         }
         catch (\Throwable $e)
@@ -269,6 +283,18 @@ exit 1
         if ($reason = ReprovisionIntent::guard($this->serial, Project::getActive(), $req->query('mac')))
             return $this->failureScript($req, $reason);
         $previous = $this->findForStart($req);
+        $usbBoot = $req->query('bootmode') == 3;
+        $prep = $usbBoot && app(UsbPrep::class)->active();
+        $selected = Project::getActive();
+        if ($previous && (($previous->station_setup_required && $previous->isRunning())
+            || (!$prep && $selected?->getRawOriginal('station_setup') !== null))) {
+            $mac = Cm::normalizeMac($req->query('mac'));
+            if ($previous->serial !== $this->serial || $previous->mac !== $mac
+                || ($previous->isRunning() && $previous->cid !== $req->query('cid')))
+                return $this->failureScript($req, 'This target identity differs from the recorded device. Check the physical target.');
+            if ($previous->isRunning())
+                return $this->failureScript($req, 'This device already has a live provisioning run. Wait for it to finish or expire.');
+        }
         if ($previous && $previous->serial !== $this->serial && Cm::where('serial', $this->serial)->where('id', '!=', $previous->id)->exists())
         {
             // The serial the module says is another module's: it goes on under its own, in the script it gets and in
@@ -278,8 +304,6 @@ exit 1
             $this->serial = $previous->serial;
         }
         /* The USB preparation (2.12): a board that boots over USB while it is on gets the bootloader and no image */
-        $usbBoot = $req->query('bootmode') == 3;
-        $prep = $usbBoot && app(UsbPrep::class)->active();
         if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot())
             return $this->failureScript($req, 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
         $known = $previous?->serial ?? $this->serial;
@@ -306,12 +330,16 @@ exit 1
             }
         }
 
-        $project = $prep ? null : Project::getActive();
+        $project = $prep ? null : $selected;
         $image   = $project ? $project->image : null;
 
         /* The image resume (2.6.1): a module that stopped in its write goes on from its last durable piece, on the storage
            that write was on */
-        if ($previous && $project && $this->sameStorage($previous, $req) && ($from = $previous->resumableFrom($project)) !== null)
+        if ($previous && $project && $this->sameStorage($previous, $req)
+            && $previous->station_setup_required === ($project->getRawOriginal('station_setup') !== null)
+            && (!$previous->station_setup_required || (StationSetupRun::forTarget($previous)->where('state', 'pending')
+                ->whereNotNull('settings')->where('expires_at', '>', now())->exists() && $previous->cid === $req->query('cid')))
+            && ($from = $previous->resumableFrom($project)) !== null)
             return $this->resumeProvisioning($req, $previous, $project, $from);
 
         $bootmode = $req->query('bootmode');
@@ -337,6 +365,7 @@ exit 1
             'firmware' => $project ? $project->eeprom_firmware : null,
             'diagnostics_token' => Str::random(40),
             'report_token' => Str::random(40),
+            'station_setup_required' => $project?->getRawOriginal('station_setup') !== null,
             'storage_diagnostics' => null,
             'storage_diagnostics_at' => null,
             'diagnostics_requested_at' => null,
@@ -457,6 +486,7 @@ exit 1
             $preinstall_scripts->prepend($fscript);
         }
 
+        if ($this->cm->station_setup_required) app(StationSetup::class)->begin($this->cm, $project);
         $postinstall_scripts = $this->postinstallScripts($project, $image, $this->moduleServer($req));
 
         $this->cm->setPhase(count($preinstall_scripts) ? 'preinstall' : ($image ? 'write' : 'postinstall'))->save();
@@ -465,7 +495,7 @@ exit 1
         $msg = "Provisioning started. Utility OS: ".$this->cm->utilityOsLabel().".";
         if ($this->cm->os_check === 'skipped')
             $msg .= " OS check skipped: the module booted over USB.";
-        if ($project->label_moment == 'preinstall' && $project->label)
+        if (!$this->cm->station_setup_required && $project->label_moment == 'preinstall' && $project->label)
         {
             $msg .= $this->cm->board_pending_since ? " Printing label once the switch port is known." : " Printing label.";
         }
@@ -483,7 +513,7 @@ exit 1
         }
         $this->logInfo($msg);
 
-        if ($project->label_moment == 'preinstall' && $project->label && !$this->cm->board_pending_since)
+        if (!$this->cm->station_setup_required && $project->label_moment == 'preinstall' && $project->label && !$this->cm->board_pending_since)
         {
             $this->printLabel();
         }
@@ -553,6 +583,7 @@ exit 1
         $total = (int) $image->uncompressed_size;
         $lookUp = $req->query('mac') && EthernetSwitch::exists();
         $this->cm = $previous;
+        $settings = $previous->station_setup_required ? StationSetupRun::forTarget($previous)->firstOrFail()->settings : null;
         $this->adoptMac($previous, $this->macOf($req));
         $this->cm->fill(array_merge($this->moduleFields($req, $lookUp), [
             'report_token' => Str::random(40),
@@ -569,10 +600,12 @@ exit 1
             'os_check' => $project->os_check ? ($req->query('bootmode') == 3 ? 'skipped' : 'pending') : null,
         ]));
         $this->cm->resumeWrite(ImagePieces::resumedDetail($from, $total), $from);
+        if ($settings !== null) $this->cm->diagnostics_token = Str::random(40);
         $batch = NotificationBatch::current($project);
         $batch->touchEvent();
         $this->cm->notification_batch_id = $batch->id;
         $this->cm->save();
+        if ($settings !== null) app(StationSetup::class)->begin($this->cm, $project, $settings);
         $this->logInfo('Provisioning resumed: the module restarted during the write; continuing from '
             .ImagePieces::gb($from).' of '.ImagePieces::gb($total).'.'
             .' Utility OS: '.$this->cm->utilityOsLabel().'.'
@@ -655,13 +688,13 @@ exit 1
                              . 'if [ "$READ_SHA256" = "'.$image->uncompressed_sha256.'" ]; then echo Verification successful!; else echo Verification failed; exit 2; fi'."\n";
             $postinstall_scripts->prepend($fscript);
         }
-        if ($project->station_setup !== null) {
+        if ($this->cm->station_setup_required) {
             $setup = new Script;
             $setup->id = -2;
-            $setup->name = ($project->station_setup['profile'] ?? 'station') === 'raspios'
+            $setup->name = (StationSetupRun::forTarget($this->cm)->firstOrFail()->settings['profile'] ?? 'station') === 'raspios'
                 ? 'Configuring installed OS access' : 'Configuring the station';
             $setup->bg = false;
-            $setup->script = app(\App\Services\StationSetup::class)->prepare($this->cm, $project, $server);
+            $setup->script = app(StationSetup::class)->prepare($this->cm, $project, $server);
             // Verification must precede all modifications to the shared image.
             $postinstall_scripts->splice(1, 0, [$setup]);
         }
@@ -787,7 +820,8 @@ exit 1
         {
             $msg .= " Verification successful.";
         }
-        $printLabel = $project && $project->label_moment == 'postinstall' && $project->label;
+        $printLabel = $project && $project->label && ($project->label_moment === 'postinstall'
+            || ($this->cm->station_setup_required && $project->label_moment === 'preinstall'));
         if ($printLabel)
         {
             $msg .= " Printing label.";
@@ -818,7 +852,8 @@ exit 1
         $msg = 'Image written.';
         if ($req->query('verify'))
             $msg .= ' Verification successful.';
-        $printLabel = $project && $project->label_moment == 'postinstall' && $project->label;
+        $printLabel = $project && $project->label && ($project->label_moment === 'postinstall'
+            || ($this->cm->station_setup_required && $project->label_moment === 'preinstall'));
         if ($printLabel)
             $msg .= ' Printing label.';
         $this->logInfo($msg.' Rebooting into the new system to check it.');
@@ -872,7 +907,7 @@ exit 1
             {
                 try
                 {
-                    PrintLabel::dispatch($this->cm->id)->afterCommit();   // the report does not wait for the printer
+                    PrintLabel::dispatch($this->cm->id, $this->cm->stationSetupGeneration())->afterCommit();
                 }
                 catch (\Throwable $e)
                 {
@@ -916,6 +951,9 @@ exit 1
     public function registerLogFile(Request $req)
     {
         $this->cm = Cm::where('serial', $this->serial)->firstOrFail();
+        if ($this->cm->station_setup_required && (in_array($this->cm->phase, ['done', 'failed', 'firstboot'], true)
+            || ($req->query('phase') === 'preinstall' && in_array($this->cm->phase, ['verify', 'postinstall'], true))))
+            return '';
         $logfile = $req->file('log')->get();
         if (strlen($logfile) > self::MAX_LOG_SIZE)
             $logfile = substr($logfile, 0, self::MAX_LOG_SIZE)."\nLog was bigger than max allowed size. Truncated.";
@@ -1097,6 +1135,8 @@ exit 1
             return '';   // unknown module, or a late report after completion or failure
         if ($this->cm->phase === 'firstboot')
             return '';   // a late mark of the utility OS: the module reboots into its new system
+        if ($this->cm->station_setup_required && array_search($phase, Cm::ACTIVE_PHASES, true) < array_search($this->cm->phase, Cm::ACTIVE_PHASES, true))
+            return '';
 
         /* the download broke and goes on (fetch_image in scriptexecute/write.blade.php): a line in the module's log; the
            step stays as it is, a new one would restart the phase clock and the speed would be wrong */
@@ -1111,10 +1151,13 @@ exit 1
             return '';
         }
 
+        $previousBytes = $this->cm->station_setup_required && $this->cm->phase === $phase ? $this->cm->progress_bytes : null;
         $this->cm->setPhase($phase, $req->query('detail'));
         $sectors = $req->query('sectors');
         if (is_string($sectors) && ctype_digit($sectors))
             $this->cm->progress_bytes = (int) $sectors * 512;
+        if ($previousBytes !== null && ($this->cm->progress_bytes === null || $previousBytes > $this->cm->progress_bytes))
+            $this->cm->progress_bytes = $previousBytes;
         /* the image resume (2.6.1): how far a run on the pieces copy is written for sure, in MiB (write_pieces): only up, and
            only where a piece of the image starts, so before its end */
         $durable = $req->query('durable_mb');

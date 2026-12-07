@@ -11,7 +11,7 @@ class StationSetupSsh
 {
     public function __construct(private ProvisionerKey $key, private int $port = 2224) {}
 
-    public function deliver(string $address, string $hostKey, array $identity, array $settings): void
+    public function deliver(string $address, string $hostKey, array $identity, array $settings, ?\Closure $canApply = null): void
     {
         if (!filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || !self::hostKey($hostKey))
             throw new \RuntimeException('Invalid station setup destination.');
@@ -33,6 +33,7 @@ class StationSetupSsh
                 json_decode($this->execute([...$argv, 'capabilities'], null), true) !== ['station_setup' => 2]) {
                 throw new \RuntimeException('The station image does not support browser setup.');
             }
+            if ($canApply !== null && !$canApply()) throw new \RuntimeException('The target authorization expired.');
             // No credentials in arguments, shell text, HTTP responses or process logs.
             $result = $this->execute([...$argv, 'apply'], json_encode(['identity' => $identity, 'settings' => $settings], JSON_THROW_ON_ERROR),
                 ($settings['profile'] ?? null) === 'raspios');

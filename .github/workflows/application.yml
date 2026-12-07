@@ -52,6 +52,19 @@ jobs:
               php artisan key:generate --force
               php artisan test
             '
+      - name: Exercise station setup over real loopback SSH
+        run: |
+          docker build -t cmprovision-ssh-test - <<'DOCKERFILE'
+          FROM cmprovision-test
+          RUN apt-get -o Acquire::Retries=3 update && apt-get install -y --no-install-recommends openssh-server
+          DOCKERFILE
+          docker run --rm --network none --user root \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/var/lib/cmprovision,readonly" \
+            --tmpfs /var/lib/cmprovision/storage --tmpfs /var/lib/cmprovision/bootstrap/cache \
+            --entrypoint sh cmprovision-ssh-test -ec '
+              mkdir -p storage/app storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
+              exec python3 -B tests/integration/station-setup-ssh.py
+            '
   javascript:
     name: JavaScript
     runs-on: ubuntu-24.04
