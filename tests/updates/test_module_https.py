@@ -45,6 +45,7 @@ class ModuleHttpsTest(unittest.TestCase):
     def test_configuration_separates_the_stand_and_management_routes(self):
         cfg = https.configuration('172.20.0.2', 8444)
         self.assertIn('listen 8444 ssl;', cfg)
+        self.assertIn('access_log off;', cfg)
         self.assertIn('if ($server_addr != 172.20.0.2)', cfg)
         self.assertIn('allow 172.20.0.0/16;', cfg)
         self.assertIn('location = /scriptexecute/secure', cfg)

@@ -81,6 +81,7 @@ def configuration(address, port):
     return MANAGED + f"""server {{
     listen {port} ssl;
     server_name {address};
+    access_log off;
     # Networking may not have assigned the stand address when nginx starts.
     if ($server_addr != {address}) {{ return 403; }}
     allow 172.20.0.0/16;
