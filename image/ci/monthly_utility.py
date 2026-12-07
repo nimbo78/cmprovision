@@ -28,6 +28,7 @@ BOOT_FILES.update(f'{LEGACY}/{name}' for name in USB | {'MANIFEST'})
 ARTIFACT_FILES = BOOT_FILES | {MESSAGES}
 BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
 BUILD_INPUTS = ('utility-os', OS64, LEGACY, 'resources/shell', 'tools/utility-os', 'tools/usb-diagnostics.py',
+                'tools/secure_boot_image.py', 'tests/updates/test_secure_boot_image.py',
                 'tests/tools/test_usb_diagnostics*.py', 'tests/fixtures/utility-os', 'tools/update_manifest.py',
                 'tools/update_utility.py', 'image/ci/monthly_utility.py', 'image/ci/package_utility_tree.py',
                 'image/ci/prepare_utility_release.py', 'image/ci/update_release.py',

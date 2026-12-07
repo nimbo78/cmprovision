@@ -19,15 +19,16 @@ def payload_files(source: Path) -> list[str]:
     ]
 
 
-def verify(source: Path) -> None:
-    usb = source / "usb"
+def verify(source: Path, *, directory: Path | None = None, cmdline: bytes | None = None) -> None:
+    usb = directory if directory is not None else source / "usb"
     if (usb / "config.txt").read_bytes() != b"boot_ramdisk=1\n":
         raise ValueError("USB bootstrap must load the boot ramdisk")
     if (usb / "bootfiles.bin").read_bytes() != (source / "bootfiles.bin").read_bytes():
         raise ValueError("USB second stage differs from the selected utility OS")
     for name in payload_files(source):
         data = subprocess.check_output(["mcopy", "-i", str(usb / "boot.img"), "::/" + name, "-"])
-        if data != (source / name).read_bytes():
+        expected = cmdline if name == "cmdline.txt" and cmdline is not None else (source / name).read_bytes()
+        if data != expected:
             raise ValueError("USB payload differs from utility OS: " + name)
     print(f"USB payload matches the utility OS: {source}")
 
