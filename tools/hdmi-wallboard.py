@@ -26,6 +26,7 @@ import textwrap
 import time
 
 from hdmi_output import hdmi_resolution
+from display_management import setup_url
 
 CONFIG = Path('/etc/default/cmprovision-wallboard.json')
 RUNTIME = Path('/run/cmprovision-wallboard')
@@ -1104,19 +1105,14 @@ def first_admin_details(card, data=None):
         return None
     if not isinstance(host, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,63}\.local', host):
         return None
-    data = data or {}
-    uplink = (data.get('station') or {}).get('uplink') or {}
-    try:
-        host = str(ipaddress.IPv4Interface(uplink.get('address', '')).ip)
-    except (ValueError, TypeError):
-        pass
-    return {'code': code, 'host': host, 'url': 'http://' + host + '/setup'}
+    return {'code': code, 'host': host, 'url': setup_url()}
 
 
 def setup_canvas(details, cols, rows):
     code = details['code']
     canvas = Canvas(cols, rows)
-    lines = [('cm  Set up this station', 'accent'), ('Open ' + details['url'], 'fg'),
+    address = 'Open '+details['url'] if details['url'] else 'Configure HTTPS from the local console or trusted SSH'
+    lines = [('cm  Set up this station', 'accent'), (address, 'fg'),
              ('Setup code', 'dim'), (' '.join(code[i:i+4] for i in range(0, 16, 4)), 'accent'),
              ('Create your first web administrator', 'fg')]
     top = max(0, (rows - 9) // 2)

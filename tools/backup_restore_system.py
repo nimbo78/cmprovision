@@ -353,6 +353,8 @@ class LinuxRestoreSystem(LinuxBackupSystem):
         if not all(archive.manifest['options'].values()): args.append('--deactivate-project')
         self.www(*args)
         self._restore_utility(archive, plan, stage)
+        if (self.root/'usr/share/cmprovision/nginx/http-transport.conf').is_file():
+            self.command(['/usr/sbin/cmprovision-https', 'stage'])
         self.command(['/usr/sbin/nginx', '-t'])
         if 'network' in plan['groups']: self.command(['/usr/bin/nmcli', 'connection', 'reload'])
         if 'ssh' in plan['groups']: self.command(['/usr/bin/systemctl', 'reload', 'ssh.service'])

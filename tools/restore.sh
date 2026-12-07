@@ -185,6 +185,9 @@ else
     if command -v cmprovision_time_restore >/dev/null 2>&1; then cmprovision_time_restore "$SRC" "$DATA_ONLY"; fi
 fi
 
+if [ -f /usr/share/cmprovision/nginx/http-transport.conf ]; then
+    /usr/sbin/cmprovision-https stage
+fi
 runuser -u www-data -- "$APP/artisan" config:clear >/dev/null
 runuser -u www-data -- "$APP/artisan" view:clear >/dev/null
 # a route cache made by hand (artisan optimize) goes too: the routes come from the files just put back

@@ -10043,7 +10043,7 @@ new file mode 100644
 index 0000000..8189acc
 --- /dev/null
 +++ b/fpms/integrations/cmprovision.py
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,589 @@
 +"""Read-only cmprovision front panel, shared by Lite and the WLAN Pi menu.
 +
 +No WLAN Pi state, subprocesses, database access or device control. Pillow is
@@ -10162,12 +10162,8 @@ index 0000000..8189acc
 +    body, mono = fonts.font('body'), fonts.font('code')
 +    ink = palette.get('fg', palette.get('text'))
 +    body.draw(image, 2, 2, 'Set up this station', palette['accent'])
-+    host = card['host']
-+    try:
-+        host = str(ipaddress.IPv4Interface(data['station']['uplink']['address']).ip)
-+    except (KeyError, ValueError, TypeError):
-+        pass
-+    url = 'http://'+host+'/setup'
++    from .display_management import setup_url
++    url = setup_url() or 'Configure HTTPS from the local console or SSH'
 +    line, y = '', 19
 +    for char in url:
 +        if mono.width(line+char) > 124:
@@ -17527,7 +17523,7 @@ new file mode 100644
 index 0000000..399d89e
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,949 @@
+@@ -0,0 +1,946 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -18420,15 +18416,12 @@ index 0000000..399d89e
 +        card = first_admin_projection()
 +        if not card:
 +            return
-+        host = card["host"]
-+        try:
-+            host = str(ipaddress.IPv4Interface(self.panel.data["station"]["uplink"]["address"]).ip)
-+        except (KeyError, TypeError, ValueError):
-+            pass
++        from .display_management import setup_url
++        url = setup_url()
 +        self.title("Set up this station")
 +        self.card((20, 131, 779, 344))
 +        self.label(42, 158, "Open in your browser", 18, "muted")
-+        self.label(42, 193, "http://" + host + "/setup", 24, width=713, weight="bold")
++        self.label(42, 193, url or "Configure HTTPS from the local console or SSH", 24, width=713, weight="bold")
 +        self.label(42, 249, "One-time setup code", 18, "muted")
 +        self.label(
 +            42, 284, "  ".join(card["code"][i : i + 4] for i in range(0, 16, 4)), 32, "accent", 711, "mono"

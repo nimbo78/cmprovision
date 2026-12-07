@@ -82,7 +82,7 @@ class FirstBootTest(unittest.TestCase):
                 os.chown(env, pwd.getpwnam('www-data').pw_uid, -1)
                 env.chmod(0o600)
         firstboot.initialize(app, state, run)
-        self.assertEqual(calls, ['key:generate', 'ssh-host-keys', 'config:clear', 'first-admin'])
+        self.assertEqual(calls, ['key:generate', 'ssh-host-keys', 'config:clear', 'management-https', 'first-admin'])
 
     def test_parallel_boot_attempts_generate_only_once(self):
         app, state = self.station('parallel')

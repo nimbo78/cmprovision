@@ -1,0 +1,12 @@
+[Unit]
+Description=Stage the station management HTTPS identity
+After=local-fs.target systemd-random-seed.service cmprovision-image-firstboot.service
+Before=nginx.service cmprovision-first-admin.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/cmprovision-https stage
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

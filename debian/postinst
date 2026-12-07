@@ -149,6 +149,13 @@ POOLCONF
         fi
     fi
 
+    # pi-gen installs the package in an offline root. Its first boot creates the station identity.
+    if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot &&
+       { [ ! -x /usr/lib/cmprovision/image-firstboot ] || [ -e /var/lib/cmprovision-image/firstboot-ready ]; }; then
+        /usr/sbin/cmprovision-https stage
+        if nginx -t; then deb-systemd-invoke reload nginx || true; fi
+    fi
+
     # Modules load their boot files over TFTP from cmprovision-dnsmasq, which needs UDP port 69.
     # Another TFTP server there (WLAN Pi OS runs tftpd-hpa on all addresses) keeps it from starting.
     TFTP_OWNER=$(ss -Hlunp 'sport = :69' 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | grep -v '^dnsmasq$' | head -1)

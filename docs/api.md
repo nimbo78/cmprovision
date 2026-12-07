@@ -1,6 +1,6 @@
 > **Language / Язык:** [English](api.md) | [Русский](ru/api.md)
 
-# HTTP API
+# HTTPS API
 
 [Back to the README](../README.md)
 
@@ -10,10 +10,10 @@ Create a token on your profile's API tokens page with the permissions your integ
 curl --fail --show-error \
   -H "Authorization: Bearer $CMPROVISION_TOKEN" \
   -H "Accept: application/json" \
-  "http://<server-wifi-address>/api/projects"
+  "https://provisioner.example.com/api/projects"
 ```
 
-Replace the server address and set `CMPROVISION_TOKEN` to your token before running the example. All routes below require token authentication. Mutations additionally check the corresponding `create`, `update` or `delete` permission.
+Use the exact HTTPS hostname and port shown by the station. For a station-issued certificate, trust the verified public certificate in the client or pass its PEM file with `curl --cacert`. Replace the server address and set `CMPROVISION_TOKEN` to your token before running the example. All routes below require token authentication. Mutations additionally check the corresponding `create`, `update` or `delete` permission.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
