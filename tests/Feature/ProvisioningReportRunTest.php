@@ -40,7 +40,7 @@ class ProvisioningReportRunTest extends TestCase
     public function test_enrolled_script_requires_tls_and_uses_only_station_relative_downloads(): void
     {
         $path = '/scriptexecute/secure?serial='.self::SERIAL.'&model=CM4&mac=e4:5f:01:00:00:a1&storagesize=62500000';
-        $this->get($path)->assertStatus(403);
+        $this->get('http://stand.test'.$path)->assertStatus(403);
         $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
         $script = $this->get('https://stand.test'.$path)->assertOk()->getContent();
         $this->assertStringStartsWith("#!/bin/sh\n# cmprovision-transport spki-v1\n", $script);
@@ -70,9 +70,9 @@ class ProvisioningReportRunTest extends TestCase
         $cm = Cm::where('serial', self::SERIAL)->firstOrFail();
         $cm->forceFill(['phase' => 'postinstall'])->save();
         $token = $cm->report_token;
-        $this->get(self::URL.'&markkey=1')->assertForbidden();
+        $this->get('http://stand.test'.self::URL.'&markkey=1')->assertForbidden();
         $this->get('https://stand.test'.$path.'&markkey=1')->assertForbidden();
-        $this->get(self::URL.'&model=CM4&mac=e4:5f:01:00:00:a1')->assertForbidden();
+        $this->get('http://stand.test'.self::URL.'&model=CM4&mac=e4:5f:01:00:00:a1')->assertForbidden();
         $this->assertSame($token, $cm->fresh()->report_token);
         $this->withHeader('X-Cmprovision-Run', $token)->get('https://stand.test'.$path.'&markkey=1')->assertNotFound();
     }
