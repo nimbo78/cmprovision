@@ -17,7 +17,9 @@ class ManagementTransport
         // Only nginx or the administrator's isolated FastCGI terminator sets this parameter.
         if (in_array(strtolower((string) $request->server('HTTPS')), ['on', '1'], true)) {
             $canonical = $this->origin->read();
-            if ($canonical !== null && $request->getSchemeAndHttpHost() !== $canonical) {
+            // The stand can use its own TLS listener for these sessionless module requests.
+            if ($canonical !== null && !$request->is('scriptexecute/secure', 'station-setup')
+                && $request->getSchemeAndHttpHost() !== $canonical) {
                 return response('Use the configured station HTTPS address.', 421, ['Cache-Control' => 'no-store']);
             }
             $response = $next($request);

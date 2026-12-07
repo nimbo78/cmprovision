@@ -67,6 +67,35 @@ class ManagementTransportTest extends TestCase
             ->assertHeaderMissing('Location')->assertHeaderMissing('Set-Cookie');
     }
 
+    public function test_dedicated_module_tls_host_keeps_the_stand_guard_and_cannot_serve_management(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'cms-origin');
+        try {
+            file_put_contents($file, "https://management.example:9443\n");
+            $this->app->instance(\App\Support\ManagementOrigin::class, new \App\Support\ManagementOrigin($file));
+            $module = 'https://172.20.0.1:8444';
+            $router = $this->app['router'];
+            // The module TLS listener is released separately. Exercise its route group on either baseline.
+            if (!isset($router->getRoutes()->getRoutesByMethod()['GET']['scriptexecute/secure'])) {
+                $router->middleware('stand')->get('/scriptexecute/secure', fn () => response()->noContent());
+            }
+            $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10']);
+            foreach ([['GET', '/scriptexecute/secure'], ['POST', '/station-setup']] as [$method, $path]) {
+                $this->call($method, $module.$path)->assertForbidden()->assertSeeText('stand network')
+                    ->assertHeaderMissing('Set-Cookie');
+            }
+            $this->withServerVariables(['REMOTE_ADDR' => '172.20.1.15']);
+            $this->post($module.'/station-setup')->assertForbidden()->assertSeeText('Invalid station setup request.')
+                ->assertHeaderMissing('Set-Cookie');
+            $this->get('http://172.20.0.1/scriptexecute/secure')->assertForbidden()->assertHeaderMissing('Set-Cookie');
+            foreach (['/login', '/api/projects', '/scriptexecute/secure/extra'] as $path) {
+                $this->get($module.$path)->assertStatus(421)->assertHeaderMissing('Set-Cookie');
+            }
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function test_plain_http_keeps_the_stand_callbacks_sessionless(): void
     {
         $this->withServerVariables(['REMOTE_ADDR' => '172.20.1.15']);

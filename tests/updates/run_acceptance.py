@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -33,10 +34,14 @@ def enabled(name): return subprocess.run(['systemctl', 'is-enabled', name], capt
 
 
 def commission_station():
-    origin = 'http://127.0.0.1'
-    client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    origin = Path('/etc/cmprovision/management-origin').read_text().strip()
+    assert origin == 'https://cmprovision-update-bench.local:8443'
+    trust = ssl.create_default_context(cafile='/etc/cmprovision-https/bootstrap/fullchain.pem')
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=trust), urllib.request.HTTPCookieProcessor())
     with client.open(origin+'/login', timeout=15) as response:
         assert response.url == origin+'/setup'
+        assert response.headers['Strict-Transport-Security'] == 'max-age=31536000'
         form = response.read()
     token = re.search(rb'name="_token"\s+value="([^"]+)"', form)
     assert token and b'name="setup_code"' in form
@@ -46,7 +51,8 @@ def commission_station():
               'email': 'operator@example.test', 'password': password, 'password_confirmation': password}
     with client.open(origin+'/setup', urllib.parse.urlencode(fields).encode(), timeout=20) as response:
         assert response.url == origin+'/settings/setup'
-    print('PASS: offline install, first boot and web administrator setup on the disposable station.')
+    print('PASS: offline install, first boot and HTTPS administrator setup on the disposable station.')
+    return origin, client
 
 
 def run():
@@ -64,7 +70,7 @@ def run():
     version = candidate_version(original)
     system.command(['/usr/bin/systemctl', 'start', 'nginx', 'php8.4-fpm', 'cmprovision-network-init',
                     'cmprovision-first-admin.service'])
-    commission_station()
+    origin, client = commission_station()
     system.http_health({})
     for name in ('cmprovision-dnsmasq', 'cmprovision-rpiboot'):
         assert enabled(name) == 'masked'
@@ -130,10 +136,11 @@ def run():
                               capture_output=True, text=True).stdout.strip() == 'inactive'
         for path in ('/settings?tab=updates', '/index.php'):
             try:
-                urllib.request.urlopen('http://127.0.0.1'+path, timeout=5).close()
+                client.open(origin+path, timeout=5).close()
             except urllib.error.HTTPError as error:
                 with error:
                     assert error.code == 503
+                    assert error.headers['Strict-Transport-Security'] == 'max-age=31536000'
                     assert error.headers['X-Cmprovision-Maintenance'] == 'station-update'
                     assert b'Station update in progress' in error.read()
             else:
