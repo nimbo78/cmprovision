@@ -76,6 +76,26 @@ class StationSetupTest extends TestCase
         $this->assertNotNull($run->fresh()->settings);
     }
 
+    public function test_public_enrollment_generation_cannot_authorize_diagnostics(): void
+    {
+        [$cm, , $project] = $this->fixtureRun();
+        $setup = app(StationSetup::class);
+        $setup->begin($cm, $project);
+        $generation = StationSetupRun::sole()->run;
+        $script = $setup->prepare($cm, $project, '172.20.0.1');
+        $this->assertStringContainsString('run='.$generation, $script);
+
+        $diagnostics = '/scriptexecute?serial='.$cm->serial.'&diagnostics=1';
+        $this->withServerVariables(['REMOTE_ADDR' => '172.20.100.25']);
+        $this->post($diagnostics, ['diagnostics_token' => $generation])->assertForbidden();
+        // A genuine diagnostics credential reaches the missing-file check. Neither request writes a diagnostic.
+        $this->post($diagnostics, ['diagnostics_token' => $cm->diagnostics_token])->assertUnprocessable();
+        $this->assertStringNotContainsString($cm->diagnostics_token, $script);
+        $this->assertNull($cm->fresh()->storage_diagnostics);
+        $this->artisan('station-setup:cancel')->expectsTable(['Serial', 'MAC', 'Project', 'Phase', 'Generation'],
+            [[$cm->serial, $cm->mac, $cm->project_id, 'postinstall', $generation]])->assertSuccessful();
+    }
+
     public function test_credentials_are_encrypted_hidden_and_never_redisplayed(): void
     {
         $project = $this->project();
