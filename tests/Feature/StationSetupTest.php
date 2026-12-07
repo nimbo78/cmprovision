@@ -143,7 +143,11 @@ class StationSetupTest extends TestCase
         $unfinished = Cm::create(['serial' => str_repeat('b', 16), 'mac' => '02:00:00:00:00:12', 'cid' => str_repeat('b', 32),
             'project_id' => $project->id, 'phase' => 'postinstall', 'diagnostics_token' => str_repeat('b', 40)]);
         $ordinary = Cm::create(['serial' => str_repeat('c', 16), 'mac' => '02:00:00:00:00:13',
-            'phase' => 'write', 'diagnostics_token' => str_repeat('c', 40)]);
+            'phase' => 'write', 'diagnostics_token' => str_repeat('c', 40), 'provisioning_started_at' => now()]);
+        $completedWithoutGrant = Cm::create(['serial' => str_repeat('d', 16), 'mac' => '02:00:00:00:00:14',
+            'phase' => 'done', 'diagnostics_token' => str_repeat('d', 40), 'provisioning_started_at' => now()->subHour()]);
+        $expiredWithoutGrant = Cm::create(['serial' => str_repeat('e', 16), 'mac' => '02:00:00:00:00:15',
+            'phase' => 'postinstall', 'diagnostics_token' => str_repeat('e', 40), 'provisioning_started_at' => now()->subHours(13)]);
         foreach ([$finished, $unfinished] as $cm) {
             DB::table('station_setup_runs')->insert(['cm_id' => $cm->id, 'run' => $cm->diagnostics_token, 'host_key' => $this->key(),
                 'web_setup_code' => 'fixture', 'state' => $cm->is($finished) ? 'applied' : 'pending', 'expires_at' => now()->addHour()]);
@@ -154,6 +158,8 @@ class StationSetupTest extends TestCase
         $this->assertSame('', $history->run);
         $this->assertNull($finished->fresh()->diagnostics_token);
         $this->assertNull($unfinished->fresh()->diagnostics_token);
+        $this->assertNull($completedWithoutGrant->fresh()->diagnostics_token);
+        $this->assertNull($expiredWithoutGrant->fresh()->diagnostics_token);
         $this->assertSame(str_repeat('c', 40), $ordinary->fresh()->diagnostics_token);
         $this->assertSame('write', $ordinary->fresh()->phase);
         $this->assertNull($history->approved_fingerprint);

@@ -20,14 +20,18 @@ return new class extends Migration {
         DB::table('cms')->whereExists(fn ($q) => $q->selectRaw('1')->from('station_setup_runs')
             ->whereColumn('station_setup_runs.cm_id', 'cms.id')->whereColumn('station_setup_runs.run', 'cms.diagnostics_token'))
             ->update(['station_setup_required' => true]);
-        DB::table('cms')->whereIn('phase', ['preinstall', 'write', 'verify', 'postinstall', 'firstboot'])
+        $activePhases = ['preinstall', 'write', 'verify', 'postinstall', 'firstboot'];
+        DB::table('cms')->whereIn('phase', $activePhases)
             ->where(fn ($q) => $q->where('station_setup_required', true)->orWhereIn('project_id',
                 DB::table('projects')->select('id')->whereNotNull('station_setup')))
             ->update(['station_setup_required' => true, 'phase' => 'failed',
                 'phase_detail' => 'Installed OS access requires a fresh run after the enrollment upgrade.']);
-        // Earlier setup scripts published the diagnostics token itself as their run ID.
+        // Earlier scripts published the diagnostics token. Completed or expired rows may have lost their setup history.
+        // Keep only the tokens still needed by live ordinary writes and diagnostics.
         DB::table('cms')->where('station_setup_required', true)
             ->orWhereIn('project_id', DB::table('projects')->select('id')->whereNotNull('station_setup'))
+            ->orWhereNotIn('phase', $activePhases)->orWhereNull('phase')
+            ->orWhereNull('provisioning_started_at')->orWhere('provisioning_started_at', '<', now()->subHours(12))
             ->update(['diagnostics_token' => null, 'diagnostics_requested_at' => null]);
         DB::table('station_setup_runs')->where('state', '!=', 'applied')->delete();
         DB::table('station_setup_runs')->where('state', 'applied')->update([
