@@ -19,11 +19,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "3d403d76e4ba94528842f17a7bcdcef637dc049b"
           docker build --pull -f docker/Dockerfile -t cmprovision-d62-builder .
           source="$RUNNER_TEMP/bench-source"
-          mkdir "$source"
-          git archive --format=tar HEAD | tar -xf - -C "$source"
+          mkdir -p "$source/debian"
+          git archive --format=tar -o "$RUNNER_TEMP/bench-source.tar" HEAD
+          git show HEAD:debian/changelog > "$source/debian/changelog"
           sed -i '1s/(2.30.24)/(2.30.24+bench.3d403d7)/' "$source/debian/changelog"
           test "$(dpkg-parsechangelog -l "$source/debian/changelog" -S Version)" = 2.30.24+bench.3d403d7
-          tar --format=ustar -cf "$RUNNER_TEMP/bench-source.tar" -C "$source" .
+          tar --delete -f "$RUNNER_TEMP/bench-source.tar" debian/changelog
+          tar -rf "$RUNNER_TEMP/bench-source.tar" -C "$source" debian/changelog
+          tar -xOf "$RUNNER_TEMP/bench-source.tar" debian/changelog | cmp - "$source/debian/changelog"
           docker run --rm --user root --entrypoint sh \
             -v "$GITHUB_WORKSPACE:/source:ro" -v "$RUNNER_TEMP:/output" \
             cmprovision-d62-builder /source/tools/build-deb.sh /output/bench-source.tar /output/d62-packages
