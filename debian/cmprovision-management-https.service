@@ -1,0 +1,19 @@
+[Unit]
+Description=Verify the station management HTTPS certificate
+After=nginx.service network-online.target cmprovision-image-firstboot.service
+Wants=nginx.service network-online.target
+ConditionPathExists=/etc/cmprovision/management-origin
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/cmprovision-https verify
+NoNewPrivileges=yes
+ProtectSystem=strict
+RuntimeDirectory=cmprovision-https-probes
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

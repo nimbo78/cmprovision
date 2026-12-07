@@ -472,6 +472,10 @@ class LinuxSystem:
                     minimum = expected.get('compatibility', {}).get('php', {}).get('.'.join(php.split('.')[:2]))
                     if expected.get('compatibility') and (not minimum or self.command(['/usr/bin/dpkg', '--compare-versions', php, 'ge', minimum], check=False).returncode):
                         raise UpdateError('The running PHP-FPM version does not meet release security requirements.')
+                    if Path('/usr/share/cmprovision/nginx/http-transport.conf').is_file():
+                        self.command(['/usr/sbin/cmprovision-https', 'verify'], timeout=15)
+                        return
+                    # A rollback may have installed a package with the historical probe.
                     login = http.client.HTTPConnection('127.0.0.1', 80, timeout=3)
                     try:
                         login.request('GET', '/login')

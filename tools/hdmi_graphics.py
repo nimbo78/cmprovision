@@ -1350,7 +1350,7 @@ def private_frame(p, access, setup, remaining):
     else:
         p.mark(p.w/2-37,middle-219,74)
         p.label(p.w/2,middle-98,"Set up this station",47,weight="bold",align="center")
-        p.label(p.w/2,middle-46,setup["url"],27,"fg","mono",p.w-100,align="center")
+        p.label(p.w/2,middle-46,setup["url"] or "Configure HTTPS from the local console or SSH",27,"fg","mono",p.w-100,align="center")
         p.label(p.w/2,middle+12,"Setup code",18,"muted","bold",align="center")
         cw, gap = 160,12
         for i in range(4):

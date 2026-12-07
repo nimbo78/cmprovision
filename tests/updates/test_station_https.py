@@ -3,8 +3,12 @@ from importlib.util import module_from_spec, spec_from_loader
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
+import http.client
+import json
+import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +24,119 @@ loader.exec_module(https)
 
 
 class StationHttpsTest(unittest.TestCase):
+    def test_bootstrap_stages_unique_persistent_keys_and_the_mdns_origin_without_nginx(self):
+        fingerprints = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                site = root/'enabled/cmprovision-https.conf'
+                site.parent.mkdir()
+                with patch.multiple(https, STATE=root/'private', SITE=site, ORIGIN=root/'etc/origin', create=True), \
+                        patch.object(https.socket, 'gethostname', return_value='station1'), \
+                        patch.object(https, 'foreign_site', return_value=False, create=True), \
+                        patch.object(https, 'available_port', return_value=True, create=True), \
+                        patch.object(https.subprocess, 'run'):
+                    self.assertTrue(hasattr(https, 'stage'), 'The package must stage HTTPS without reloading nginx.')
+                    https.stage()
+                    cert = root/'private/bootstrap/fullchain.pem'
+                    key = root/'private/bootstrap/privkey.pem'
+                    fingerprints.append(https.check_pair(cert, key, 'station1.local'))
+                    self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual((root/'etc/origin').read_text().strip(), 'https://station1.local:8443')
+                    self.assertIn('listen 8443 ssl;', site.read_text())
+                    https.stage()
+                    self.assertEqual(https.check_pair(cert, key, 'station1.local'), fingerprints[-1])
+        self.assertNotEqual(*fingerprints)
+
+    def test_bootstrap_respects_other_tls_administrators_and_port_ownership(self):
+        for custom, available in ((True, True), (False, False)):
+            with tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                site = root/'enabled/cmprovision-https.conf'
+                site.parent.mkdir()
+                with patch.multiple(https, STATE=root/'private', SITE=site, ORIGIN=root/'etc/origin', create=True), \
+                        patch.object(https, 'foreign_site', return_value=custom, create=True), \
+                        patch.object(https, 'available_port', return_value=available, create=True):
+                    self.assertTrue(hasattr(https, 'stage'), 'The package must support offline staging.')
+                    https.stage()
+                    self.assertFalse(site.exists())
+                    self.assertFalse((root/'etc/origin').exists())
+
+    def test_module_and_management_sites_can_be_installed_in_either_order(self):
+        rendered = ('# Managed by cmprovision-module-https\nserver {\n    listen 8444 ssl;\n'
+                    '    server_name 172.20.0.1;\n    location / { return 404; }\n}\n')
+        for module_first in (True, False):
+            with self.subTest(module_first=module_first), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                enabled = root/'enabled'
+                enabled.mkdir()
+                site = enabled/'management.conf'
+                module = root/'installed-module-helper'
+                module.write_text('def configuration(address, port):\n    return '+repr(rendered)+'\n')
+                dump = (f'# configuration file {https.MODULE_SITE}:\n'+rendered).encode()
+                result = subprocess.CompletedProcess(['nginx', '-T'], 0, stdout=dump if module_first else b'')
+                with patch.multiple(https, STATE=root/'private', SITE=site, ORIGIN=root/'origin',
+                                    HTTP_SITE=root/'absent', MODULE_HELPER=module), \
+                        patch.object(https.subprocess, 'run', return_value=result), \
+                        patch.object(https, 'available_port', return_value=True), \
+                        patch.object(https.socket, 'gethostname', return_value='station1'):
+                    https.stage()
+                    self.assertTrue(site.is_file())
+                    original = site.read_bytes()
+                    result.stdout = dump
+                    https.stage()
+                    self.assertEqual(site.read_bytes(), original)
+                    self.assertFalse(https.foreign_site())
+                    for modified in (dump.replace(b'module-https.conf:', b'admin.conf:'),
+                                     dump.replace(b'return 404;', b'return 200;'),
+                                     dump.replace(b'# Managed by', b'# Created by')):
+                        result.stdout = modified
+                        self.assertTrue(https.foreign_site())
+
+    def test_existing_certificate_listener_and_acl_are_adopted_verbatim(self):
+        from argparse import Namespace
+        import ipaddress
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            site = root/'enabled/cmprovision-https.conf'
+            site.parent.mkdir()
+            origin = root/'etc/origin'
+            with patch.multiple(https, STATE=private, SITE=site, ORIGIN=origin):
+                generated = https.bootstrap_pair('purchased.example')
+                directory = private/'certificate-previous'
+                generated.rename(directory)
+                args = Namespace(listen='192.0.2.3', port=9443, name='purchased.example',
+                                 allow=[ipaddress.ip_network('192.0.2.0/28')])
+                previous = https.configuration(args, directory).encode()
+                site.write_bytes(previous)
+                https.stage()
+                self.assertEqual(origin.read_text().strip(), 'https://purchased.example:9443')
+                self.assertEqual(site.read_bytes(), previous)
+                self.assertFalse(generated.exists())
+                site.unlink()
+                https.stage()
+                self.assertFalse(site.exists())
+                self.assertFalse(origin.exists())
+
+    def test_https_application_probe_uses_the_canonical_host_and_reads_the_real_login(self):
+        requests = []
+        client, server = socket.socketpair()
+        with client, server:
+            def serve():
+                requests.append(server.recv(2048))
+                body = b'<input name="email"><input name="password">'
+                server.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+            thread = threading.Thread(target=serve)
+            thread.start()
+            client.settimeout(2)
+            try:
+                https.check_management_http(client, 'https://station.local:8443')
+            finally:
+                thread.join(3)
+        self.assertIn(b'GET /login HTTP/1.1\r\nHost: station.local:8443\r\n', requests[0])
+
     def test_fullchain_with_an_intermediate_and_wrong_certificate_order(self):
         private_keys = [ec.generate_private_key(ec.SECP256R1()) for _ in range(3)]
         root, intermediate, leaf = [x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
@@ -83,6 +200,55 @@ class StationHttpsTest(unittest.TestCase):
                     https.update_site(b'old server', b'new server', failed_listener)
                 self.assertEqual(reload.call_count, 2)
             self.assertEqual(site.read_bytes(), b'old server')
+
+    def test_bad_http_response_after_removal_restores_owned_listener_and_keeps_old_origin(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            site, origin = root/'site', root/'origin'
+            previous = b'# Managed by cmprovision-https\nold server'
+            site.write_bytes(previous)
+            origin.write_text('https://old.example\n')
+            (private/'policy').write_text('managed\n')
+            observed = []
+            def probe(candidate):
+                observed.append((site.exists(), origin.read_text().strip()))
+                if site.exists():
+                    return
+                client, peer = socket.socketpair()
+                with client, peer:
+                    peer.sendall(b'Service temporarily unavailable\r\n\r\n')
+                    https.check_management_http(client, candidate)
+            with patch.multiple(https, STATE=private, SITE=site, ORIGIN=origin), \
+                    patch.object(https, 'probe_external', side_effect=probe), patch.object(https, 'reload_nginx') as reload:
+                with self.assertRaises(http.client.BadStatusLine):
+                    https.register_external('https://new.example', previous)
+            self.assertEqual(observed, [(True, 'https://old.example'), (False, 'https://old.example')])
+            self.assertEqual(site.read_bytes(), previous)
+            self.assertEqual(origin.read_text(), 'https://old.example\n')
+            self.assertEqual((private/'policy').read_text(), 'managed\n')
+            self.assertEqual(reload.call_count, 2)
+
+    def test_interrupted_external_switch_restores_the_original_site_before_nginx_starts(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            site, origin = root/'site', root/'origin'
+            saved = private/'external-transition'
+            transaction = {'site': '# Managed by cmprovision-https\nprevious server',
+                           'origin': 'https://previous.example\n', 'policy': 'managed\n', 'candidate': 'https://new.example'}
+            origin.write_text('https://new.example\n')
+            (private/'policy').write_text('managed\n')
+            saved.write_text(json.dumps(transaction))
+            with patch.multiple(https, STATE=private, SITE=site, ORIGIN=origin), patch.object(https, 'reload_nginx') as reload:
+                https.restore_external_transition(live=False)
+            self.assertEqual(site.read_text(), transaction['site'])
+            self.assertEqual(origin.read_text(), transaction['origin'])
+            self.assertEqual((private/'policy').read_text(), 'managed\n')
+            self.assertFalse(saved.exists())
+            reload.assert_not_called()
 
 
 if __name__ == '__main__':

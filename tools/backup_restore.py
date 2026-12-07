@@ -187,6 +187,9 @@ def plan_restore(archive, context, mode='migrate', groups=DEFAULT_GROUPS, select
     absent = value.get('absent', [])
     if type(absent) is not list or any(type(path) is not str or path not in FIXED for path in absent): raise UpdateError('Invalid absent-settings inventory.')
     remove = [path for path in absent if file_group(path) in groups]
+    if context.get('preserve_nginx_site'):
+        selected = [path for path in selected if path != 'etc/nginx/sites-available/cmprovision']
+        remove = [path for path in remove if path != 'etc/nginx/sites-available/cmprovision']
     from stand_time import INTENT, TimeError, saved_intent, valid_servers
     if mode != 'same-station':
         selected = [name for name in selected if name != INTENT]
