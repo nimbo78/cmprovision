@@ -4,7 +4,18 @@ Use a verified 64-bit Utility OS that includes the `spki-v1` transport. The comm
 
 ## Select the station identity
 
-Use the HTTPS provisioning endpoint configured for the stand. Read its TLS leaf certificate via a previously trusted management connection or local console. Compute the public-key pin from that certificate.
+From a trusted SSH session or the station console, enable the dedicated module endpoint. Use the address assigned to this station on the provisioning network. Primary stations normally use `172.20.0.1`, secondary stations `172.20.0.2`.
+
+```sh
+sudo cmprovision-module-https enable --address 172.20.0.1
+sudo cmprovision-module-https show
+```
+
+Copy the HTTPS origin and public-key pin printed by the command. The listener serves module setup, reports, image ranges and provisioning helpers on port 8444. To choose another free port, pass `--port` to `enable`. To stop serving modules, run `sudo cmprovision-module-https disable`. Re-enabling the listener reuses its key.
+
+The station keeps the module endpoint key in `/etc/cmprovision-module-https/identity/`. To retain existing board pins after reinstalling this same station, keep an encrypted operator copy of this directory and restore its root ownership and private-key permissions. If the key is lost, build a profile for the replacement key and re-enroll the affected boards.
+
+If you run your own module endpoint, read its TLS leaf certificate over a previously trusted management connection or local console and compute its public-key pin.
 
 ```sh
 openssl x509 -in station-provisioning.pem -pubkey -noout |
@@ -23,7 +34,7 @@ Create the output under a directory you own with write access restricted to its 
 install -d -m 0700 "$HOME/cm4-boot"
 cmprovision-secure-boot-image \
   --utility bundled-modern \
-  --origin https://provisioning.example:8444 \
+  --origin https://172.20.0.1:8444 \
   --spki 'sha256//REPLACE_WITH_THE_BASE64_PUBLIC_KEY_DIGEST' \
   --output "$HOME/cm4-boot/generation-1"
 ```
@@ -33,3 +44,20 @@ Use `managed:<version>` to select an installed independently signed Utility OS. 
 ## Establish trust on the board
 
 Introduce the boot files through a physically trusted USB connection or verify the site signature in the CM4 bootloader on network boot. An ordinary unsigned TFTP boot cannot establish the authenticity of pins delivered by that same network. For Raspberry Pi HTTP boot, the site signing key signs the final `boot.img`. Its public key belongs in the board's trusted EEPROM configuration. Use the site's enrollment and recovery procedure before selecting that mode on hardware. [Raspberry Pi HTTP boot and key enrollment](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#http-boot)
+
+### Physically connected CM4
+
+Put the intended board in USB device boot mode and connect it to the station over a trusted USB cable. With the cable free in cmprovision, run `sudo rpiboot -d "$HOME/cm4-boot/generation-1"` from the account that prepared the image. Keep the module's provisioning Ethernet connected for its HTTPS requests. This option applies the trust profile to this boot.
+
+### Signed Ethernet boot
+
+Use a CM4 bootloader from 10 March 2022 or newer. Prepare the final station-specific `boot.img`, then take it to the fleet signing system. Use the site's 2048-bit RSA key there and verify the result with its public key.
+
+```sh
+rpi-eeprom-digest -i boot.img -k site-signing.pem -o boot.sig
+rpi-eeprom-digest -i boot.img -k site-public.pem -v boot.sig
+```
+
+Serve the verified `boot.img` and `boot.sig` together in a fresh directory on the provisioning HTTP server. For example, files served under `/uploads/cm4-boot/generation-1/` on the primary station correspond to `HTTP_HOST=172.20.0.1` and `HTTP_PATH=uploads/cm4-boot/generation-1` in the board's EEPROM. The public-key pin in the signed image protects subsequent module requests over HTTPS.
+
+Enroll the site's **public** key in the CM4 EEPROM using the site's trusted USB procedure. Choose eMMC first, followed by signed network boot (`BOOT_ORDER=0xf71`), where the board should start from a completed installation. An empty eMMC then reaches signed HTTP boot. Mode 2 selects unsigned TFTP, so omit it from the enrolled configuration. A stock EEPROM update can remove the enrolled public key. Preserve the enrollment when planning a bootloader update. The station-side image builder only produces files. [Raspberry Pi HTTP boot configuration](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#http-boot)

@@ -18,7 +18,9 @@ on:
       - 'tests/fixtures/utility-os/**'
       - 'tools/utility-os/**'
       - 'tools/secure_boot_image.py'
+      - 'tools/module_https.py'
       - 'tests/updates/test_secure_boot_image.py'
+      - 'tests/updates/test_module_https.py'
       - 'tools/update_manifest.py'
       - 'tools/update_utility.py'
       - 'image/ci/monthly_utility.py'
@@ -213,7 +215,9 @@ jobs:
       - name: Prepare an enrolled CM4 image from the verified artifact
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get install -y --no-install-recommends mtools
+          sudo apt-get install -y --no-install-recommends cpio dosfstools mtools nginx python3-cryptography
+          python3 -B -m unittest discover -s tests/updates -p test_secure_boot_image.py -v
+          /usr/bin/python3 -B -m unittest discover -s tests/updates -p test_module_https.py -v
           stage=$(mktemp -d "$RUNNER_TEMP/enrollment.XXXXXXXX")
           git ls-files -z -- scriptexecute64 | git checkout-index --prefix="$stage/" -z --stdin
           python3 -I - "$stage" <<'PY'
