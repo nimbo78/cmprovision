@@ -73,6 +73,57 @@ class UsbPrepTest extends TestCase
         return $project;
     }
 
+    public function test_enrolled_usb_prep_refuses_the_generic_eeprom_without_starting_a_run(): void
+    {
+        $this->prep()->start();
+        $url = str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', self::USB);
+        $script = $this->get($url)->assertOk()->getContent();
+
+        $this->assertStringContainsString('Enrolled boot cannot replace the station boot key', $script);
+        $this->assertStringNotContainsString('pieeprom-usbprep.bin', $script);
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+    }
+
+    public function test_enrolled_projects_can_write_images_after_usb_boot_and_must_preserve_the_boot_key(): void
+    {
+        $project = $this->activeProject();
+        $usb = str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', self::USB);
+        $net = str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', self::NET);
+        $project->update(['eeprom_firmware' => 'pieeprom-2026-09-23.bin']);
+        $refusal = $this->get($net)->assertOk()->getContent();
+        $this->assertStringContainsString('Enrolled boot cannot replace the station boot key', $refusal);
+        $this->assertStringNotContainsString('blkdiscard', $refusal);
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+
+        $project->update(['eeprom_firmware' => null]);
+        $script = $this->get($usb)->assertOk()->getContent();
+        $this->assertStringContainsString('/uploads/img.gz', $script);
+        $this->assertStringContainsString('cmprovision-request', $script);
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'pinned_transport' => true]);
+    }
+
+    public function test_the_enrolled_usb_profile_can_provision_after_prep_released_an_allowed_service(): void
+    {
+        $this->activeProject();
+        $this->prep()->start();
+        $this->travel(60)->minutes();
+        $url = str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', self::USB);
+
+        $this->get($url)->assertSee('Finish USB Prep');
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->get(self::USB)->assertSee('USB Prep ended');
+
+        $this->rpibootLoad = 'masked';
+        $this->get($url)->assertSee('enable USB boot in the station role');
+        $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+
+        $this->rpibootLoad = 'loaded';
+        $this->assertSame('inactive', $this->rpibootActive);
+        $this->get($url)->assertSee('/uploads/img.gz');
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'pinned_transport' => true]);
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+    }
+
     public function test_it_is_off_until_somebody_starts_it_and_goes_off_by_itself_after_an_idle_hour()
     {
         $this->assertFalse($this->prep()->active());

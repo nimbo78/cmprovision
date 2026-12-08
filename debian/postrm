@@ -24,6 +24,22 @@ if [ "$1" = "purge" ]; then
 fi
 
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    module_site=/etc/nginx/sites-enabled/cmprovision-module-https.conf
+    if [ -f "$module_site" ] && [ ! -L "$module_site" ] && [ "$(head -n 1 "$module_site")" = '# Managed by cmprovision-module-https' ]; then
+        rm -f "$module_site"
+        if systemctl is-active --quiet nginx.service; then
+            systemctl reload nginx.service || true
+        fi
+    fi
+    if [ "$1" = "purge" ] && [ -d /etc/cmprovision-module-https ] && [ ! -L /etc/cmprovision-module-https ]; then
+        module_state=/etc/cmprovision-module-https
+        if [ -d "$module_state/identity" ] && [ ! -L "$module_state/identity" ]; then
+            rm -f "$module_state/identity/key.pem" "$module_state/identity/cert.pem"
+            rmdir --ignore-fail-on-non-empty "$module_state/identity"
+        fi
+        rm -f "$module_state/lock"
+        rmdir --ignore-fail-on-non-empty "$module_state"
+    fi
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true
     fi

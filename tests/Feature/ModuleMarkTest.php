@@ -175,6 +175,23 @@ class ModuleMarkTest extends TestCase
             $this->assertStringNotContainsString($text, $script);
     }
 
+    public function test_an_enrolled_mark_is_delivered_only_to_the_current_run_over_tls(): void
+    {
+        $this->project(20);
+        $this->marks()->set(self::KEY);
+        $start = 'https://stand.test/scriptexecute/secure?serial=10000000abcdef01';
+        $script = $this->get($start.'&mac='.self::MAC.'&storagesize=65536')->assertOk()->getContent();
+        $this->assertStringContainsString('--header "X-Cmprovision-Run: $REPORT_TOKEN" ', $script);
+        $cm = Cm::where('serial', '10000000abcdef01')->firstOrFail();
+        $cm->forceFill(['phase' => 'postinstall'])->save();
+
+        $this->get($start.'&markkey=1')->assertForbidden();
+        $answer = $this->withHeader('X-Cmprovision-Run', $cm->report_token)->get($start.'&markkey=1')->assertOk();
+        $this->assertSame($this->marks()->moduleKey(self::MAC)."\n", $answer->getContent());
+        $this->assertStringContainsString('no-store', $answer->headers->get('Cache-Control'));
+        $this->get('/scriptexecute?serial=10000000abcdef01&markkey=1')->assertForbidden();
+    }
+
     public function test_the_module_gets_its_key_only_while_its_run_installs_the_mark()
     {
         $project = $this->project(20);

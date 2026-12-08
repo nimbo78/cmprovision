@@ -1,4 +1,5 @@
 #!/bin/sh
+@php($stationRequest = \App\Support\ModuleTransport::command($stationUrl))
 # Credentials arrive only inside SSH. Everything in this script may be logged by sh -v.
 set -eu
 [ "$(uname -m)" = aarch64 ] || { echo 'Station setup requires the 64-bit utility OS'; exit 1; }
@@ -50,7 +51,7 @@ mkdir -p "$ROOT/run/sshd" "$ROOT/run/cmprovision-station-setup"
 chmod 0700 "$ROOT/run/cmprovision-station-setup"
 SETUP=$ROOT/run/cmprovision-station-setup
 @if (($stationProfile ?? 'station') === 'raspios')
-curl -fsS --max-time 30 --retry 2 --retry-delay 2 \
+{{ $stationRequest }} -fsS --max-time 30 --retry 2 --retry-delay 2 \
     {!! escapeshellarg($stationHelperUrl) !!} -o "$SETUP/image-access"
 printf '%s  %s\n' {!! escapeshellarg($stationHelperSha256) !!} "$SETUP/image-access" | sha256sum -c - >/dev/null
 chmod 0700 "$SETUP/image-access"
@@ -92,7 +93,7 @@ if [ -c /dev/tty1 ]; then cat "$enrollment/target" >/dev/tty1 || true; fi
 attempt=0
 waiting=0
 while :; do
-    status=$(curl -sS --connect-timeout 5 --max-time 125 -o "$SETUP/result" -w '%{http_code}' \
+    status=$({{ $stationRequest }} -sS --connect-timeout 5 --max-time 125 -o "$SETUP/result" -w '%{http_code}' \
         --data-urlencode {!! escapeshellarg('serial='.$stationSerial) !!} \
         --data-urlencode {!! escapeshellarg('run='.$stationRun) !!} \
         --data-urlencode "host_key@$SETUP/host-public" \

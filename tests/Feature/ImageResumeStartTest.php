@@ -178,6 +178,52 @@ class ImageResumeStartTest extends TestCase
         $this->assertStringContainsString('write_pieces 2', $script);
     }
 
+    private function enrolledStart(): string
+    {
+        return 'https://stand.test'.str_replace('/scriptexecute?', '/scriptexecute/secure?', self::START);
+    }
+
+    public function test_enrolling_a_board_starts_a_fresh_write_and_replaces_the_old_tokens(): void
+    {
+        $this->project();
+        $this->get(self::START)->assertOk();
+        $this->durable(3);
+        $before = $this->cm();
+
+        $script = $this->get($this->enrolledStart())->assertOk()->getContent();
+
+        $after = $this->cm();
+        $this->assertTrue($after->pinned_transport);
+        $this->assertNull($after->durable_bytes);
+        $this->assertNotSame($before->report_token, $after->report_token);
+        $this->assertNotSame($before->diagnostics_token, $after->diagnostics_token);
+        $this->assertStringContainsString('write_pieces 0', $script);
+    }
+
+    public function test_an_interrupted_enrolled_write_keeps_its_transport_and_restarts_from_the_beginning(): void
+    {
+        $this->project(['verify' => false]);
+        $enrolled = $this->enrolledStart();
+        $this->get($enrolled)->assertOk();
+        $cm = $this->cm();
+        $cm->setPhase('write', 'Writing image');
+        $cm->durable_bytes = 3 * self::MIB;
+        $cm->durable_at = now();
+        $cm->markFailed('Write interrupted')->save();
+        $checkpoint = $cm->fresh()->getRawOriginal();
+
+        $this->get(self::START)->assertForbidden();
+        $this->assertSame($checkpoint, $cm->fresh()->getRawOriginal());
+
+        $this->assertNull($cm->fresh()->resumableFrom());
+
+        $script = $this->get($enrolled)->assertOk()->getContent();
+        $this->assertStringContainsString('fetch_image 0', $script);
+        $this->assertStringContainsString('write_pieces 0', $script);
+        $this->assertTrue($cm->fresh()->pinned_transport);
+        $this->assertNull($cm->fresh()->durable_bytes);
+    }
+
     public function test_a_second_restart_before_a_new_piece_resumes_from_the_same_piece_again()
     {
         $this->project();

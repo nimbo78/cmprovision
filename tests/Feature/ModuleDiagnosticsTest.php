@@ -24,7 +24,7 @@ class ModuleDiagnosticsTest extends TestCase
 
     const SERIAL = '100000002041816d';
 
-    protected function start(bool $missing = true): string
+    protected function start(bool $missing = true, string $endpoint = '/scriptexecute'): string
     {
         if (!Project::exists())
         {
@@ -34,7 +34,7 @@ class ModuleDiagnosticsTest extends TestCase
                 'image_id' => $image->id, 'label_moment' => 'never', 'verify' => false]);
             Setting::updateOrCreate(['key' => 'active_project'], ['value' => $project->id]);
         }
-        return $this->get('/scriptexecute?serial='.self::SERIAL.'&model=CM4&uos=2026.10&mac=e4:5f:01:00:00:01'
+        return $this->get($endpoint.'?serial='.self::SERIAL.'&model=CM4&uos=2026.10&mac=e4:5f:01:00:00:01'
             .($missing ? '' : '&storagesize=61071360'))->assertOk()->getContent();
     }
 
@@ -130,6 +130,30 @@ class ModuleDiagnosticsTest extends TestCase
         $this->upload($this->snapshot('manual'))->assertNoContent();
         $this->assertNull($this->cm()->diagnostics_requested_at);
         $this->assertSame('manual', $this->cm()->storage_diagnostics['context']);
+    }
+
+    public function test_enrolled_diagnostic_poll_uses_a_header_and_rejects_tokens_in_the_url(): void
+    {
+        $endpoint = 'https://stand.test/scriptexecute/secure';
+        $script = $this->start(true, $endpoint);
+        $cm = $this->cm();
+        $this->assertStringNotContainsString('diagnostics_token='.$cm->diagnostics_token, $script);
+        $this->assertStringContainsString('X-Cmprovision-Diagnostics: $DIAG_TOKEN', $script);
+        $this->post($endpoint.'?serial='.self::SERIAL.'&diagnostics=1', [
+            'diagnostics_token' => $cm->diagnostics_token,
+            'diagnostics' => UploadedFile::fake()->createWithContent('snapshot.txt', $this->snapshot()),
+        ])->assertNoContent();
+        $cm->update(['diagnostics_requested_at' => now(), 'polled_at' => now()]);
+        $poll = $endpoint.'?serial='.self::SERIAL.'&identify=poll';
+
+        $this->get($poll.'&diagnostics_token='.$cm->diagnostics_token)->assertForbidden();
+        $this->get($poll)->assertForbidden();
+        $this->get($poll, ['X-Cmprovision-Diagnostics' => 'previous-run'])->assertOk()->assertContent('');
+        $this->get($poll, ['X-Cmprovision-Diagnostics' => $cm->diagnostics_token])->assertOk()->assertContent('diagnostics');
+        $cm->identify();
+        $installed = $poll.'&identify_run='.$cm->provisioning_started_at->getTimestamp();
+        $this->get($installed)->assertForbidden();
+        $this->get($installed, ['X-Cmprovision-Run' => $cm->report_token])->assertOk()->assertContent('identify');
     }
 
     public function test_identify_takes_priority_and_legacy_polls_remain_compatible()

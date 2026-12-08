@@ -25,15 +25,16 @@ class UsbPrepBootService
     }
 
     /** A board from the temporary USB server may still be booting after the lease ended. */
-    public function permitsProjectBoot(): bool
+    public function permitsProjectBoot(bool $enrolled = false): bool
     {
         $saved = $this->savedState();
-        if ($saved === null) return true;
-        if ($saved !== self::RELEASED) return false;
+        if ($saved === null && !$enrolled) return true;
+        if ($saved !== null && $saved !== self::RELEASED) return false;
 
         try {
             $state = $this->state();
-            return $state['LoadState'] === 'loaded' && $state['ActiveState'] === 'active';
+            $allowed = $enrolled ? ['active', 'inactive'] : ['active'];
+            return $state['LoadState'] === 'loaded' && in_array($state['ActiveState'], $allowed, true);
         } catch (RuntimeException) {
             return false;
         }

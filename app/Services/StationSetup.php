@@ -89,10 +89,10 @@ class StationSetup
         return view('scriptexecute.station-setup', [
             'stationStorage' => $project->storage, 'stationSerial' => $cm->serial, 'stationCid' => $cm->cid,
             'stationRun' => $run->run, 'stationPublic' => app(ProvisionerKey::class)->ensure(),
-            'stationUrl' => 'http://'.$server.'/station-setup',
+            'stationUrl' => \App\Support\ModuleTransport::origin($server).'/station-setup',
             'stationProfile' => $profile,
             'requiresWebSetup' => ($run->settings['web_setup'] ?? false) === true,
-            'stationHelperUrl' => 'http://'.$server.'/tools/image-access',
+            'stationHelperUrl' => \App\Support\ModuleTransport::origin($server).'/tools/image-access',
             'stationHelperSha256' => $profile === 'raspios' ? hash_file('sha256', public_path('tools/image-access')) : null,
         ])->render();
     }

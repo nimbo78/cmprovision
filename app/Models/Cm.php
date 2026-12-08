@@ -49,7 +49,7 @@ class Cm extends Model
         'timeline', 'polled_at', 'identify_until',
         'os_check', 'hostname', 'os_state', 'os_failed_units', 'os_checked_at', 'os_check_output',
         'durable_bytes', 'durable_image_id', 'durable_at', 'progress_base', 'utility_os',
-        'diagnostics_token', 'report_token', 'storage_diagnostics', 'storage_diagnostics_at', 'diagnostics_requested_at', 'usb_prep_at',
+        'diagnostics_token', 'report_token', 'pinned_transport', 'storage_diagnostics', 'storage_diagnostics_at', 'diagnostics_requested_at', 'usb_prep_at',
         'station_setup_required',
     ];
 
@@ -59,6 +59,7 @@ class Cm extends Model
     // The original storage_diagnostics columns also hold the extended module snapshot.
     protected $casts = [
         'usb_prep_at' => 'datetime',
+        'pinned_transport' => 'boolean',
         'station_setup_required' => 'boolean',
         'storage_diagnostics' => 'array',
         'storage_diagnostics_at' => 'datetime',
@@ -288,6 +289,10 @@ class Cm extends Model
        rollback) wrote over what they say. $project: the active project, looked up when not given. */
     public function resumableFrom(?Project $project = null)
     {
+        // A pinned connection authenticates the station, so a client report alone cannot prove prior disk contents.
+        if ($this->pinned_transport)
+            return null;
+
         $project = $project ?: Project::getActive();
         if (!$project || !$project->split_image || !$this->durable_bytes || !$this->durable_image_id)
             return null;

@@ -27,17 +27,19 @@ class StationSetupController extends Controller
             return response('Invalid station setup request.', 403)->header('Cache-Control', 'no-store');
 
         try {
-            $reply = ModuleOperationLock::run([$serial], fn () => $this->apply($serial, $generation, $hostKey, $address));
+            $reply = ModuleOperationLock::run([$serial], fn () => $this->apply($serial, $generation, $hostKey, $address, $request->isSecure()));
         } catch (ModuleOperationBusy $e) {
             $reply = response('Station setup is busy.', 503)->header('Retry-After', '5');
         }
         return $reply->header('Cache-Control', 'no-store');
     }
 
-    private function apply(string $serial, string $generation, string $hostKey, string $address): Response
+    private function apply(string $serial, string $generation, string $hostKey, string $address, bool $secure): Response
     {
         $unavailable = 'Station setup is not available for this run.';
         $cm = Cm::where('serial', $serial)->first();
+        if ($cm?->pinned_transport && !$secure)
+            return response('', 403);
         if (!$cm || !$cm->station_setup_required || $cm->stationSetupGeneration() !== $generation)
             return response($unavailable, 409);
 

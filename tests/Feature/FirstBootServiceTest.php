@@ -150,10 +150,10 @@ SH);
         return $this->process->run();
     }
 
-    protected function firstBootProcess(array $scripts = [], array $packages = [], array $env = [], bool $helper = true): Process
+    protected function firstBootProcess(array $scripts = [], array $packages = [], array $env = [], bool $helper = true, string $server = '172.20.0.1'): Process
     {
         @mkdir($this->dir.'/lib/scripts', 0755, true);   // a run before removed it
-        file_put_contents($this->dir.'/lib/run', view('scriptexecute.firstboot', ['server' => '172.20.0.1', 'serial' => self::SERIAL,
+        file_put_contents($this->dir.'/lib/run', view('scriptexecute.firstboot', ['server' => $server, 'serial' => self::SERIAL,
             'scripts' => collect($scripts), 'packages' => collect($packages), 'identify_run' => '1791327300',
             'reportToken' => str_repeat('b', 40)])->render());
         foreach ($scripts as $script)
@@ -197,6 +197,40 @@ SH);
     protected function ledPatterns(): string
     {
         return trim((string) @file_get_contents($this->dir.'/patterns'));
+    }
+
+    public function test_enrolled_first_boot_uses_its_pin_for_packages_reports_and_identify(): void
+    {
+        $client = base_path('utility-os/board/cmprovision/rootfs-overlay/usr/bin/cmprovision-request');
+        copy($client, $this->dir.'/lib/cmprovision-request');
+        chmod($this->dir.'/lib/cmprovision-request', 0700);
+        $pin = 'sha256//'.base64_encode(str_repeat('a', 32));
+        file_put_contents($this->dir.'/lib/transport', "https://station.test:8443\n".$pin."\n");
+        $projectScript = $this->script(1, 'record station', 'echo "$SERVER" > "$FAKE/project-server"');
+        $this->process = $this->firstBootProcess([$projectScript], [$this->package('fixture.deb', 'test package')], server: '');
+
+        $this->assertSame(0, $this->process->run());
+        $this->assertSame('station.test:8443', trim(file_get_contents($this->dir.'/project-server')));
+        $this->assertSame('test package', file_get_contents($this->dir.'/apt-content'));
+        $calls = file($this->dir.'/curl.log', FILE_IGNORE_NEW_LINES);
+        $this->assertCount(3, $calls);
+        foreach ($calls as $call) {
+            $this->assertStringContainsString('--pinnedpubkey '.$pin, $call);
+            $this->assertStringContainsString('https://station.test:8443/', $call);
+        }
+        $this->assertStringContainsString('firstboot=1', $calls[1]);
+        $this->assertStringContainsString('identify=poll', $calls[2]);
+        $this->assertStringContainsString('X-Cmprovision-Run: '.str_repeat('b', 40), $calls[2]);
+        $this->assertFileDoesNotExist($this->dir.'/inputs-remain');
+    }
+
+    public function test_enrolled_first_boot_requires_its_profile_before_any_network_request(): void
+    {
+        copy(base_path('utility-os/board/cmprovision/rootfs-overlay/usr/bin/cmprovision-request'), $this->dir.'/lib/cmprovision-request');
+        chmod($this->dir.'/lib/cmprovision-request', 0700);
+        $this->process = $this->firstBootProcess(server: '');
+        $this->assertNotSame(0, $this->process->run());
+        $this->assertFileDoesNotExist($this->dir.'/curl.log');
     }
 
     public function test_a_clean_first_boot_reports_and_shows_ready()

@@ -64,7 +64,7 @@ esac
 if grep -qx 'CONFIG_TELNETD=y' "$OUT"/build/busybox-*/.config; then fail "contents: BusyBox has telnetd"; else ok "contents: no telnetd"; fi
 
 # Verify shipped initramfs bytes as well as the staging tree: a stale image must not pass.
-for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent etc/init.d/S98diagnostics; do
+for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent etc/init.d/S98diagnostics usr/bin/cmprovision-request etc/cmprovision-transport-version; do
     case "$file" in
         usr/lib/*) source=$REPO/resources/shell/module-diagnostics.sh ;;
         *) source=$REPO/utility-os/board/cmprovision/rootfs-overlay/$file ;;
@@ -113,6 +113,10 @@ for directory in scriptexecute64 scriptexecute; do
     fi
 done
 
+if ! python3 -m unittest discover -s "$REPO/tests/transport" -v; then
+    fail "enrolled transport: standalone client checks"
+fi
+
 # --- qemu
 SMOKE=$WORK/smoke
 rm -rf "$SMOKE" && mkdir -p "$SMOKE"
@@ -143,6 +147,12 @@ mkdir -p "$REPO/tests/fixtures/utility-os"
 python3 "$REPO/tools/utility-os/smoke/verify.py" "$SMOKE" "$UOS_VERSION" "$REPO/tests/fixtures/utility-os/messages.txt" "$UOS_LINUX_VERSION"
 v=$?
 [ "$v" = 0 ] || FAILS=$((FAILS + 1))
+
+if python3 "$REPO/tools/utility-os/smoke/pinned.py" "$TFTP" "$WORK"; then
+    ok "qemu: enrolled S99 accepted the pinned station and rejected a different key before sending a report"
+else
+    fail "qemu: enrolled transport, see $WORK/qemu-pinned.log"
+fi
 
 if [ "$FAILS" = 0 ]; then echo "test.sh: all checks passed"; exit 0; fi
 echo "test.sh: $FAILS check(s) failed"

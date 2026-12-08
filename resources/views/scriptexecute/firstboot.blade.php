@@ -4,10 +4,21 @@
 # root: waits for the boot to finish, installs the project's packages, runs its first-boot scripts, reports the host
 # name and the result to the server, removes itself and shows the result/Identify until the next boot.
 # Tests point it elsewhere with the FIRSTBOOT_* variables and LEDS.
+@php($endpoint = \App\Support\ModuleTransport::endpoint($server))
+@php($requestCommand = \App\Support\ModuleTransport::command($endpoint))
 SERVER={!! escapeshellarg($server) !!}
 SERIAL={!! escapeshellarg($serial) !!}
 REPORT_TOKEN={!! escapeshellarg($reportToken ?? '') !!}
 DIR=${FIRSTBOOT_DIR:-/usr/local/lib/cmprovision-firstboot}
+@if ($server === '')
+CMP_TRANSPORT_PROFILE=$DIR/transport
+export CMP_TRANSPORT_PROFILE
+PATH=$DIR:$PATH
+export PATH
+"$DIR/cmprovision-request" --check-profile || exit 1
+IFS= read -r origin < "$CMP_TRANSPORT_PROFILE" || exit 1
+SERVER=${origin#https://}
+@endif
 UNIT=${FIRSTBOOT_UNIT:-/etc/systemd/system/cmprovision-firstboot.service}
 WANTS=${FIRSTBOOT_WANTS:-/etc/systemd/system/multi-user.target.wants/cmprovision-firstboot.service}
 LOG=${FIRSTBOOT_LOG:-/var/log/cmprovision-firstboot.log}
@@ -49,7 +60,7 @@ get_package() {   # get_package <name> <url> <sha256> <file>
     got=no
     while [ "$i" -lt "$DOWNLOAD_TRIES" ]; do
         rm -f "$4"
-        if curl -fsS --connect-timeout 10 --max-time 600 -o "$4" "$2" >> "$LOG" 2>&1; then
+        if {{ $requestCommand }} -fsS --connect-timeout 10 --max-time 600 -o "$4" "$2" >> "$LOG" 2>&1; then
             got=yes
             break
         fi
@@ -66,7 +77,7 @@ get_package() {   # get_package <name> <url> <sha256> <file>
 log "=== packages"
 mkdir -p "$DIR/packages"
 @foreach ($packages as $package)
-[ "$RESULT" -ne 0 ] || get_package {!! escapeshellarg($package->filename) !!} {!! escapeshellarg('http://'.$server.'/uploads/packages/'.$package->filename_on_server) !!} {!! escapeshellarg($package->sha256) !!} "$DIR/packages/{{ $loop->iteration }}.deb"
+[ "$RESULT" -ne 0 ] || get_package {!! escapeshellarg($package->filename) !!} {!! escapeshellarg(\App\Support\ModuleTransport::origin($server).'/uploads/packages/'.$package->filename_on_server) !!} {!! escapeshellarg($package->sha256) !!} "$DIR/packages/{{ $loop->iteration }}.deb"
 @endforeach
 if [ "$RESULT" -eq 0 ]; then
     # an install that a reboot of the system's own cut short is finished first
@@ -108,9 +119,9 @@ log "host name: ${HOST:-unknown}; failed units: ${FAILED:-none}"
 sent=no
 i=0
 while [ "$i" -lt "$TRIES" ]; do
-    if curl -fsS --connect-timeout 10 --max-time 120 --header "X-Cmprovision-Run: $REPORT_TOKEN" -F "log=@$LOG" --form-string "hostname=$HOST" \
+    if {{ $requestCommand }} -fsS --connect-timeout 10 --max-time 120 --header "X-Cmprovision-Run: $REPORT_TOKEN" -F "log=@$LOG" --form-string "hostname=$HOST" \
             --form-string "state=$STATE" --form-string "failed_units=$FAILED" --form-string "reason=$REASON" \
-            "http://$SERVER/scriptexecute?serial=$SERIAL&firstboot=1&retcode=$RESULT" > /dev/null 2>> "$LOG"; then
+            "{{ $endpoint }}?serial=$SERIAL&firstboot=1&retcode=$RESULT" > /dev/null 2>> "$LOG"; then
         sent=yes
         break
     fi

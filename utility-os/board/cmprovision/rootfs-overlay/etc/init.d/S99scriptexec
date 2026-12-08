@@ -34,11 +34,17 @@ level() {
 
 URL=
 READJUMPER=
+protected=0
+duplicate=0
+request=curl
 set -f   # the address has ? in it: no file name expansion
 for p in $(cat "$PROC/cmdline"); do
     case "$p" in
         script=*) URL=${p#script=} ;;
         readjumper) READJUMPER=1 ;;
+        cmprovision.transport|cmprovision.transport=*) protected=1; [ -z "${mode+x}" ] || duplicate=1; mode=${p#*=} ;;
+        cmprovision.origin|cmprovision.origin=*) protected=1; [ -z "${origin+x}" ] || duplicate=1; origin=${p#*=} ;;
+        cmprovision.spki|cmprovision.spki=*) protected=1; [ -z "${pin+x}" ] || duplicate=1; pin=${p#*=} ;;
     esac
 done
 set +f
@@ -60,6 +66,18 @@ diag_stage() {
     mkdir -p "$diag_state"
     printf '%s\n' "$1" > "$diag_state/network-stage"
 }
+transport_failure() { diag_stage transport_refused; say "authenticated provisioning stopped: $*"; exit 0; }
+if [ "$protected" -eq 1 ]; then
+    [ "$duplicate" -eq 0 ] && [ "${mode:-}" = spki-v1 ] || transport_failure 'invalid boot transport settings'
+    CMP_TRANSPORT_PROFILE=${CMP_TRANSPORT_PROFILE:-/run/cmprovision-stand-profile}
+    export CMP_TRANSPORT_PROFILE
+    (umask 077; printf '%s\n%s\n' "${origin:-}" "${pin:-}" > "$CMP_TRANSPORT_PROFILE") || transport_failure 'profile unavailable'
+    cmprovision-request --check-profile || transport_failure 'invalid station origin or public key pin'
+    version=$(text "${UOS_ETC:-/etc}/cmprovision-uos")
+    case "$version" in ''|*[!a-zA-Z0-9.-]*) transport_failure 'missing utility OS version' ;; esac
+    request=cmprovision-request
+    URL='/scriptexecute/secure?serial={serial}&model={model}&storagesize={storagesize}&mac={mac}&inversejumper={jumper}&memorysize={memorysize}&temp={temp}&cid={cid}&csd={csd}&bootmode={bootmode}&uos='$version
+fi
 diag_stage waiting_interface
 say "waiting for eth0 to appear"
 while [ ! -e "$SYS/class/net/eth0" ]; do sleep 1; done
@@ -73,6 +91,7 @@ udhcpc -i eth0   # it goes to the background with the lease and renews it
 
 case "$URL" in
     http://*) ;;
+    /scriptexecute/secure\?*) [ "$protected" -eq 1 ] || exit 0 ;;
     *) say "no script= address on the kernel command line: nothing to do"; exit 0 ;;
 esac
 
@@ -108,12 +127,18 @@ fill jumper "$JUMPER"
 while :; do
     diag_stage script_download
     say "downloading the script from $URL"
-    CODE=$(curl -g --retry 10 --retry-connrefused -o "$TMP/script" -w '%{http_code}' "$URL")
+    CODE=$("$request" -g --retry 10 --retry-connrefused -o "$TMP/script" -w '%{http_code}' "$URL")
     CURL_EXIT=$?
     printf '%s\n' "$CODE" > "$diag_state/http-code"
     printf '%s\n' "$CURL_EXIT" > "$diag_state/curl-exit"
     # A response may start with 200 and then end early. Only a complete download is executable.
     if [ "$CURL_EXIT" -ne 0 ]; then
+        if [ "$protected" -eq 1 ]; then
+            case "$CURL_EXIT" in
+                47) transport_failure 'the station returned an HTTP redirect' ;;
+                1|2|4|51|60|64|77|90) transport_failure "station identity or TLS configuration rejected (curl $CURL_EXIT)" ;;
+            esac
+        fi
         say "download failed (HTTP $CODE), curl exit $CURL_EXIT: trying again in 10 seconds"
         sleep 10
         continue
@@ -125,6 +150,9 @@ while :; do
     esac
     sleep 10
 done
+if [ "$protected" -eq 1 ] && [ "$(sed -n '2p' "$TMP/script")" != '# cmprovision-transport spki-v1' ]; then
+    transport_failure 'the station did not return the authenticated provisioning protocol'
+fi
 diag_stage script_running
 say "executing the script"
 sh "$TMP/script"

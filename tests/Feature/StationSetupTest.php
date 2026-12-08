@@ -77,6 +77,32 @@ class StationSetupTest extends TestCase
         $this->assertNotNull($run->fresh()->settings);
     }
 
+    public function test_enrolled_setup_uses_https_until_the_confirmed_target_is_configured(): void
+    {
+        [$cm, $run, $project] = $this->fixtureRun();
+        $cm->update(['pinned_transport' => true]);
+        $ssh = $this->createMock(StationSetupSsh::class);
+        $ssh->expects($this->once())->method('deliver');
+        $this->app->instance(StationSetupSsh::class, $ssh);
+
+        $script = app(StationSetup::class)->prepare($cm, $project, \App\Support\ModuleTransport::ENROLLED);
+        $this->assertStringContainsString('status=$(cmprovision-request -sS', $script);
+        $this->assertStringContainsString(escapeshellarg('/station-setup'), $script);
+
+        $origin = tmpfile();
+        fwrite($origin, "https://management.example:9443\n");
+        $this->app->instance(\App\Support\ManagementOrigin::class,
+            new \App\Support\ManagementOrigin(stream_get_meta_data($origin)['uri']));
+
+        $data = ['serial' => $cm->serial, 'run' => $run->run, 'host_key' => $this->key()];
+        $this->withServerVariables(['REMOTE_ADDR' => '172.20.100.25']);
+        $this->post('http://stand.test:8444/station-setup', $data)->assertForbidden();
+        $this->post('https://stand.test:8444/station-setup', $data)->assertStatus(202);
+        $this->authorize($cm);
+        $this->post('https://stand.test:8444/station-setup', $data)->assertOk()->assertSee('applied');
+        $this->assertSame('applied', $run->fresh()->state);
+    }
+
     public function test_public_enrollment_generation_cannot_authorize_diagnostics(): void
     {
         [$cm, , $project] = $this->fixtureRun();

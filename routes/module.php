@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::any('/scriptexecute', ScriptExecuteController::class);
+Route::any('/scriptexecute/secure', ScriptExecuteController::class)->name('module.enrolled');
 Route::post('/station-setup', \App\Http\Controllers\StationSetupController::class);
 
 // Loopback-only FPM proof without the session-dependent web middleware group.

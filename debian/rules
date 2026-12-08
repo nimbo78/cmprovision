@@ -27,6 +27,10 @@ override_dh_install:
 	install -D -m 755 tools/dnsmasq-start debian/cmprovision4/usr/lib/cmprovision/dnsmasq-start
 	for f in network-profile.py network-transaction.py network-transaction-store.py network-transaction-backend.py network-transaction-watchdog.py network-transaction-router.py network-connection-backend.py stand-network-backend.py stand-network-binding.py stand-role.py; do install -D -m 644 tools/$$f debian/cmprovision4/usr/lib/cmprovision/$$f; done
 	install -D -m 755 tools/boot-link debian/cmprovision4/usr/lib/cmprovision/boot-link
+	install -D -m 755 tools/secure_boot_image.py debian/cmprovision4/usr/lib/cmprovision/secure_boot_image.py
+	install -D -m 644 tools/utility-os/usb_image.py debian/cmprovision4/usr/lib/cmprovision/usb_image.py
+	ln -sfn ../lib/cmprovision/secure_boot_image.py debian/cmprovision4/usr/sbin/cmprovision-secure-boot-image
+	install -D -m 755 tools/module_https.py debian/cmprovision4/usr/sbin/cmprovision-module-https
 	install -D -m 755 tools/lldp-station debian/cmprovision4/usr/lib/cmprovision/lldp-station
 	install -D -m 644 tools/90-cmprovision-uplink.conf debian/cmprovision4/usr/lib/NetworkManager/conf.d/90-cmprovision-uplink.conf
 	install -D -m 755 tools/usb-diagnostics.py debian/cmprovision4/usr/lib/cmprovision/usb-diagnostics.py
