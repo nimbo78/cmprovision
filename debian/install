@@ -20,7 +20,7 @@ debian/cmprovision etc/nginx/sites-available
 debian/nginx/update-maintenance.conf usr/share/cmprovision/nginx
 debian/nginx/http-transport.conf usr/share/cmprovision/nginx
 debian/nginx/stand-download.conf usr/share/cmprovision/nginx
-debian/cmprovision-management-https.service lib/systemd/system
+debian/cmprovision-management-https-check.service lib/systemd/system
 debian/cmprovision-management-stage.service lib/systemd/system
 debian/cmprovision-dnsmasq.service lib/systemd/system
 debian/cmprovision-rpiboot.service lib/systemd/system
