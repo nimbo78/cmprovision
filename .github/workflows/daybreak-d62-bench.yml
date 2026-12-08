@@ -1,7 +1,7 @@
 name: d62 acceptance package
 on:
   push:
-    branches: [codex/daybreak-d62-bench-3d403d7]
+    branches: [codex/d62-2.30.25-rc1]
 permissions:
   contents: read
 jobs:
@@ -11,19 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 3d403d76e4ba94528842f17a7bcdcef637dc049b
+          ref: ac5ddfad091e9f908389a00e8a00477ade77e09a
           persist-credentials: false
       - name: Build the versioned test package from the reviewed revision
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "3d403d76e4ba94528842f17a7bcdcef637dc049b"
+          test "$(git rev-parse HEAD)" = "ac5ddfad091e9f908389a00e8a00477ade77e09a"
           docker build --pull -f docker/Dockerfile -t cmprovision-d62-builder .
           source="$RUNNER_TEMP/bench-source"
           mkdir -p "$source/debian" "$RUNNER_TEMP/d62-packages"
           git archive --format=tar -o "$RUNNER_TEMP/bench-source.tar" HEAD
           git show HEAD:debian/changelog > "$source/debian/changelog"
-          sed -i '1s/(2.30.24)/(2.30.24+bench.3d403d7)/' "$source/debian/changelog"
-          test "$(dpkg-parsechangelog -l "$source/debian/changelog" -S Version)" = 2.30.24+bench.3d403d7
+          sed -i '1s/(2.30.24)/(2.30.25~rc1)/' "$source/debian/changelog"
+          test "$(dpkg-parsechangelog -l "$source/debian/changelog" -S Version)" = 2.30.25~rc1
           tar --delete -f "$RUNNER_TEMP/bench-source.tar" debian/changelog
           tar -rf "$RUNNER_TEMP/bench-source.tar" -C "$source" debian/changelog
           tar -xOf "$RUNNER_TEMP/bench-source.tar" debian/changelog | cmp - "$source/debian/changelog"
@@ -31,11 +31,11 @@ jobs:
             -v "$GITHUB_WORKSPACE:/source:ro" -v "$RUNNER_TEMP:/output" \
             cmprovision-d62-builder /source/tools/build-deb.sh /output/bench-source.tar /output/d62-packages
           cd "$RUNNER_TEMP/d62-packages"
-          test "$(dpkg-deb -f cmprovision4_2.30.24+bench.3d403d7_all.deb Version)" = 2.30.24+bench.3d403d7
+          test "$(dpkg-deb -f cmprovision4_2.30.25~rc1_all.deb Version)" = 2.30.25~rc1
           sha256sum -- *.deb > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cmprovision-d62-3d403d7
+          name: cmprovision-d62-2.30.25-rc1
           path: ${{ runner.temp }}/d62-packages/
           if-no-files-found: error
           retention-days: 3
