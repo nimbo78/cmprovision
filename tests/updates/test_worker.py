@@ -410,9 +410,18 @@ class WorkerTest(unittest.TestCase):
 
     def test_projection_context_failure_after_commit_never_demotes_or_restores_install(self):
         ready = self.download()
-        with patch.object(self.store, 'metadata', side_effect=UpdateError('context unavailable')):
+        read_context = self.system.context
+
+        def inspect():
+            if self.system.current['cmprovision'] == '2.28.0':
+                raise UpdateError('context unavailable')
+            return read_context()
+
+        with patch.object(self.system, 'context', side_effect=inspect):
             result = self.apply(ready)
         self.assertEqual('succeeded', result['state'])
+        self.assertIsNone(self.store.snapshot()['installed']['application'])
+        self.assertIsNone(self.store.snapshot()['installed']['fpms'])
         self.assertFalse(any(item[0] == 'recover' for item in self.system.calls))
 
     def test_interrupted_install_recovers_once_instead_of_reinstalling(self):
@@ -492,6 +501,32 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual('rolled-back', self.store.operation(identity)['state'])
         self.assertEqual('2.28.0', self.system.current['cmprovision'])
         self.assertIsNone(self.store.snapshot()['pending'])
+
+    def test_success_is_published_only_with_current_versions_and_no_maintenance(self):
+        ready = self.download()
+        status_file = self.store.public/'status.json'
+        projections = []
+        atomic = self.store._atomic
+
+        def observe(path, value, mode):
+            atomic(path, value, mode)
+            if path == status_file:
+                projections.append(value)
+
+        with patch.object(self.store, '_atomic', side_effect=observe):
+            result = self.apply(ready)
+
+        self.assertEqual('succeeded', result['state'])
+        completed = [value for value in projections if value['operation']['state'] == 'succeeded']
+        self.assertTrue(completed)
+        for value in completed:
+            self.assertIsNone(value['pending'])
+            self.assertEqual('2.28.0', value['installed']['application'])
+            self.assertEqual('2.28.0', value['installed']['fpms'])
+        maintenance = [value for value in projections if value['operation']['state'] == 'finalizing']
+        self.assertTrue(maintenance)
+        self.assertTrue(all(value['pending']['id'] == result['id'] for value in maintenance))
+        self.assertTrue(all(value['history'][0]['state'] == 'finalizing' for value in maintenance))
 
     def test_committed_cleanup_failure_never_reinstalls_or_rolls_back(self):
         ready = self.download()

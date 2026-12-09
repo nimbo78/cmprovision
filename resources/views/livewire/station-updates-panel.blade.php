@@ -74,7 +74,7 @@
                     <div class="flex flex-wrap items-center gap-3 mt-4">
                         <button x-show="canCancel()" type="button" class="cmp-btn cmp-btn-secondary" x-on:click="$wire.cancel(operation.id)" wire:loading.attr="disabled">Cancel operation</button>
                         <a x-show="!blocked()" href="{{ route('settings', ['tab' => 'updates']) }}" class="text-link hover:underline text-sm">Refresh details</a>
-                        <a x-show="operation?.diagnostic?.phase === 'preparing'" href="{{ route('settings', ['tab' => 'system']) }}#storage" class="text-link hover:underline text-sm">Review storage</a>
+                        <a x-show="['preparing', 'snapshot-writing', 'snapshot-verifying'].includes(operation?.diagnostic?.phase)" href="{{ route('settings', ['tab' => 'system']) }}#storage" class="text-link hover:underline text-sm">Review storage</a>
                     </div>
                     <div class="cmp-updates-operation-details" x-data="{ details: false }">
                         <button type="button" class="cmp-updates-disclosure" x-on:click="details = !details" :aria-expanded="details" aria-controls="updates-operation-details">Operation details and diagnostics <span aria-hidden="true" x-text="details ? '⌃' : '⌄'"></span></button>

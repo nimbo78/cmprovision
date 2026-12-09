@@ -16,7 +16,7 @@ import time
 
 from update_manifest import DEB_VERSION_RE, UpdateError
 from update_recovery import BOOT_SERVICES
-from update_store import ID_RE, matches, safe_text
+from update_store import SNAPSHOT_MESSAGES, ID_RE, matches, safe_text
 
 APP = Path('/var/lib/cmprovision')
 HELPERS = Path('/usr/lib/cmprovision')
@@ -295,6 +295,7 @@ class LinuxSystem:
             shutil.copyfileobj(source, destination)
             destination.flush()
             os.fsync(destination.fileno())
+        self.store.update(identity, state='snapshot-writing', message=SNAPSHOT_MESSAGES['snapshot-writing'])
         self.command(['/usr/sbin/cmprovision-backup', '--with-uploads', '--keep', '1', directory],
                      timeout=1800, strict_snapshot=True)
         snapshots = [path for path in directory.iterdir() if path.is_dir() and not path.is_symlink()]
@@ -305,6 +306,7 @@ class LinuxSystem:
         if self.package('fpms-lite'):
             self.command(['/usr/bin/dpkg-repack', 'fpms-lite'], cwd=snapshot, timeout=600)
             if not list(snapshot.glob('fpms-lite_*.deb')): raise UpdateError('The recovery snapshot has no FPMS package.')
+        self.store.update(identity, state='snapshot-verifying', message=SNAPSHOT_MESSAGES['snapshot-verifying'])
         names = {path.name for path in snapshot.iterdir()}
         stamps = self._snapshot_stamps(identity, snapshot, names)
         self._check_snapshot_contents(identity, snapshot, names)

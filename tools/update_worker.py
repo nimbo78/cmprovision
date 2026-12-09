@@ -299,14 +299,19 @@ class Worker:
         self._phase(identity, state, message, committed=True, outcome=state)
         self.system.resume(services, boot=True)
         self.system.check_boot_services(services)
-        self.store.clear_pending(identity)
         try:
-            self.store.metadata(self.system.context(), {'repository': self.source.repository, 'configured': True})
-            operation = self.store.operation(identity)
-            if state == 'succeeded' and operation['action'] == 'apply':
-                self.store.consume_receipt(operation['request']['candidate'])
-        except Exception:
-            pass # A committed healthy install is not undone by a stale display projection.
+            context = self.system.context()
+        except (UpdateError, OSError, ValueError):
+            context = {} # Do not publish cached versions if the current versions could not be read.
+        self.store.clear_pending(identity, context=context,
+                                 source={'repository': self.source.repository, 'configured': True})
+        if state == 'succeeded':
+            try:
+                operation = self.store.operation(identity)
+                if operation['action'] == 'apply':
+                    self.store.consume_receipt(operation['request']['candidate'])
+            except (UpdateError, OSError):
+                pass # Receipt cleanup cannot undo a healthy install.
 
     def _failed(self, identity, error):
         operation = self.store.operation(identity)

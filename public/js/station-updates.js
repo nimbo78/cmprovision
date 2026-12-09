@@ -90,6 +90,8 @@
                 }
                 return { queued: 'Queued', checking: 'Checking stable releases', downloading: 'Downloading files',
                     verifying: 'Verifying signature and files', ready: 'Downloaded and verified', reconnecting: 'Checking station health',
+                    'snapshot-writing': 'Writing recovery snapshot', 'snapshot-verifying': 'Verifying recovery snapshot',
+                    finalizing: 'Resuming station services',
                     succeeded: 'Completed', 'rolled-back': 'Previous version restored', failed: 'Failed', canceled: 'Canceled',
                     'recovery-required': 'Recovery required', interrupted: 'Interrupted' }[operation.state] || 'Update status';
             },
@@ -101,9 +103,13 @@
                 if (op.action === 'check') { labels = ['Check']; phases = [['queued', 'checking']]; }
                 else if (op.action === 'install-fpms') { labels = ['Download', 'Verify', 'Install']; phases = [['queued', 'checking', 'downloading'], ['verifying'], ['applying']]; }
                 else if (op.action === 'download') { labels = ['Download', 'Verify']; phases = [['queued', 'downloading'], ['verifying']]; }
-                else if (op.action === 'rollback' || recovering) { labels = ['Restore and check']; phases = [['queued', 'preparing', 'applying', 'reconnecting']]; }
-                else if (op.component === 'application') { labels = ['Snapshot', 'Install', 'Health check']; phases = [['queued', 'preparing'], ['applying'], ['reconnecting']]; }
-                else { labels = ['Activate']; phases = [['queued', 'preparing', 'applying']]; }
+                else if (op.action === 'rollback' || recovering) {
+                    labels = ['Restore and check'];
+                    phases = [['queued', 'preparing', 'snapshot-writing', 'snapshot-verifying', 'applying', 'reconnecting', 'finalizing']];
+                } else if (op.component === 'application') {
+                    labels = ['Write snapshot', 'Verify snapshot', 'Install', 'Health check'];
+                    phases = [['queued', 'preparing', 'snapshot-writing'], ['snapshot-verifying'], ['applying'], ['reconnecting', 'finalizing']];
+                } else { labels = ['Activate']; phases = [['queued', 'preparing', 'applying', 'finalizing']]; }
                 var failed = ['failed', 'recovery-required', 'interrupted'].includes(op.state);
                 var phase = failed ? (op.diagnostic?.phase || op.state) : op.state;
                 var index = phases.findIndex(group => group.includes(phase));
@@ -140,16 +146,18 @@
                     var state = await response.json();
                     if (state.schema !== 1) throw new Error('invalid status');
                     var next = panelState(state);
-                    this.operation = state.operation || null;
+                    var operation = state.operation || null;
+                    if (next !== this.rendered && !state.pending && (!operation || terminal.includes(operation.state))) {
+                        // Refresh the server-rendered versions before the journal shows the result.
+                        if (this.$wire) await this.$wire.$refresh();
+                        this.rendered = next;
+                        try { sessionStorage.removeItem('cmprovision-update:' + url); } catch (_) {}
+                    }
+                    this.operation = operation;
                     this.history = Array.isArray(state.history) ? state.history : [];
                     this.pending = state.pending || null;
                     this.reconnecting = false;
                     this.signin = false;
-                    if (next !== this.rendered && !this.busy() && !state.pending) {
-                        try { sessionStorage.removeItem('cmprovision-update:' + url); } catch (_) {}
-                        if (this.$wire) await this.$wire.$refresh();
-                        this.rendered = next;
-                    }
                 } catch (_) { this.reconnecting = true; }
                 this.polling = false;
                 this.now = Math.floor(Date.now() / 1000);

@@ -45,7 +45,7 @@ def launch(identity):
 
 def reconcile(store, run=subprocess.run, clock=time.time):
     recover = False
-    status = store.snapshot()
+    status = store.snapshot(reveal_committed=True)
     operation = status['operation']
     if not operation or operation['state'] == 'recovery-required':
         return

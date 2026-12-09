@@ -161,6 +161,28 @@ test('terminal operations remain blocked until pending recovery clears', async (
     assert.equal(refreshes, 1, 'finishing recovery refreshes candidates and installed versions');
 });
 
+test('the journal waits for the updated installed-version labels before showing completion', async (t) => {
+    const active = { id: 'apply-1', action: 'apply', component: 'application', state: 'finalizing' };
+    const completed = { ...active, state: 'succeeded' };
+    const state = api.create('/status', { operation: active, pending: { id: active.id }, history: [active] });
+    state.destroyed = true;
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({
+        schema: 1, operation: completed, pending: null, history: [completed],
+        installed: { application: '2.30.25', fpms: '2.30.25' }
+    }) }));
+    let duringRefresh;
+    state.$wire = { $refresh: () => {
+        duringRefresh = [state.operation.state, state.history[0].state, state.blocked()];
+    } };
+
+    await state.poll();
+
+    assert.deepEqual(duringRefresh, ['finalizing', 'finalizing', true]);
+    assert.equal(state.operation.state, 'succeeded');
+    assert.equal(state.history[0].state, 'succeeded');
+    assert.equal(state.blocked(), false);
+});
+
 test('an open tab refreshes again when the installed version and prepared files catch up', async (t) => {
     const operation = { id: 'same-install', state: 'succeeded', action: 'apply', component: 'application' };
     const projection = { schema: 1, operation, installed: { application: '2.30.5' },
@@ -213,14 +235,29 @@ test('timestamps follow the station timezone and tolerate incomplete operation d
     assert.equal(state.operationFor('application'), false);
 });
 
+test('snapshot writing and verification have distinct titles and stage progress', () => {
+    const operation = { action: 'apply', component: 'application', state: 'snapshot-writing' };
+    const state = api.create('/status', { operation });
+    assert.match(state.phaseLabel(operation), /writing.*snapshot/i);
+    assert.deepEqual(state.stages().map(x => x.state), ['current', 'next', 'next', 'next']);
+    operation.state = 'snapshot-verifying';
+    assert.match(state.phaseLabel(operation), /verifying.*snapshot/i);
+    assert.deepEqual(state.stages().map(x => x.state), ['done', 'current', 'next', 'next']);
+
+    operation.state = 'finalizing';
+    assert.match(state.phaseLabel(operation), /resuming.*services/i);
+    assert.equal(state.blocked(), true);
+    assert.deepEqual(state.stages().map(x => x.state), ['done', 'done', 'done', 'current']);
+});
+
 test('application and Utility OS stage strips reflect the real operation instead of fake percentages', () => {
     const state = api.create('/status', { operation: { action: 'apply', component: 'application', state: 'reconnecting' } });
-    assert.deepEqual(state.stages().map(x => x.state), ['done', 'done', 'current']);
+    assert.deepEqual(state.stages().map(x => x.state), ['done', 'done', 'done', 'current']);
     state.operation = { action: 'activate', component: 'utility-os', state: 'preparing' };
     assert.deepEqual(state.stages().map(x => x.state), ['current']);
     assert.equal(state.stages().some(x => /snapshot/i.test(x.label)), false);
     state.operation = { action: 'apply', component: 'application', state: 'failed', diagnostic: { phase: 'preparing' } };
-    assert.deepEqual(state.stages().map(x => x.state), ['failed', 'next', 'next']);
+    assert.deepEqual(state.stages().map(x => x.state), ['failed', 'next', 'next', 'next']);
 });
 
 test('real automatic and manual restore transitions never claim packages are still being installed', () => {
