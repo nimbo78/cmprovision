@@ -1,3 +1,10 @@
+cmprovision4 (2.30.26) UNRELEASED; urgency=medium
+
+  * Exclude the letter O from newly generated first-administrator setup codes.
+    Previously issued codes remain valid.
+
+ -- cmprovision contributors <cmprovision@localhost>  Thu, 10 Dec 2026 00:39:48 +0300
+
 cmprovision4 (2.30.25) trixie; urgency=medium
 
   * Require HTTPS for station administration and preserve existing standalone
