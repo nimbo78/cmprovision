@@ -358,7 +358,7 @@ class StationSetupTest extends TestCase
         $script = app(StationSetup::class)->prepare($cm, $project, '172.20.0.1');
         $run = StationSetupRun::sole();
         $code = $run->web_setup_code;
-        $this->assertMatchesRegularExpression('/^[A-Z2-7]{16}$/D', $code);
+        $this->assertMatchesRegularExpression('/^[A-NP-Z2-7]{16}$/D', $code);
         $this->assertStringNotContainsString($code, $script);
         $this->assertNotSame($code, $run->getRawOriginal('web_setup_code'));
         $this->assertArrayNotHasKey('web_setup_code', $run->toArray());

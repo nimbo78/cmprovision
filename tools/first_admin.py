@@ -1,5 +1,4 @@
 """One-time station claim. Only the local administrator entrypoint can arm or reveal it."""
-import base64
 from contextlib import contextmanager
 import fcntl
 import grp
@@ -21,7 +20,8 @@ import time
 
 
 def generated():
-    return base64.b32encode(secrets.token_bytes(10)).decode('ascii')
+    alphabet = 'ABCDEFGHIJKLMNPQRSTUVWXYZ234567'
+    return ''.join(secrets.choice(alphabet) for _ in range(16))
 
 
 def kernel_boot_id(path=Path('/proc/sys/kernel/random/boot_id')):
