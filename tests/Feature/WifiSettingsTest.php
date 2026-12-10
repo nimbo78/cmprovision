@@ -176,7 +176,7 @@ class WifiSettingsTest extends TestCase
 
         Livewire::test(WifiSettings::class)
             ->call('checkNow', self::ONBOARD)
-            ->assertSee('connected, 192.168.68.236');
+            ->assertSee('connected, 192.0.2.236');
 
         $this->assertSame([['check', self::M2, 'anna']], $this->wifi->calls);
     }

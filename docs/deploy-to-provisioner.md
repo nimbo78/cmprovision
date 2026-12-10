@@ -2,7 +2,7 @@
 
 # Deployment to the Provisioner
 
-How to deploy updated code to the live provisioner `wlanpi-da2` (styles, logo, new
+How to deploy updated code to a provisioning station (styles, logo, new
 features, bug fixes) — before or instead of pushing to GitHub. This is a manual workflow
 for validating on real hardware: we only push to the remote repository after the package
 has built and installed successfully on the provisioner.
@@ -18,7 +18,7 @@ ARM binary `ledpattern`, included as-is), and `vendor/` is installed from
 provisioner itself:** building consumes its CPU and I/O, slowing down active module
 flashing significantly (on October 22–23, two modules took 42 and 48 minutes instead of
 the usual 6–7 because a build was running). The workflow is: build the `.deb` in WSL
-(`tools/build-deb-wsl.sh`, ~1.5 minutes) → upload the package to da2 → install when
+(`tools/build-deb-wsl.sh`, ~1.5 minutes) → upload the package to the station → install when
 the stand is idle → `postinst` runs migrations and restarts PHP-FPM.
 
 Cross-references: provisioner networking — [provisioner-network.md](provisioner-network.md);
@@ -28,41 +28,38 @@ details on the `.deb` build process and `vendor/` handling — root `CLAUDE.md`.
 
 Builds are triggered from **Git Bash** (installed with Git for Windows): `tools/build-deb-wsl.sh`
 is an `sh` script, and the package itself builds inside WSL. Everything else — `scp` and
-`ssh da2 '…'` — works identically in both Git Bash and **PowerShell** (built-in Windows
-PowerShell 5.1): both read the same `C:\Users\igors\.ssh\config`. Heavy lifting happens on
+`ssh bench-station '…'` — works identically in both Git Bash and **PowerShell** (built-in Windows
+PowerShell 5.1): both read the same `%USERPROFILE%\.ssh\config`. Heavy lifting happens on
 the provisioner within single quotes, leaving the local shell unaffected; Windows PowerShell 5.1
-drops nested double quotes inside `ssh da2 '…'`, so remote commands are written without them.
+drops nested double quotes inside `ssh bench-station '…'`, so remote commands are written without them.
 In VS Code, any shell can be opened using the dropdown arrow next to the `+` button in the terminal panel.
 
-Source code archives are no longer streamed to da2 (previously piped via `git archive | ssh`,
+Source code archives are no longer streamed to the station (previously piped via `git archive | ssh`,
 which PowerShell 5.1 corrupted): `.deb` files are transferred cleanly via `scp` and verified with SHA-256.
 
-## One-Time Setup: SSH Alias `da2`
+## One-Time Setup: SSH Alias `bench-station`
 
-The provisioner's address, user, and host key alias are defined in `C:\Users\igors\.ssh\config` —
-read by both SSH clients (Git Bash and Windows):
+Set the station's management address and your existing Linux administrator account in
+`%USERPROFILE%\.ssh\config`. Both Git Bash and Windows OpenSSH read this file. Replace the sample values below.
 
 ```
-Host da2
-    HostName 192.168.68.237
-    User claude
-    HostKeyAlias 192.168.25.30
+Host bench-station
+    HostName 192.0.2.10
+    User operator
+    HostKeyAlias bench-station
 ```
 
-- `HostName` — Provisioner IP address over Wi-Fi. Assigned via DHCP and has changed before
-  (`192.168.25.30` → `192.168.68.237`): if `ssh da2` fails to connect, determine the new
-  IP address and update this line.
-- `User claude` — Key-based authentication (`~/.ssh/id_ed25519`) with passwordless sudo.
-  For the `wlanpi` user, sudo prompts for a password, requiring `ssh -t da2 '…'`.
-- `HostKeyAlias` — Preserves host key identity in `known_hosts` across address changes.
+- Update `HostName` if DHCP assigns a new address.
+- Use `ssh -t bench-station '…'` for commands that prompt for a sudo password.
+- Keep the station's verified `HostKeyAlias` across address changes. For a new alias, verify the host key fingerprint on first connection.
 
 Verification (from any shell):
 
 ```sh
-ssh da2 'hostname; dpkg-query -W cmprovision4'
+ssh bench-station 'hostname; dpkg-query -W cmprovision4'
 ```
 
-Expected output: `wlanpi-da2` and the currently installed package version.
+Expected output: the station hostname and the currently installed package version.
 
 Packages on the provisioner reside in `~/cmprovision/build/` (previous versions remain there for rollback).
 
@@ -92,8 +89,8 @@ of `debian/changelog`.
 ## 2. Upload to the Provisioner
 
 ```sh
-scp /tmp/cmprovision-pkg/cmprovision4_<version>_all.deb /tmp/cmprovision-pkg/SHA256SUMS da2:cmprovision/build/
-ssh da2 'cd ~/cmprovision/build && sha256sum -c --ignore-missing SHA256SUMS'
+scp /tmp/cmprovision-pkg/cmprovision4_<version>_all.deb /tmp/cmprovision-pkg/SHA256SUMS bench-station:cmprovision/build/
+ssh bench-station 'cd ~/cmprovision/build && sha256sum -c --ignore-missing SHA256SUMS'
 ```
 
 The second command must output `OK`, confirming integrity (Wi-Fi transfers have dropped packets before).
@@ -102,7 +99,7 @@ Install only when the stand is quiet: avoid updating while a module is writing a
 ## 3. Install
 
 ```sh
-ssh da2 'sudo dpkg -i ~/cmprovision/build/cmprovision4_<version>_all.deb'
+ssh bench-station 'sudo dpkg -i ~/cmprovision/build/cmprovision4_<version>_all.deb'
 ```
 
 Before unpacking, `preinst` creates an automatic backup snapshot (starting with 2.17.0, stored in
@@ -110,7 +107,7 @@ Before unpacking, `preinst` creates an automatic backup snapshot (starting with 
 `postinst` runs `php artisan migrate --force`, fixes file permissions, regenerates the FPM pool
 configuration, and restarts PHP-FPM; queue services are restarted by `dh_installsystemd`.
 If dpkg warns about missing dependencies (unlikely on an already working system), run:
-`ssh da2 'sudo apt-get -f install'`.
+`ssh bench-station 'sudo apt-get -f install'`.
 
 ### The Identical Version Trap
 
@@ -124,29 +121,29 @@ not consider it an upgrade (skipping FPM restarts). Two solutions:
 - **Or restart services manually** after reinstalling the same version:
 
 ```sh
-ssh da2 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovision-queue-images'
+ssh bench-station 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovision-queue-images'
 ```
 
 ## 4. Verification
 
 - Open the provisioner web interface and check **Settings → Status**: both queue workers
   and dnsmasq should be green.
-- Check package version: `ssh da2 'dpkg-query -W cmprovision4'`.
+- Check package version: `ssh bench-station 'dpkg-query -W cmprovision4'`.
 - Inspect recent logs (last 50 lines):
-  `ssh da2 'sudo journalctl -u php8.4-fpm -u cmprovision-queue -n 50 --no-pager'`.
+  `ssh bench-station 'sudo journalctl -u php8.4-fpm -u cmprovision-queue -n 50 --no-pager'`.
 
 ## 5. Rollback
 
 List available packages, newest first:
 
 ```sh
-ssh da2 'ls -t ~/cmprovision/build/*.deb'
+ssh bench-station 'ls -t ~/cmprovision/build/*.deb'
 ```
 
 Roll back to a previous version (substitute package name from the list):
 
 ```sh
-ssh da2 'sudo apt-get install --reinstall --allow-downgrades ~/cmprovision/build/cmprovision4_2.6.0_all.deb'
+ssh bench-station 'sudo apt-get install --reinstall --allow-downgrades ~/cmprovision/build/cmprovision4_2.6.0_all.deb'
 ```
 
 This rolls back **code**: database migrations executed by the newer version remain in place.
@@ -155,13 +152,13 @@ Rolling back **data** (database, firmware images, `.env`) is performed separatel
 
 ## Post-Installation Disk Cleanup
 
-Since packages are built in WSL, da2 maintains neither source trees nor build artifacts:
+Since packages are built in WSL, the station maintains neither source trees nor build artifacts:
 only uploaded `.deb` files (~55–60 MB each) remain. The provisioner's eMMC is only 29 GB,
 hosting OS images (1–2 GB each) and backup snapshots. Prune old `.deb` files, keeping the
 last 2–3 for rollback:
 
 ```sh
-ssh da2 'ls -t ~/cmprovision/build/*.deb | tail -n +4 | xargs -r rm -f; df -h / | tail -1'
+ssh bench-station 'ls -t ~/cmprovision/build/*.deb | tail -n +4 | xargs -r rm -f; df -h / | tail -1'
 ```
 
 ## 6. Once Verified — Push

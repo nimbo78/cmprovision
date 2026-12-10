@@ -19,7 +19,7 @@ class UplinkSummaryTest extends TestCase
     {
         return [
             'name' => 'wlan1', 'kind' => 'wifi', 'bus' => 'pci', 'driver' => 'mt7921e', 'metric' => 100, 'up' => true,
-            'addresses' => ['192.168.25.29/24'],
+            'addresses' => ['192.0.2.29/24'],
             'wifi' => ['ssid' => '78', 'freq' => 5765, 'band' => '5 GHz', 'channel' => 153, 'width' => 80, 'signal' => -45,
                        'rx' => 1200.9, 'tx' => 1200.9, 'generation' => '6', 'streams' => 2],
         ];
@@ -29,7 +29,7 @@ class UplinkSummaryTest extends TestCase
     {
         return [
             'name' => 'wlan0', 'kind' => 'wifi', 'bus' => 'sdio', 'driver' => 'brcmfmac', 'metric' => 600, 'up' => true,
-            'addresses' => ['192.168.25.30/24'],
+            'addresses' => ['192.0.2.30/24'],
             'wifi' => ['ssid' => '78', 'freq' => 5765, 'band' => '5 GHz', 'channel' => 153, 'width' => 80, 'signal' => -54,
                        'rx' => 97.5, 'tx' => 24.0, 'generation' => null, 'streams' => null],
         ];
@@ -85,11 +85,11 @@ class UplinkSummaryTest extends TestCase
             ['Signal', 'Excellent, −45 dBm'],
             ['Band', '5 GHz, channel 153, 80 MHz wide'],
             ['Adapter', 'M.2 card (wlan1)'],
-            ['Address', '192.168.25.29'],
+            ['Address', '192.0.2.29'],
         ], $v['rows']);
         $this->assertSame(4, $v['bars']);
         $this->assertSame([
-            ['Backup: built-in Wi-Fi (wlan0)', 'Connected, −54 dBm, 24 Mbit/s, 192.168.25.30'],
+            ['Backup: built-in Wi-Fi (wlan0)', 'Connected, −54 dBm, 24 Mbit/s, 192.0.2.30'],
             ['Modules network: Ethernet (eth0)', '1 Gbit/s full duplex, 172.20.0.1/16'],
         ], $v['sections']);
         $this->assertSame('Checked at 23:20:14', $v['checked']);

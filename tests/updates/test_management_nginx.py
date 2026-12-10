@@ -7,6 +7,7 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import time
@@ -48,6 +49,15 @@ class ManagementNginxTest(unittest.TestCase):
             proc = subprocess.Popen(['nginx', '-p', str(path), '-c', str(conf), '-g', 'daemon off;'])
             try:
                 site.verify_listener(args, fingerprint, application=True)
+                context = ssl.create_default_context(cafile=str(directory/'fullchain.pem'))
+                for source, status in (('127.0.0.1', 200), ('127.0.0.2', 403)):
+                    with self.subTest(source=source), socket.create_connection(
+                            (args.listen, port), timeout=3, source_address=(source, 0)) as tcp:
+                        with context.wrap_socket(tcp, server_hostname=args.name) as tls:
+                            tls.sendall(b'GET /login HTTP/1.1\r\nHost: station.local\r\nConnection: close\r\n\r\n')
+                            with http.client.HTTPResponse(tls) as response:
+                                response.begin()
+                                self.assertEqual(response.status, status)
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)

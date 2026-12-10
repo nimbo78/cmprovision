@@ -109,10 +109,10 @@ class ReprovisionTargetTest extends TestCase
     public function test_handoff_accepts_only_configured_origins_and_carries_no_authority(): void {
         foreach (['javascript:alert(1)','https://u:p@station','https://station/path','https://station/?x=1','https://station/#fragment','//station'] as $url)
             $this->assertNull(ReprovisionStation::validateOrigin($url));
-        $this->assertSame('http://192.168.68.237:8080',ReprovisionStation::validateOrigin('http://192.168.68.237:8080/'));
-        Setting::updateOrCreate(['key'=>'reprovision_primary_url'],['value'=>'http://192.168.68.237']);
+        $this->assertSame('http://192.168.10.10:8080',ReprovisionStation::validateOrigin('http://192.168.10.10:8080/'));
+        Setting::updateOrCreate(['key'=>'reprovision_primary_url'],['value'=>'http://192.168.10.10']);
         $this->station->snapshot['address']='172.20.0.2';
-        $this->assertSame('http://192.168.68.237/reprovision?mac=02%3A00%3A00%3A00%3A00%3A20&address=172.20.0.20',
+        $this->assertSame('http://192.168.10.10/reprovision?mac=02%3A00%3A00%3A00%3A00%3A20&address=172.20.0.20',
             $this->station->handoff('02:00:00:00:00:20','172.20.0.20'));
     }
     public function test_manual_ip_selection_keeps_all_claims_for_its_discovered_mac(): void {
