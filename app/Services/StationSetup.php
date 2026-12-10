@@ -24,8 +24,8 @@ class StationSetup
         $code = null;
         if (($settings['web_setup'] ?? false) === true) {
             $code = '';
-            $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-            for ($i = 0; $i < 16; ++$i) $code .= $alphabet[random_int(0, 31)];
+            $alphabet = 'ABCDEFGHIJKLMNPQRSTUVWXYZ234567';
+            for ($i = 0; $i < 16; ++$i) $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
         }
         $run = StationSetupRun::updateOrCreate(['cm_id' => $cm->id], [
             'run' => $generation, 'settings' => $settings, 'state' => 'pending',

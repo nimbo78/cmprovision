@@ -20,7 +20,9 @@ class WebMaintenanceTest(unittest.TestCase):
             path.chmod(0o755)
             pending = path/'pending.json'
             fallback = (ROOT/'debian/nginx/update-maintenance.conf').read_text()
+            phase = path/'snapshot-phase.txt'
             fallback = fallback.replace('/run/cmprovision-updates/pending.json', str(pending))
+            fallback = fallback.replace('/run/cmprovision-updates/snapshot-phase.txt', str(phase))
             view = ROOT/'resources/views/station-update-maintenance.blade.php'
             fallback = fallback.replace('/var/lib/cmprovision/resources/views/station-update-maintenance.blade.php',
                                         str(path/'wait.html'))
@@ -80,6 +82,13 @@ http {{
                     self.assertEqual(headers['Retry-After'], '8')
                     self.assertIn(b'Station update in progress', body)
                     self.assertIn(b'url=/settings?tab=updates', body)
+                self.assertNotIn(b'error occurred', body)
+                for label in ('Writing the recovery snapshot.', 'Verifying the recovery snapshot.'):
+                    phase.write_text(label)
+                    status, headers, body = request('/settings?tab=updates')
+                    self.assertEqual(status, 503)
+                    self.assertIn(label.encode(), body)
+                self.assertEqual(request('/_cmprovision_update_snapshot_phase')[0], 404)
                 self.assertEqual(request('/login')[0], 200)
                 pending.unlink()
                 self.assertEqual(request('/settings?tab=updates')[0], 502)

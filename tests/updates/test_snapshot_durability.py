@@ -71,6 +71,32 @@ class SnapshotDurabilityTest(unittest.TestCase):
         with self.assertRaisesRegex(UpdateError, 'Reached retained restore helper'):
             self.system.recover(receipt)
 
+    def test_backup_publishes_writing_and_verifying_at_the_real_archive_steps(self):
+        phases = []
+        self.store.mark_pending(self.identity)
+        hint = self.store.runtime/'snapshot-phase.txt'
+        command = self.system.command
+        verify = self.system._check_snapshot_contents
+
+        def observe_command(argv, **options):
+            if argv[0] == '/usr/sbin/cmprovision-backup':
+                phases.append(self.store.snapshot()['operation']['state'])
+                self.assertEqual('Writing the recovery snapshot.', hint.read_text())
+            return command(argv, **options)
+
+        def observe_verify(*args):
+            phases.append(self.store.snapshot()['operation']['state'])
+            self.assertEqual('Verifying the recovery snapshot.', hint.read_text())
+            return verify(*args)
+
+        with patch.object(self.system, 'command', side_effect=observe_command), \
+                patch.object(self.system, '_check_snapshot_contents', side_effect=observe_verify):
+            self.system.backup(self.identity)
+
+        self.assertEqual(['snapshot-writing', 'snapshot-verifying'], phases)
+        self.store.update(self.identity, state='applying')
+        self.assertFalse(hint.exists())
+
     def test_every_receipted_file_and_linking_directory_is_flushed_before_return(self):
         flushed = []
         fsync = os.fsync
@@ -83,8 +109,10 @@ class SnapshotDurabilityTest(unittest.TestCase):
         self.assertEqual({path.name for path in self.files}, set(receipt['hashes']))
         for path in [*self.files, self.restore, *self.dirs]:
             self.assertIn(path, flushed)
+        # Stage publication also writes the journal. Check the final flush of each path.
+        last_flush = {path: index for index, path in enumerate(flushed)}
         for path in [*self.files, self.restore, *self.dirs[:-1]]:
-            self.assertLess(flushed.index(path), flushed.index(path.parent), path)
+            self.assertLess(last_flush[path], last_flush[path.parent], path)
 
     def test_each_failed_file_or_directory_flush_rejects_and_discards_the_attempt(self):
         fsync = os.fsync

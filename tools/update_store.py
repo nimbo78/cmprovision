@@ -15,9 +15,14 @@ import time
 import uuid
 
 from update_manifest import COMPONENTS, DEB_VERSION_RE, SHA_RE, UOS_VERSION_RE, UpdateError, canonical_bytes, newer
+from update_recovery import write
 
-STATES = frozenset(('queued', 'checking', 'downloading', 'verifying', 'ready', 'preparing', 'applying',
-                    'reconnecting', 'succeeded', 'rolled-back', 'failed', 'canceled', 'unknown', 'recovery-required'))
+SNAPSHOT_MESSAGES = {'snapshot-writing': 'Writing the recovery snapshot.',
+                     'snapshot-verifying': 'Verifying the recovery snapshot.'}
+
+STATES = frozenset(('queued', 'checking', 'downloading', 'verifying', 'ready', 'preparing',
+                    'snapshot-writing', 'snapshot-verifying', 'applying', 'reconnecting',
+                    'succeeded', 'rolled-back', 'failed', 'canceled', 'unknown', 'recovery-required'))
 TERMINAL = frozenset(('ready', 'succeeded', 'rolled-back', 'failed', 'canceled'))
 RECOVERY_TTL = 7*24*60*60
 MAX_STATE = 4*1024*1024
@@ -224,7 +229,17 @@ class UpdateStore:
         path.unlink()
         return True
 
-    def _projection(self, state):
+    def _projection(self, state, *, reveal_committed=False):
+        critical = state['critical']
+
+        def display(operation, history=False):
+            result = self._public_operation(operation, history=history)
+            # The boot guard needs the committed result before services can resume.
+            if (not reveal_committed and critical and critical['id'] == operation['id']
+                    and operation['state'] in TERMINAL):
+                result.update(state='finalizing', message='Resuming station services and refreshing installed versions.')
+            return result
+
         operations = state['operations']
         current = operations.get(state['current'])
         context = state['context']
@@ -245,11 +260,11 @@ class UpdateStore:
         return {'schema': 1, 'installed': {'application': context.get('cmprovision'),
                  'fpms': context.get('fpms_version'), 'utility-os': context.get('utility_os_label', context.get('utility_os_version')),
                  'utility_selector': context.get('utility_selector')}, 'source': state['source'], 'checks': checks,
-                'ready': ready, 'pending': copy.deepcopy(state['critical']),
-                'recoveries': [self._public_operation(op, history=True) for op in sorted(state['recoveries'].values(),
+                'ready': ready, 'pending': copy.deepcopy(critical),
+                'recoveries': [display(op, history=True) for op in sorted(state['recoveries'].values(),
                     key=lambda item: item['sequence'], reverse=True)],
-                'operation': self._public_operation(current) if current else None,
-                'history': [self._public_operation(op, history=True) for op in sorted(operations.values(),
+                'operation': display(current) if current else None,
+                'history': [display(op, history=True) for op in sorted(operations.values(),
                     key=lambda item: item['sequence'], reverse=True)[:10]]}
 
     def _persist(self, state):
@@ -261,7 +276,15 @@ class UpdateStore:
         # A failed UI projection is not a failed durable transaction. In particular, do not repeat or roll back
         # an accepted install just because its status file could not be refreshed. The broker can read private state.
         try:
-            self._atomic(self.public/'status.json', self._projection(state), 0o644)
+            projection = self._projection(state)
+            self._atomic(self.public/'status.json', projection, 0o644)
+            hint = self.runtime/'snapshot-phase.txt'
+            operation = projection['operation'] or {}
+            message = SNAPSHOT_MESSAGES.get(operation.get('state')) if projection['pending'] else None
+            if message:
+                write(hint, message.encode(), 0o644)
+            else:
+                hint.unlink(missing_ok=True)
             self.projection_error = None
         except (OSError, UpdateError):
             self.projection_error = 'The read-only update status projection could not be refreshed.'
@@ -273,9 +296,9 @@ class UpdateStore:
             self._persist(state)
             return copy.deepcopy(result)
 
-    def snapshot(self):
+    def snapshot(self, *, reveal_committed=False):
         with self.lock('control'):
-            return self._projection(self._load())
+            return self._projection(self._load(), reveal_committed=reveal_committed)
 
     def operation(self, identity):
         if not matches(ID_RE, identity): raise UpdateError('Invalid update operation identifier.')
@@ -366,7 +389,7 @@ class UpdateStore:
         pending = self._mutate(action)
         self._atomic(self.pending_file, pending, 0o644)
 
-    def clear_pending(self, identity):
+    def clear_pending(self, identity, *, context=None, source=None):
         with self.lock('control'):
             state = self._load()
             operation = state['operations'].get(identity)
@@ -382,6 +405,8 @@ class UpdateStore:
                 finally: os.close(fd)
             # A crash before this private commit still has durable maintenance state,
             # so boot recovery can recreate the runtime gate and finish committed cleanup.
+            if context is not None: state['context'] = context
+            if source is not None: state['source'] = source
             state['critical'] = None
             self._persist(state)
 

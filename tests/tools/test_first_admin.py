@@ -9,7 +9,7 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from first_admin import Bootstrap, kernel_boot_id, save
+from first_admin import Bootstrap, generated, kernel_boot_id, save
 
 
 class FirstAdminTest(unittest.TestCase):
@@ -38,6 +38,10 @@ class FirstAdminTest(unittest.TestCase):
 
     def submit(self, code):
         return self.broker.web(dict(action='claim', code=code, **self.user))
+
+    def test_new_codes_omit_the_letter_o(self):
+        for _ in range(64):
+            self.assertRegex(generated(), r'^[A-NP-Z2-7]{16}$')
 
     def test_fresh_code_survives_boot_then_closes_even_if_users_removed(self):
         code = self.arm()
@@ -104,7 +108,7 @@ class FirstAdminTest(unittest.TestCase):
         self.assertFalse(seed.exists())
         self.assertEqual({'state': 'armed'}, self.broker.image_fresh(self.base))
         self.assertEqual(code, self.broker.local('show')['code'])
-        self.submit(code)
+        self.assertEqual(self.submit(code), {'state': 'claimed', 'id': 1})
         self.assertEqual({'state': 'closed'}, self.broker.image_fresh(self.base))
 
     def test_upgrade_restore_and_private_state(self):
