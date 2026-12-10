@@ -1,7 +1,10 @@
-cmprovision4 (2.30.26) UNRELEASED; urgency=medium
+cmprovision4 (2.30.26) trixie; urgency=medium
 
   * Exclude the letter O from newly generated first-administrator setup codes.
     Previously issued codes remain valid.
+  * Report update completion after services resume and installed versions
+    refresh. Show recovery snapshot writing and verification in the web UI
+    and on the maintenance page.
 
  -- cmprovision contributors <cmprovision@localhost>  Thu, 10 Dec 2026 00:39:48 +0300
 
