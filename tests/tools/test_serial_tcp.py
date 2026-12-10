@@ -117,10 +117,10 @@ class ConfigurationTest(unittest.TestCase):
                 tcp.parse_config(dict(self.document, clients=["192.0.2.10", rule]))
 
     def test_station_accepts_private_prefixes_and_excludes_only_protected_sources(self):
-        config = tcp.parse_config(dict(self.document, address="192.168.25.22", clients=[
-            "192.168.25.45", "192.168.0.0/16", "172.16.0.0/12",
+        config = tcp.parse_config(dict(self.document, address="192.168.10.10", clients=[
+            "192.168.10.20", "192.168.0.0/16", "172.16.0.0/12",
         ]))
-        for peer in ("192.168.0.1", "192.168.25.45", "192.168.239.255", "192.168.241.0",
+        for peer in ("192.168.0.1", "192.168.10.20", "192.168.239.255", "192.168.241.0",
                      "192.168.255.254", "172.19.255.255", "172.21.0.0"):
             with self.subTest(peer=peer):
                 self.assertTrue(config.allows_client(peer))

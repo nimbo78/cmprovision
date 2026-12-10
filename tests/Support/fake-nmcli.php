@@ -3,7 +3,7 @@
  * nmcli for WifiNetworksTest, which runs tools/wifi-networks under sh. NetworkManager's profiles are keyfiles in
  * $FAKE/keyfiles (where the helper manages) and $FAKE/elsewhere (netplan's /run, say); active connections are lines
  * "uuid:device" in $FAKE/active. Every call is appended to $FAKE/calls. $FAKE/up says how "connection up" ends
- * ("connected 192.168.68.236/24", "connected" without an address, "wrong-password", "not-found", "no-address",
+ * ("connected 192.0.2.236/24", "connected" without an address, "wrong-password", "not-found", "no-address",
  * "timeout", "failed"); $FAKE/scan is what "device wifi list" prints; $FAKE/nm-gone makes every call fail;
  * $FAKE/mangle-psk makes the password read back differ, $FAKE/up-delay makes "connection up" answer that many seconds
  * later; $FAKE/up-profile keeps the settings of the profile it brought up last. Values are printed as nmcli's terse
@@ -259,7 +259,7 @@ if ($what === 'connection up')
     file_put_contents("$fake/up-profile", json_encode($profiles[$uuid]['data'] ?? null));
     if (is_file("$fake/up-delay"))
         sleep((int) file_get_contents("$fake/up-delay"));
-    $outcome = is_file("$fake/up") ? trim(file_get_contents("$fake/up")) : 'connected 192.168.68.236/24';
+    $outcome = is_file("$fake/up") ? trim(file_get_contents("$fake/up")) : 'connected 192.0.2.236/24';
     [$result, $address] = array_pad(explode(' ', $outcome, 2), 2, '');
     $errors = [
         'wrong-password' => 'Error: Connection activation failed: Secrets were required, but not provided.',

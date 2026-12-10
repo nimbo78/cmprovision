@@ -2,7 +2,7 @@
 
 # Выкладка на провижинер
 
-Как обновить код на рабочем провижинере `wlanpi-da2` (стили, логотип, новая
+Как обновить код на провижинере (стили, логотип, новая
 функция, исправление) — до пуша в GitHub или вместо него. Это ручной флоу для
 проверки на живом железе: пушим мы только после того, как пакет собрался и
 встал на провижинере.
@@ -18,7 +18,7 @@ ARM-бинарник `ledpattern`, он уходит в пакет как ест
 провижинере:** сборка занимает его процессор и диск, и модули, которые в это время
 пишут образ, идут в разы медленнее (22–23 октября два модуля прошивались 42 и 48
 минут вместо 6–7 — шла сборка). Схема: собрать `.deb` в WSL (`tools/build-deb-wsl.sh`,
-около полутора минут) → отправить файл на da2 → поставить, когда на стенде тихо →
+около полутора минут) → отправить файл на станцию → поставить, когда на стенде тихо →
 `postinst` накатит миграции и перезапустит PHP-FPM.
 
 Кросс-ссылки: сеть провижинера — [provisioner-network.md](provisioner-network.md);
@@ -27,42 +27,39 @@ ARM-бинарник `ledpattern`, он уходит в пакет как ест
 ## Где запускать команды
 
 Сборку запускает **Git Bash** (ставится с Git для Windows): `tools/build-deb-wsl.sh` — скрипт
-`sh`, а сам `.deb` собирается в WSL. Остальное — `scp` и `ssh da2 '…'` — одинаково работает
+`sh`, а сам `.deb` собирается в WSL. Остальное — `scp` и `ssh bench-station '…'` — одинаково работает
 и в Git Bash, и в **PowerShell** (встроенный Windows PowerShell 5.1): обе читают один и тот же
-`C:\Users\igors\.ssh\config`. Тяжёлая часть идёт на провижинере внутри одинарных кавычек, а
-локальная оболочка её не трогает; двойные кавычки внутри `ssh da2 '…'` PowerShell 5.1
+`%USERPROFILE%\.ssh\config`. Тяжёлая часть идёт на провижинере внутри одинарных кавычек, а
+локальная оболочка её не трогает; двойные кавычки внутри `ssh bench-station '…'` PowerShell 5.1
 теряет, поэтому удалённые команды написаны без них. В VS Code любая оболочка открывается
 стрелкой рядом с «+» в панели терминала.
 
-Архив с исходниками на da2 больше не отправляется (раньше его гнали трубой `git archive | ssh`, и PowerShell 5.1
+Архив с исходниками на станцию больше не отправляется (раньше его гнали трубой `git archive | ssh`, и PowerShell 5.1
 портил байты): `.deb` едет файлом через `scp` и проверяется по SHA256.
 
-## Один раз: псевдоним `da2`
+## Один раз: псевдоним `bench-station`
 
-Адрес, пользователь и псевдоним ключа хоста лежат в `C:\Users\igors\.ssh\config` —
-этот файл читают оба клиента SSH (Git Bash и Windows):
+Укажите адрес управления станции и имя своего администратора Linux в
+`%USERPROFILE%\.ssh\config`. Этот файл читают и Git Bash, и Windows OpenSSH. Подставьте свои значения в пример ниже.
 
 ```
-Host da2
-    HostName 192.168.68.237
-    User claude
-    HostKeyAlias 192.168.25.30
+Host bench-station
+    HostName 192.0.2.10
+    User operator
+    HostKeyAlias bench-station
 ```
 
-- `HostName` — адрес провижинера по Wi-Fi. Его раздаёт DHCP, и он уже менялся
-  (`192.168.25.30` → `192.168.68.237`): если `ssh da2` перестал подключаться, узнайте
-  новый адрес и поправьте эту строку.
-- `User claude` — вход по ключу (`~/.ssh/id_ed25519`), sudo без пароля. У пользователя
-  `wlanpi` sudo просит пароль: тогда команды с `sudo` запускайте как `ssh -t da2 '…'`.
-- `HostKeyAlias` — ключ хоста записан в `known_hosts` под старым адресом.
+- Обновите `HostName`, если DHCP назначит новый адрес.
+- Используйте `ssh -t bench-station '…'` для команд, которые запрашивают пароль sudo.
+- Сохраняйте проверенный `HostKeyAlias` станции при смене адреса. Для нового псевдонима сверьте отпечаток ключа хоста при первом подключении.
 
 Проверка (из любой оболочки):
 
 ```sh
-ssh da2 'hostname; dpkg-query -W cmprovision4'
+ssh bench-station 'hostname; dpkg-query -W cmprovision4'
 ```
 
-Ответ — `wlanpi-da2` и установленная версия пакета.
+Ответ — имя станции и установленная версия пакета.
 
 Пакеты на провижинере лежат в `~/cmprovision/build/` (там же остаются прошлые версии для отката).
 
@@ -92,8 +89,8 @@ tools/build-deb-wsl.sh HEAD /tmp/cmprovision-pkg      # или тег: tools/bui
 ## 2. Отправить на провижинер
 
 ```sh
-scp /tmp/cmprovision-pkg/cmprovision4_<версия>_all.deb /tmp/cmprovision-pkg/SHA256SUMS da2:cmprovision/build/
-ssh da2 'cd ~/cmprovision/build && sha256sum -c --ignore-missing SHA256SUMS'
+scp /tmp/cmprovision-pkg/cmprovision4_<версия>_all.deb /tmp/cmprovision-pkg/SHA256SUMS bench-station:cmprovision/build/
+ssh bench-station 'cd ~/cmprovision/build && sha256sum -c --ignore-missing SHA256SUMS'
 ```
 
 Вторая команда должна ответить `OK`: файл дошёл целым (по Wi-Fi передача уже обрывалась). Ставьте, когда на стенде
@@ -102,7 +99,7 @@ ssh da2 'cd ~/cmprovision/build && sha256sum -c --ignore-missing SHA256SUMS'
 ## 3. Установить
 
 ```sh
-ssh da2 'sudo dpkg -i ~/cmprovision/build/cmprovision4_<версия>_all.deb'
+ssh bench-station 'sudo dpkg -i ~/cmprovision/build/cmprovision4_<версия>_all.deb'
 ```
 
 Перед распаковкой `preinst` берёт снимок данных (с 2.17.0 при каждом обновлении, в `/var/backups/cmprovision`,
@@ -110,7 +107,7 @@ ssh da2 'sudo dpkg -i ~/cmprovision/build/cmprovision4_<версия>_all.deb'
 `php artisan migrate --force`, поправит владельцев, перепишет пул FPM и перезапустит
 PHP-FPM; службы очереди перезапустит `dh_installsystemd`. Если dpkg пожалуется на
 зависимости (на машине, где пакет уже работает, не должен) —
-`ssh da2 'sudo apt-get -f install'`.
+`ssh bench-station 'sudo apt-get -f install'`.
 
 ### Ловушка одинаковой версии
 
@@ -125,29 +122,29 @@ debhelper ставит всем файлам пакета mtime из даты з
 - **Либо перезапустить вручную** после установки той же версии:
 
 ```sh
-ssh da2 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovision-queue-images'
+ssh bench-station 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovision-queue-images'
 ```
 
 ## 4. Проверить
 
 - Открыть веб-интерфейс провижинера и глянуть **Settings → Status**: два
   воркера очереди и dnsmasq должны быть зелёными.
-- Версия: `ssh da2 'dpkg-query -W cmprovision4'`.
+- Версия: `ssh bench-station 'dpkg-query -W cmprovision4'`.
 - Журнал, последние 50 строк:
-  `ssh da2 'sudo journalctl -u php8.4-fpm -u cmprovision-queue -n 50 --no-pager'`.
+  `ssh bench-station 'sudo journalctl -u php8.4-fpm -u cmprovision-queue -n 50 --no-pager'`.
 
 ## 5. Откат
 
 Собранные пакеты, свежие сверху:
 
 ```sh
-ssh da2 'ls -t ~/cmprovision/build/*.deb'
+ssh bench-station 'ls -t ~/cmprovision/build/*.deb'
 ```
 
 Вернуться на нужный (подставьте файл из списка):
 
 ```sh
-ssh da2 'sudo apt-get install --reinstall --allow-downgrades ~/cmprovision/build/cmprovision4_2.6.0_all.deb'
+ssh bench-station 'sudo apt-get install --reinstall --allow-downgrades ~/cmprovision/build/cmprovision4_2.6.0_all.deb'
 ```
 
 Это откат **кода**: миграции базы, которые успела выполнить новая версия, остаются.
@@ -156,12 +153,12 @@ ssh da2 'sudo apt-get install --reinstall --allow-downgrades ~/cmprovision/build
 
 ## Чистка после установки
 
-С тех пор как пакет собирается в WSL, на da2 нет ни дерева исходников, ни сборочного каталога: остаются только
+С тех пор как пакет собирается в WSL, на станции нет ни дерева исходников, ни сборочного каталога: остаются только
 присланные `.deb` (по 55–60 МБ). eMMC провижинера всего 29 ГБ, а на ней лежат образы (по 1–2 ГБ) и снимки бэкапов;
 старые `.deb` уберите, оставив два-три последних для отката:
 
 ```sh
-ssh da2 'ls -t ~/cmprovision/build/*.deb | tail -n +4 | xargs -r rm -f; df -h / | tail -1'
+ssh bench-station 'ls -t ~/cmprovision/build/*.deb | tail -n +4 | xargs -r rm -f; df -h / | tail -1'
 ```
 
 ## 6. Когда всё хорошо — пуш

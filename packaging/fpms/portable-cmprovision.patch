@@ -14698,14 +14698,14 @@ index 0000000..e3e2077
 +    assert result.returncode == 0, result.stderr
 diff --git a/tests/test_cmprovision_v2.py b/tests/test_cmprovision_v2.py
 new file mode 100644
-index 0000000..1498207
+index 0000000..92d521b
 --- /dev/null
 +++ b/tests/test_cmprovision_v2.py
 @@ -0,0 +1,1921 @@
 +"""The second look of the cmprovision panel: buttons, the leave prompt, the age of the data, themes and every screen.
 +
 +The demo stand is the one of the mockups (docs/superpowers/specs/2026-10-30-fpms-panel-v2/mock3.py): one 2960-CX of 12
-+ports as on wlanpi-da2 with modules in every state, and for the bigger cases a second switch of 48 ports.
++ports as on wlanpi-lab with modules in every state, and for the bigger cases a second switch of 48 ports.
 +"""
 +
 +import copy
@@ -14717,7 +14717,7 @@ index 0000000..1498207
 +from fpms.integrations.cmprovision import Panel
 +from fpms.integrations.cmprovision_menu import CmprovisionMenu
 +
-+SWITCH = "t-iof-sw01-provision"
++SWITCH = "lab-switch-provision"
 +NBSP = " "
 +
 +
@@ -14732,20 +14732,20 @@ index 0000000..1498207
 +
 +def demo_snapshot():
 +    modules = [
-+        module(1, "wlanpi-fd3", "ok", "done", "Done", 100),
++        module(1, "wlanpi-s01", "ok", "done", "Done", 100),
 +        module(2, "wlanpi-a71", "run", "write", "Writing image", 63, speed=25 * 1048576, eta=60),
 +        module(3, "wlanpi-c18", "fail", "failed", "Writing image", 63, cause=f"Download cut (curl{NBSP}18)",
 +               reason="The connection to the provisioning server was closed before the download finished: server "
 +                      "timeout, network problem or server restart.",
 +               advice="The partition table was cleared, so the module starts from the network again. Restart the "
 +                      "module (power cycle) to try again.", code="curl 18, exit 1"),
-+        module(4, "e4:5f:01:9b:31:07", "run", "preinstall", "Pre-install: Flash EEPROM"),
++        module(4, "02:00:00:00:10:01", "run", "preinstall", "Pre-install: Flash EEPROM"),
 +        module(5, "wlanpi-4ae", "stale", "write", "Writing image", 41, silent=360, cause="No report for 6 min",
 +               advice="Check its power, the network cable and the switch port, then restart it; provisioning starts over."),
-+        module(6, "e4:5f:01:9b:31:6c", "fail", "failed", "Pre-install", None, cause="EEPROM: no SPI chip",
++        module(6, "02:00:00:00:10:02", "fail", "failed", "Pre-install", None, cause="EEPROM: no SPI chip",
 +               advice="flashrom found no SPI flash chip on the module, so the EEPROM was not changed. Restart the "
 +                      "module (power cycle) to try again.", code="exit 1"),
-+        module(7, "wlanpi-d62", "ok", "done", "Done", 100),
++        module(7, "wlanpi-aux", "ok", "done", "Done", 100),
 +    ]
 +    by_port = {int(m["port"].rsplit("/", 1)[1]): m for m in modules}
 +    filt = {"ok": "ok", "run": "run", "fail": "fail", "stale": "stale"}
@@ -14765,8 +14765,8 @@ index 0000000..1498207
 +                "server": False, "speed": None, "watts": None}
 +
 +    return {
-+        "version": 1, "generated_at": 100, "clock": "2026-10-30 16:00:00 MSK", "host": "wlanpi-da2",
-+        "app_version": "2.23.0~dev2", "project": "stage1-test",
++        "version": 1, "generated_at": 100, "clock": "2026-10-30 16:00:00 MSK", "host": "wlanpi-lab",
++        "app_version": "2.23.0~dev2", "project": "demo",
 +        "batch": {"title": "2 failed", "open": True, "counts": {"active": 3, "done": 37, "failed": 2}, "left_seconds": 380},
 +        "counts": {"done": 2, "running": 2, "failed": 2, "stale": 1, "unknown": 0},
 +        "switches": [{"name": SWITCH, "model": "WS-C2960CX-8PC-L", "verified_layout": True, "answering": True,
@@ -14777,15 +14777,15 @@ index 0000000..1498207
 +        "modules": modules,
 +        "unknown": [{"port": f"{SWITCH} Gi0/9", "state": "unrecognized", "name": "iPhone of Anna", "mac": "aa:bb:cc:00:00:09",
 +                     "detail": "Apple, Inc.", "says": False}],
-+        "station": {"management": "192.168.68.237", "provisioning": "eth0 up", "storage": "41.2 GiB free",
++        "station": {"management": "192.0.2.10", "provisioning": "eth0 up", "storage": "41.2 GiB free",
 +                     "storage_low": False,
-+                     "uplink": {"state": "wifi", "device": "wlan1", "address": "192.168.68.237", "ssid": "78", "signal": -61,
++                     "uplink": {"state": "wifi", "device": "wlan1", "address": "192.0.2.10", "ssid": "QA", "signal": -61,
 +                                "quality": "Good", "bars": 3, "band": "5 GHz", "generation": "6", "rate": 866,
 +                                "speed": None, "spare_active": False},
 +                     "links": [{"name": "eth0", "kind": "ethernet", "role": "stand", "up": True, "speed": 1000,
 +                                "address": "172.20.0.1"},
 +                               {"name": "wlan1", "kind": "wifi", "role": "uplink", "up": True, "speed": None,
-+                                "address": "192.168.68.237"}],
++                                "address": "192.0.2.10"}],
 +                     "services": {"up": 6, "total": 6, "stopped": []}},
 +        "panel": {"theme": "new", "ports_map": "pages"},
 +    }
@@ -14980,8 +14980,8 @@ index 0000000..1498207
 +def test_overview_counts_the_stand_and_the_batch_in_one_line(tmp_path):
 +    img, ink, _ = drawn(panel_with(tmp_path))
 +    s = strings(ink)
-+    assert "stage1-test" in s and any("37 done" in t and "6:20" in t for t in s)
-+    project, batch = box_of(ink, "stage1-test"), next(b for b in ink if "37 done" in b[4])
++    assert "demo" in s and any("37 done" in t and "6:20" in t for t in s)
++    project, batch = box_of(ink, "demo"), next(b for b in ink if "37 done" in b[4])
 +    assert project[1] == batch[1] and batch[0] > project[2]     # one line, the batch after the project
 +    for word, n in (("FAILED", "2"), ("SILENT", "1"), ("RUNNING", "2"), ("DONE", "2")):
 +        assert word in s and n in s
@@ -15023,7 +15023,7 @@ index 0000000..1498207
 +    assert not any("Updated" in t for t in strings(ink))
 +    p = panel_with(tmp_path, now=112)
 +    _, ink, _ = drawn(p)
-+    assert "Updated 12 s ago" in strings(ink) and "stage1-test" not in strings(ink)
++    assert "Updated 12 s ago" in strings(ink) and "demo" not in strings(ink)
 +    assert "12 s" not in strings(ink)              # told once: the band, not the header too
 +    p.page = 2
 +    _, ink, centred = drawn(p)
@@ -15068,7 +15068,7 @@ index 0000000..1498207
 +
 +# ---- the new look: Ports ----
 +
-+SW2 = "t-iof-sw02"
++SW2 = "lab-switch2"
 +
 +
 +def stand48_snapshot(ports_map="pages"):
@@ -15202,7 +15202,7 @@ index 0000000..1498207
 +    p.index = 3                                          # the fourth row scrolls into view
 +    _, ink, _ = drawn(p)
 +    s = strings(ink)
-+    assert "Gi0/4" in s and "e4:5f:01:9b:31:07" in s and "Flash EEPROM" in s
++    assert "Gi0/4" in s and "02:00:00:00:10:01" in s and "Flash EEPROM" in s
 +    assert fonts.overlaps(ink) == []
 +
 +
@@ -15218,7 +15218,7 @@ index 0000000..1498207
 +def test_errors_list_failed_and_silent_first_then_unknown_greyed(tmp_path):
 +    p = panel_with(tmp_path)
 +    p.page = 3
-+    assert [r.get("name") for r in p.rows()] == ["wlanpi-c18", "wlanpi-4ae", "e4:5f:01:9b:31:6c", "iPhone of Anna"]
++    assert [r.get("name") for r in p.rows()] == ["wlanpi-c18", "wlanpi-4ae", "02:00:00:00:10:02", "iPhone of Anna"]
 +    p.index = 3
 +    img, ink, _ = drawn(p)
 +    s = strings(ink)
@@ -15443,7 +15443,7 @@ index 0000000..1498207
 +def test_station_wifi_block(tmp_path):
 +    img, ink, _ = drawn(station_of(tmp_path))
 +    s = strings(ink)
-+    assert {"wlanpi-da2", "2.23.0~dev2", "78", "-61 dBm", "Good", "192.168.68.237"} <= set(s)
++    assert {"wlanpi-lab", "2.23.0~dev2", "QA", "-61 dBm", "Good", "192.0.2.10"} <= set(s)
 +    assert GOOD in colours(img, box_of(ink, "-61 dBm"))
 +    assert any("866 Mb/s" in t for t in s) and not any("..." in t for t in s)
 +    assert fonts.overlaps(ink) == []
@@ -15549,7 +15549,7 @@ index 0000000..1498207
 +    p = panel_with(tmp_path, snap)
 +    p.page = 4
 +    _, ink, _ = drawn(p)
-+    assert "wlanpi-da2" in strings(ink) and "--" in strings(ink)
++    assert "wlanpi-lab" in strings(ink) and "--" in strings(ink)
 +    assert fonts.overlaps(ink) == []
 +
 +
@@ -15752,11 +15752,11 @@ index 0000000..1498207
 +def test_station_keeps_the_host_name_whole(tmp_path):
 +    """A development build says "2.22.2+26 · c617038": the name of the station matters more than the commit."""
 +    snap = demo_snapshot()
-+    snap["host"], snap["app_version"] = "wlanpi-d62", "2.22.2+26 · c617038"
++    snap["host"], snap["app_version"] = "wlanpi-aux", "2.22.2+26 · c617038"
 +    p = panel_with(tmp_path, snap)
 +    p.page = 4
 +    _, ink, _ = drawn(p)
-+    assert "wlanpi-d62" in strings(ink) and "2.22.2+26" in strings(ink)
++    assert "wlanpi-aux" in strings(ink) and "2.22.2+26" in strings(ink)
 +    snap["host"] = "a-station-with-a-name-long-enough-to-need-the-whole-line"
 +    p = panel_with(tmp_path, snap)
 +    p.page = 4
@@ -15778,7 +15778,7 @@ index 0000000..1498207
 +        seen += strings(ink)
 +        p.key("DOWN")
 +    assert "No uplink" not in seen and "down" not in seen      # no alarm the old server cannot back
-+    assert "192.168.68.237" in seen and any("eth0 up" in s for s in seen)
++    assert "192.0.2.10" in seen and any("eth0 up" in s for s in seen)
 +
 +
 +def test_an_old_snapshot_tells_the_failure_by_its_detail(tmp_path):
@@ -15995,7 +15995,7 @@ index 0000000..1498207
 +    snap = demo_snapshot()
 +    first = industrial_switch()
 +    first["blocks"][0]["ports"][2].update(link_up=True, speed=100)
-+    first["blocks"][0]["ports"][7].update(server=True, endpoint="wlanpi-da2", link_up=True, speed=1000)
++    first["blocks"][0]["ports"][7].update(server=True, endpoint="wlanpi-lab", link_up=True, speed=1000)
 +    first["blocks"][1]["ports"][0].update(poe_state="delivering", watts=9.7, info={"poe_class": 3, "alias": "uplink"})
 +    first["blocks"][1]["ports"][3].update(state="uplink", link_up=True, speed=10000, endpoint="rack-core")
 +    first["blocks"][1]["ports"].reverse()
@@ -16081,7 +16081,7 @@ index 0000000..1498207
 +    assert all(symbol.getbbox() for symbol in symbols)
 +    assert len({symbol.tobytes() for symbol in symbols}) == 3
 +    assert "0:10GE1/0/1" not in {row["pin"] for row in menu.connected_ports(p.rows())}
-+    assert labels.count("wlanpi-da2") == 2   # the header and the endpoint on GE8
++    assert labels.count("wlanpi-lab") == 2   # the header and the endpoint on GE8
 +    assert "rack-core" in labels
 +    for bank, supports_poe in ((copper, True), (cages, False)):
 +        for left, top, right, bottom in bank:
@@ -16433,14 +16433,14 @@ index 0000000..1498207
 +def test_a_wifi_backup_link_shows_its_network(tmp_path):
 +    def backup(station):
 +        station["links"].append({"name": "wlan0", "kind": "wifi", "role": "backup", "up": True, "speed": None,
-+                                 "address": "192.168.68.236", "ssid": "78", "signal": -60})
++                                 "address": "192.0.2.11", "ssid": "QA", "signal": -60})
 +    p = station_of(tmp_path, backup)
 +    seen = []
 +    for _ in range(4):
 +        _, ink, _ = drawn(p)
 +        seen += strings(ink)
 +        p.key("DOWN")
-+    assert "wlan0" in seen and "78 -60 dBm" in seen
++    assert "wlan0" in seen and "QA -60 dBm" in seen
 +
 +
 +# ---- another cmprovision station on the stand ----
@@ -16448,7 +16448,7 @@ index 0000000..1498207
 +def station_snapshot(provisioner=False):
 +    snap = demo_snapshot()
 +    gi9 = snap["switches"][0]["blocks"][1]["ports"][0]
-+    gi9.update(state="uplink", filter="uplink", station={"name": "wlanpi-d62", "address": "172.20.0.2" if not provisioner
++    gi9.update(state="uplink", filter="uplink", station={"name": "wlanpi-aux", "address": "172.20.0.2" if not provisioner
 +                                                         else "172.20.0.1", "provisioner": provisioner})
 +    snap["unknown"] = []
 +    return snap
@@ -16459,13 +16459,13 @@ index 0000000..1498207
 +    img, ink, centred = drawn(p)
 +    s = strings(ink)
 +    assert s.count("cm") >= 3                         # the mark, this server's port and the other station's
-+    assert "STATION" in s and "wlanpi-d62" in s and any("172.20.0.2" in t for t in s)
++    assert "STATION" in s and "wlanpi-aux" in s and any("172.20.0.2" in t for t in s)
 +    assert any("cmprovision station" in t for t in s)
 +    assert ACCENT in colours(img, box_of(ink, "cm", 2))
 +    assert fonts.overlaps(ink) == [] and fonts.off_centre(centred) == []
 +    p.key("CENTER")
 +    _, ink, _ = drawn(p)
-+    assert "STATION" in strings(ink) and "wlanpi-d62" in strings(ink)
++    assert "STATION" in strings(ink) and "wlanpi-aux" in strings(ink)
 +
 +
 +def test_the_provisioner_of_the_stand_is_said_so(tmp_path):
@@ -16481,8 +16481,8 @@ index 0000000..1498207
 +    port = snap["switches"][0]["blocks"][1]["ports"][0]
 +    port.update(state="recognized", filter="recognized", serials=[])
 +    snap["unknown"] = []
-+    snap["recognized"] = [{"port": f"{SWITCH} Gi0/9", "state": "recognized", "name": "wlanpi-fd3",
-+                           "mac": "e4:5f:01:62:9f:d3", "detail": "Flashed by wlanpi-da2 / boot 1 of 20"}]
++    snap["recognized"] = [{"port": f"{SWITCH} Gi0/9", "state": "recognized", "name": "wlanpi-s01",
++                           "mac": "02:00:00:00:10:03", "detail": "Flashed by wlanpi-lab / boot 1 of 20"}]
 +    snap["panel"]["theme"] = theme
 +    return snap
 +
@@ -16490,25 +16490,25 @@ index 0000000..1498207
 +def test_verified_sensor_is_in_ports_and_devices_but_not_errors(tmp_path):
 +    p = on_port(panel_with(tmp_path, recognized_snapshot()), 9)
 +    _, ink, centred = drawn(p)
-+    assert "OURS" in strings(ink) and "wlanpi-fd3" in strings(ink)
++    assert "OURS" in strings(ink) and "wlanpi-s01" in strings(ink)
 +    assert new.port_style(p.selected()) == ("accent", "accent")
 +    assert fonts.overlaps(ink) == [] and fonts.off_centre(centred) == []
 +    p.key("CENTER")
 +    _, ink, _ = drawn(p)
-+    assert "OURS" in strings(ink) and "wlanpi-fd3" in strings(ink)
-+    assert "wlanpi-da2" in " ".join(strings(ink))
++    assert "OURS" in strings(ink) and "wlanpi-s01" in strings(ink)
++    assert "wlanpi-lab" in " ".join(strings(ink))
 +    p.key("CENTER")
 +    p.key("RIGHT")
 +    assert p.page == 2
 +    p.index = next(i for i, row in enumerate(p.rows()) if row.get("state") == "recognized")
 +    _, ink, _ = drawn(p)
-+    assert "OURS" in strings(ink) and "wlanpi-fd3" in strings(ink)
++    assert "OURS" in strings(ink) and "wlanpi-s01" in strings(ink)
 +    p.key("CENTER")
 +    _, ink, _ = drawn(p)
-+    assert "OURS" in strings(ink) and "wlanpi-da2" in " ".join(strings(ink))
++    assert "OURS" in strings(ink) and "wlanpi-lab" in " ".join(strings(ink))
 +    p.key("CENTER")
 +    p.key("RIGHT")
-+    assert p.page == 3 and not any(row.get("name") == "wlanpi-fd3" for row in p.rows())
++    assert p.page == 3 and not any(row.get("name") == "wlanpi-s01" for row in p.rows())
 +
 +
 +def test_classic_theme_identifies_a_verified_sensor(tmp_path):
@@ -16542,7 +16542,7 @@ index 0000000..1498207
 +            assert fonts.overlaps(ink) == [] and fonts.off_centre(centred) == []
 +            p.key("CENTER")
 +            _, ink, centred = drawn(p)
-+            assert "OURS" in strings(ink) and "wlanpi-fd3" in strings(ink)
++            assert "OURS" in strings(ink) and "wlanpi-s01" in strings(ink)
 +            assert fonts.overlaps(ink) == [] and fonts.off_centre(centred) == []
 +
 +
@@ -18751,7 +18751,7 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..86e04f3
+index 0000000..03522f5
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
 @@ -0,0 +1,712 @@
@@ -19268,7 +19268,7 @@ index 0000000..86e04f3
 +    p.page, p.enabled, p.age = 4, True, 1
 +    names = ["queue", "image queue", "USB diagnostics", "dnsmasq", "rpiboot", "Wi-Fi spare"]
 +    st = {
-+        "uplink": {"state": "wifi", "ssid": "78", "signal": -52, "rate": 173, "device": "wlan1"},
++        "uplink": {"state": "wifi", "ssid": "QA", "signal": -52, "rate": 173, "device": "wlan1"},
 +        "services": {"up": 0, "stopped": names[:3], "disabled": names[3:]},
 +        "storage": "0.8 GiB free",
 +        "storage_low": True,

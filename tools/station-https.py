@@ -111,8 +111,6 @@ def configuration(args, directory):
     if access:
         access += '    deny all;\n'
     listen = f'{args.listen}:{args.port}' if args.listen else str(args.port)
-    if not args.listen:
-        access = '    deny 172.20.0.0/16;\n'
     return MANAGED + f"""server {{
     listen {listen} ssl;
     server_name {args.name};

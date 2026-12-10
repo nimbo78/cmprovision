@@ -15,7 +15,7 @@ class ImageUrlGuardTest extends TestCase
         return [
             'loopback' => ['127.0.0.1'], 'loopback range' => ['127.9.9.9'], 'this network' => ['0.0.0.0'],
             'private 10' => ['10.1.2.3'], 'private 172.16' => ['172.16.0.1'], 'private 172.31' => ['172.31.255.254'],
-            'the stand network' => ['172.20.0.1'], 'private 192.168' => ['192.168.68.237'],
+            'the stand network' => ['172.20.0.1'], 'private 192.168' => ['192.168.1.10'],
             'link local' => ['169.254.169.254'], 'carrier grade nat' => ['100.64.0.1'], 'carrier grade nat end' => ['100.127.255.255'],
             'multicast' => ['224.0.0.251'], 'reserved' => ['240.0.0.1'], 'broadcast' => ['255.255.255.255'],
             'documentation' => ['192.0.2.7'], 'benchmark' => ['198.18.0.1'],

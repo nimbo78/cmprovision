@@ -14,8 +14,8 @@ use Tests\TestCase;
 class UplinkSpareTest extends TestCase
 {
     const T = 1790000000;
-    const CARD = "default via 192.168.68.1 dev wlan1 proto dhcp src 192.168.68.237 metric 100\n";
-    const ONBOARD = "default via 192.168.68.1 dev wlan0 proto dhcp src 192.168.68.236 metric 600\n";
+    const CARD = "default via 192.0.2.1 dev wlan1 proto dhcp src 192.0.2.237 metric 100\n";
+    const ONBOARD = "default via 192.0.2.1 dev wlan0 proto dhcp src 192.0.2.236 metric 600\n";
 
     protected $dir;
     protected $output = '';
@@ -384,7 +384,7 @@ class UplinkSpareTest extends TestCase
         $this->wifi('wlan0', 'pci');
         $this->wifi('wlan1', 'sdio');
         $this->world(['wlan0' => 'connected', 'wlan1' => 'connected'],
-            "default via 192.168.68.1 dev wlan0 metric 100\ndefault via 192.168.68.1 dev wlan1 metric 600\n");
+            "default via 192.0.2.1 dev wlan0 metric 100\ndefault via 192.0.2.1 dev wlan1 metric 600\n");
 
         $this->runAt(self::T);
         $this->runAt(self::T + 60);
@@ -398,14 +398,14 @@ class UplinkSpareTest extends TestCase
     {
         // the card's route without a metric, the built-in Wi-Fi's own with a better one
         $this->world(['wlan0' => 'connected', 'wlan1' => 'connected'],
-            "default via 192.168.68.1 dev wlan0 proto dhcp metric 50\ndefault via 192.168.68.1 dev wlan1 proto dhcp\n");
+            "default via 192.0.2.1 dev wlan0 proto dhcp metric 50\ndefault via 192.0.2.1 dev wlan1 proto dhcp\n");
         $this->runAt(self::T);
         $this->assertSame('waiting', $this->state()['state']);
         $this->assertSame('wlan1', $this->state()['uplink']);
 
         // of two other uplinks, the one with the lower metric
         $this->world(['wlan0' => 'connected', 'wlan1' => 'connected', 'eth1' => 'connected'],
-            "default via 192.168.68.1 dev wlan1 metric 100\ndefault via 10.0.0.1 dev eth1 metric 50\n");
+            "default via 192.0.2.1 dev wlan1 metric 100\ndefault via 10.0.0.1 dev eth1 metric 50\n");
         $this->runAt(self::T + 1);
         $this->assertSame('eth1', $this->state()['uplink']);
     }

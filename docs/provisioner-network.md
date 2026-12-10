@@ -6,16 +6,18 @@
 
 On a fresh station, open the exact address shown on HDMI or FPMS, usually **https://station-name.local:8443/setup**. A key and certificate are generated on the individual station. Before entering the setup code or a password, compare the browser’s certificate SHA-256 fingerprint with the output of `sudo cmprovision-https verify` on the local console or through previously trusted SSH. For a managed fleet, enroll the public certificate in the client trust store or install a certificate from a trusted issuer. The local name also works on Rescue Wi-Fi with mDNS. If the client lacks mDNS, map that name to the current station address on the client. The private key remains on its station.
 
+By default, any client that can reach this HTTPS address can open the web UI, including clients on the provisioning LAN (`172.20.0.0/16`) or a routed VPN. Creating the first administrator requires the setup code. After setup, users sign in with their web accounts.
+
 Port 80 serves the module callbacks and downloads on the stand, including image ranges. Management requires HTTPS. Configure clients with the final HTTPS URL before sending cookies, credentials or API tokens. If an earlier integration used HTTP, rotate the credentials it sent. Upgrading preserves existing trusted listeners and their client restrictions. A port conflict or customized site may require an explicit choice on the local console.
 
 Run `cmprovision-https` as root over SSH. Use a PEM full chain with the server certificate first and an unencrypted PEM key. The certificate must cover the DNS name in `--name`. Point that name at the management address in `--listen`.
 
 ```sh
-sudo cmprovision-https install --listen 192.168.25.22 --name provisioner.example.com \
-  --fullchain /root/fullchain.pem --key /root/privkey.pem --allow 192.168.25.0/24
+sudo cmprovision-https install --listen 192.0.2.10 --name provisioner.example.com \
+  --fullchain /root/fullchain.pem --key /root/privkey.pem
 ```
 
-HTTPS uses port 443 by default. Use `--port` to choose another port and repeat `--allow` for additional client networks. Without `--allow`, all clients that can reach the bound address can connect. HTTP remains available for the provisioning network.
+Replace the example address and DNS name with the station's own. This command serves the web UI on port 443 to any client that can reach the management address, including a phone connected over a routed VPN. Users still sign in. Use `--port` to select another port.
 
 Run the same command with the new files to renew the certificate. The command keeps the previous listener if validation or reload fails. The installed key is readable only by root. Use `sudo cmprovision-https disable` to remove this managed listener.
 
@@ -26,6 +28,29 @@ On an existing nginx HTTPS host you manage separately, add `include /usr/share/c
 The external proxy must let the station reach `GET /login` and pass the `X-Cmprovision-Probe` request header and `X-Cmprovision-Proof` response header. The check validates the certificate, the login and a fresh value issued on this station. A failed switch restores the previous management address and listener.
 
 After the HTTPS upgrade, sign in again on each browser. The migration retires earlier sessions and remember-me cookies. Existing integration tokens continue to work over HTTPS. Revoke and replace any token known to have been exposed.
+
+### Optional client restrictions
+
+Upgrades preserve the existing nginx rules. Earlier images may have a `deny 172.20.0.0/16;` rule in the management server in `/etc/nginx/sites-enabled/cmprovision-https.conf`. To allow the provisioning LAN on those stations, remove that rule and run `sudo nginx -t && sudo systemctl reload nginx`. To block just the provisioning LAN on a fresh station, add the same rule and reload.
+
+For a site created with `cmprovision-https install`, add one `--allow` per permitted client or network. For example, `--allow 192.0.2.0/24 --allow 198.51.100.8/32` allows a management LAN and one VPN client. Use the client addresses the station actually sees. Pass the complete list again when installing a renewed certificate.
+
+For the separate `cmprovision-management-https.service`, edit `/etc/nginx/cmprovision-management-tls.conf` over SSH. Put these rules inside the management HTTPS `server` block and substitute your own networks.
+
+```nginx
+allow 192.0.2.0/24;
+allow 198.51.100.8/32;
+deny all;
+```
+
+nginx uses the first matching rule. To reopen the management site to routed clients, remove the client allowlist and its final `deny all;` from this block. Test and reload the configuration for that instance.
+
+```sh
+sudo nginx -t -c /etc/nginx/cmprovision-management-tls.conf &&
+  sudo systemctl reload cmprovision-management-https.service
+```
+
+An `access forbidden by rule` entry in this service's journal means nginx rejected the client before sign-in. The **Allowed client IPv4 addresses** setting under **Remote console access** controls connections to the USB serial console.
 
 For optional engineer access during management Wi-Fi outages, see [Rescue Wi-Fi access](rescue-wifi.md): a separate protected AP with routed access to attached sensors and VLANs.
 

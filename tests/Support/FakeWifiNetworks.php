@@ -65,7 +65,7 @@ class FakeWifiNetworks extends WifiNetworks
     {
         $this->calls[] = ['check', $uuid, $by];
 
-        return $this->answers['check'] ?? ['result' => 'connected', 'address' => '192.168.68.236/24', 'detail' => ''];
+        return $this->answers['check'] ?? ['result' => 'connected', 'address' => '192.0.2.236/24', 'detail' => ''];
     }
 
     public function scan(): array

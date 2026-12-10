@@ -17,7 +17,7 @@ class WifiNetworksTest extends TestCase
     const M2 = 'ab18b939-1ff4-4500-99e6-d306e02194af';
     const ONBOARD = '74a0d3da-084a-49ef-9e8b-7a6bc7919cc5';
     const SECRET = 'old-secret-78';
-    const CARD = "default via 192.168.68.1 dev wlan1 proto dhcp src 192.168.68.237 metric 100\n";
+    const CARD = "default via 192.0.2.1 dev wlan1 proto dhcp src 192.0.2.237 metric 100\n";
 
     protected $dir;
     protected $output = '';
@@ -502,7 +502,7 @@ class WifiNetworksTest extends TestCase
 
         $this->assertSame(0, $this->runHelper('check', ["uuid=$uuid", 'by=anna']), $this->output);
 
-        $this->assertSame(['result' => 'connected', 'address' => '192.168.68.236/24', 'detail' => ''], $this->answer());
+        $this->assertSame(['result' => 'connected', 'address' => '192.0.2.236/24', 'detail' => ''], $this->answer());
         $changes = $this->changes();
         $this->assertCount(4, $changes, implode("\n", $changes));
         $this->assertSame(1, preg_match('/^nmcli -w 30 connection up (\S+) ifname wlan0$/', $changes[0], $m), $changes[0]);
@@ -514,7 +514,7 @@ class WifiNetworksTest extends TestCase
             [$copy['connection']['id'], $copy['connection']['interface-name'], $copy['connection']['autoconnect']]);
         $this->assertSame(['office', 'office-pass'], [$copy['wifi']['ssid'], $copy['wifi-security']['psk']]);
         $this->assertSame([], $this->copies(), 'the copy is gone');
-        $this->assertSame("-t cmprovision-wifi anna checked 'office' on wlan0: connected, 192.168.68.236\n", $this->journal());
+        $this->assertSame("-t cmprovision-wifi anna checked 'office' on wlan0: connected, 192.0.2.236\n", $this->journal());
     }
 
     public static function outcomes(): array
