@@ -18,6 +18,7 @@ class PackagingTest(unittest.TestCase):
             self.assertIn(name, rules)
         self.assertIn('tools/backup_*.py', rules)
         self.assertIn('rclone (>= 1.60.1)', (ROOT/'debian/control').read_text())
+        self.assertIn('python3-botocore', (ROOT/'debian/control').read_text())
         sudo = (ROOT/'debian/018_cmprovision-backups').read_text()
         self.assertIn('/usr/lib/cmprovision/station-backups ""', sudo)
         self.assertNotIn('*', sudo)

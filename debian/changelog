@@ -1,3 +1,10 @@
+cmprovision4 (2.30.30~dev1) trixie; urgency=medium
+
+  * Resume interrupted S3 backups from the same encrypted archive. Release
+    the stand after capture and verify the full remote file before rotation.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sat, 12 Dec 2026 00:00:00 +0000
+
 cmprovision4 (2.30.29) trixie; urgency=medium
 
   * Preserve remote backup ownership records on in-place restoration and

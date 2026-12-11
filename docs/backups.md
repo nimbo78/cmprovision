@@ -15,14 +15,15 @@ flowchart LR
     B -->|Busy| C[Wait and coalesce requests]
     C --> B
     B -->|Idle| D[Freeze changes and capture consistent data]
-    D --> E[Stream encryption]
-    E --> F[Browser download]
-    E --> G[SFTP / FTPS / S3]
-    G --> H[Read back and verify SHA256]
-    F --> I[Authenticate and verify archive]
-    H --> J[Commit remote copy]
-    I --> K[Restore original service role]
-    J --> K
+    D -->|Browser| E[Encrypt and verify local file]
+    D -->|SFTP / FTP / FTPS| F[Stream encrypted archive]
+    F --> G[Read back, verify and publish]
+    E --> H[Restore original service role]
+    G --> H
+    D -->|S3| I[Save encrypted archive locally]
+    I --> J[Restore original service role]
+    J --> K[Upload or resume]
+    K --> L[Read back, verify and publish]
 ```
 
 ## Choose the copy you need
@@ -56,7 +57,7 @@ The supported baseline is Debian/Raspberry Pi OS **Trixie** with cmprovision ins
 2. Open **Master password**, enter an archive password of at least 12 characters twice and save it.
 3. Choose **Download in this browser**, or **Add destination** and save a remote profile.
 4. For SFTP, read the server fingerprints, compare them with the server administrator's trusted value and explicitly accept a key. Choose **Test** to verify write/read/delete access.
-5. Choose optional images/packages and select **Create encrypted backup**. You can leave the page and reconnect. **Cancel job** removes the incomplete copy and restores the station's previous services.
+5. Choose optional images/packages and select **Create encrypted backup**. You can leave the page and reconnect. Use **Cancel job** to request cancellation of an unfinished backup.
 6. Use **Schedule** to opt in to daily/weekly copies. The default is off; the suggested time is **03:00 in the station time zone**. Choose one remote destination. Retention is fixed at **one verified copy per destination**, including profiles saved with a larger limit.
 
 Busy stations wait for active/reserved work to finish. Missed schedule slots coalesce into one request. Repeated autumn hours run once; a missing spring time runs at the first valid minute. Changing the station time zone establishes a fresh schedule boundary.
@@ -80,13 +81,30 @@ Percentages appear only for measured byte counts. Preparation and streaming remo
 
 Blank credential fields preserve the saved value. **Clear saved value** explicitly removes one. Never put credentials in a URL. S3 uses a configured profile without ambient instance credentials.
 
+SFTP, FTP and FTPS stream the archive during capture and require a new backup after an interrupted stream.
+
+### S3 and Garage
+
+The **Test** button writes, reads and deletes a small probe. A full backup also exercises multipart upload and read-back.
+
+- **Amazon S3.** Grant `s3:ListBucket` on the bucket. For objects under the backup prefix, grant `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`. Bucket listing permission lets the station distinguish a missing archive or marker (HTTP 404) from denied access (HTTP 403). [S3 API permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) · [Missing objects in S3](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)
+- **Garage.** Grant the station's API key read and write access to the backup bucket. [Garage bucket access](https://garagehq.deuxfleurs.fr/documentation/quick-start/#allow-a-key-to-access-a-bucket)
+
+Allow space on the station's `/var/lib/cmprovision-backups` filesystem for the selected data, temporary capture files and a **256 MiB free-space reserve**. The station writes the encrypted archive to a private local file and records its size and SHA-256. It restores the original services before contacting the destination, so provisioning can run throughout the transfer and read-back.
+
+After a temporary connection failure, the backup timer retries the same job. The delay starts at one minute and doubles up to 15 minutes. The station keeps the archive across outages and worker restarts, checks which parts the destination has accepted and sends the missing parts. If capture stopped before the archive was complete, the job reports a permanent failure, or an older release already marked it **Failed**, fix the reported cause and create a new backup.
+
+If you cancel while the destination is unreachable and the station knows it has yet to send the completion marker, it frees the local archive and accepts new backup jobs. After its next successful backup to that same destination, it cleans up the canceled upload's parts or its completed, unpublished object. If the marker may already have reached S3, including when an older job lacks that detail, the job keeps its archive and waits for connectivity. The station checks for the marker and verifies any published archive before resolving the cancellation. Provisioning stays available during this wait.
+
+### Verified copies and cleanup
+
 Each station writes into its own UUID namespace. After reading back the encrypted archive, matching its size and SHA-256, and publishing its completion marker, the station keeps **one verified copy per station and destination**. It retires older copies using its local ownership records for that destination. Restoring on the same station keeps those records. Migration starts a new station identity with an empty remote ownership ledger.
 
 A cleanup warning leaves the new backup usable. Inspect `journalctl -u cmprovision-backup-<job-id> -u cmprovision-backup-recovery.service` for the failed retention step. The next successful backup retries cleanup of recorded copies.
 
 Publishing that verified completion marker finishes the remote copy: cancellation arriving afterward does not undo it. If station service cleanup is interrupted, recovery finishes retention without uploading the archive again.
 
-S3 bucket versioning may retain old object versions, and aborted multipart uploads can require a bucket lifecycle rule. Configure lifecycle separately for your dedicated backup prefix; cmprovision does not broadly purge a bucket's multipart uploads or foreign objects.
+S3 bucket versioning may retain old object versions. A lifecycle rule on the dedicated backup prefix can expire abandoned multipart uploads, including sessions the station can no longer identify.
 
 An object can lack an ownership record after an interrupted publication or an in-place restore with an older release. For manual cleanup, first read back the newest archive and verify its SHA-256. For each older candidate, match its name, station ID, byte size and SHA-256 in `.complete.json` against the successful job on the station and verify the object's bytes. Remove only the confirmed older archive and its marker. Leave objects with incomplete evidence in place.
 
@@ -169,10 +187,12 @@ sudo cmprovision-full-restore --recover --apply --yes --allow-snapshot-software
 
 Only the station-recorded recovery path is accepted in this mode. SSH/account recovery choices still need operator review. Do not delete pending markers to reopen a partly restored stand. If no pre-restore copy was committed, the operation stopped before destination data changes; inspect the recorded service state over SSH before releasing maintenance.
 
-For an interrupted **backup creation**, use `sudo python3 -I /usr/lib/cmprovision/station-backups.py --recover` and inspect `journalctl -u 'cmprovision-backup-*'`. Recovery restores recorded services and never repeats the interrupted upload/snapshot. Package removal refuses an active full-backup gate; protected backup state and recovery files are retained for administrator recovery.
+If **backup creation** leaves the station in maintenance, run `sudo python3 -I /usr/lib/cmprovision/station-backups.py --recover` and inspect `journalctl -u 'cmprovision-backup-*'`. Recovery restores the recorded services. An S3 job with a complete local archive can then continue from its saved progress. Package removal refuses an active full-backup gate and retains protected backup state and recovery files.
 
 ## Validation level
 
 The loopback FTPS fixture uses TLS 1.2 because of [pyftpdlib's TLS 1.3 truncation issue](https://github.com/giampaolo/pyftpdlib/issues/602). Production TLS negotiation and certificate verification remain unchanged; real FTPS-server acceptance is separate.
 
-The automated checks cover the archive policy, authentication/tampering, multi-gigabyte streaming, scheduling/DST, admission/recovery, web authentication and real loopback SFTP/FTP/FTPS/HTTPS-S3 endpoints. The S3 fixture is Moto, with unversioned small PUT and versioned multipart coverage; external AWS/MinIO and unversioned multipart acceptance remain separate. A disposable Debian station exercises actual account tools, SSH validation, NetworkManager reload, SQLite as www-data, archived package downgrade/installation, same-version repair and interrupted CLI recovery. An injected configuration failure and simulated loss of runtime state verify that enabled boot services remain blocked until authenticated recovery restores their original role. Physical restore and real external storage acceptance require a designated expendable station.
+The S3 worker tests interrupt a simulated transfer, restart the worker and check the archive bytes, recovered services and previous verified copy. An opt-in HTTPS test stops a process after Moto accepts the first part, then checks that its replacement sends only the missing part and verifies the remote archive. On a physical station, the backup worker was forcibly stopped while sending a full backup with images and packages. Its replacement uploaded only the parts Garage had yet to accept. An independent download matched the original SHA-256, and rotation left one archive and its completion marker.
+
+The automated checks cover the archive policy, authentication/tampering, multi-gigabyte streaming, scheduling/DST, admission/recovery, web authentication and real loopback SFTP/FTP/FTPS/HTTPS-S3 endpoints. Moto also exercises a small unversioned PUT and versioned multipart through rclone. External AWS and MinIO require separate acceptance. A disposable Debian station exercises actual account tools, SSH validation, NetworkManager reload, SQLite as www-data, archived package downgrade/installation, same-version repair and interrupted CLI recovery. An injected configuration failure and simulated loss of runtime state verify that enabled boot services remain blocked until authenticated recovery restores their original role. Use a designated expendable station for physical restore tests.
