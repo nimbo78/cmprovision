@@ -1,3 +1,12 @@
+cmprovision4 (2.30.29) trixie; urgency=medium
+
+  * Preserve remote backup ownership records on in-place restoration and
+    clear them when migration assigns the station a new identity.
+  * Avoid a false retention warning on maintenance recovery and log
+    genuine rotation failures in the backup worker journal.
+
+ -- cmprovision contributors <cmprovision@localhost>  Fri, 11 Dec 2026 18:50:00 +0000
+
 cmprovision4 (2.30.28) trixie; urgency=medium
 
   * Allow clients on the provisioning LAN to reach the HTTPS sign-in page
