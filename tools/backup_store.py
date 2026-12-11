@@ -254,7 +254,7 @@ class BackupStore(UpdateStore):
             # even after history eviction; never adopt arbitrary owner markers on disk.
             known = state.get('artifact_station_ids', [])
             if state['station_id'] not in known: known.append(state['station_id'])
-            state.update(artifact_station_ids=known, station_id=uuid.uuid4().hex)
+            state.update(artifact_station_ids=known, station_id=uuid.uuid4().hex, remote_copies=[])
         self.mutate(change)
 
     def mark_pending(self, identity, services):

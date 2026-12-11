@@ -80,13 +80,15 @@ Percentages appear only for measured byte counts. Preparation and streaming remo
 
 Blank credential fields preserve the saved value. **Clear saved value** explicitly removes one. Never put credentials in a URL. S3 uses a configured profile without ambient instance credentials.
 
-Each station writes into its own UUID namespace. An upload becomes successful only after encrypted read-back matches the original size/SHA256 and a completion marker is committed. The previous copy is removed only after that verification, leaving **one verified copy per station and destination**. Retention deletes only copies recorded by this station for that exact destination; unrelated files remain. A retention failure leaves the new verified copy usable and reports a warning; fix destination delete permissions to remove the extra copy on the next successful backup.
+Each station writes into its own UUID namespace. After reading back the encrypted archive, matching its size and SHA-256, and publishing its completion marker, the station keeps **one verified copy per station and destination**. It retires older copies using its local ownership records for that destination. Restoring on the same station keeps those records. Migration starts a new station identity with an empty remote ownership ledger.
+
+A cleanup warning leaves the new backup usable. Inspect `journalctl -u cmprovision-backup-<job-id> -u cmprovision-backup-recovery.service` for the failed retention step. The next successful backup retries cleanup of recorded copies.
 
 Publishing that verified completion marker finishes the remote copy: cancellation arriving afterward does not undo it. If station service cleanup is interrupted, recovery finishes retention without uploading the archive again.
 
 S3 bucket versioning may retain old object versions, and aborted multipart uploads can require a bucket lifecycle rule. Configure lifecycle separately for your dedicated backup prefix; cmprovision does not broadly purge a bucket's multipart uploads or foreign objects.
 
-A power loss between remote publication and saving its ownership receipt can leave an unrecorded remote object. Inspect that station's dedicated prefix manually in this case; automatic cleanup never guesses ownership of unrecorded objects.
+An object can lack an ownership record after an interrupted publication or an in-place restore with an older release. For manual cleanup, first read back the newest archive and verify its SHA-256. For each older candidate, match its name, station ID, byte size and SHA-256 in `.complete.json` against the successful job on the station and verify the object's bytes. Remove only the confirmed older archive and its marker. Leave objects with incomplete evidence in place.
 
 ## Preview restoration
 
