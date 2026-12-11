@@ -404,7 +404,7 @@ class LinuxRestoreSystem(LinuxBackupSystem):
     def finish_restore(self, archive, plan, job):
         imported = restore_backup_configuration(json_member(archive, 'system/backup-config.json'), now=self.store.clock())
         def reset(state):
-            state.update(**imported, master_password=None, slots=[], remote_copies=[], last_success_at=None)
+            state.update(**imported, master_password=None, slots=[], last_success_at=None)
         self.store.mutate(reset)
         if plan['mode'] == 'migrate': self.store.rotate_station_identity()
         pending = self.store.configuration()['pending']

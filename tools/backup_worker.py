@@ -135,13 +135,16 @@ class Worker:
         if pending and pending['id'] == identity:
             self.system.resume(pending['services'])
         job = self.store.operation(identity)
-        if outcome == 'succeeded' and job['target'] != 'download':
+        # A terminal job has already attempted retention and discarded its destination snapshot.
+        # A retry may still need to release the station's maintenance gate.
+        if outcome == 'succeeded' and job['target'] != 'download' and 'snapshot' in job:
             try:
                 with self.remote(job['snapshot']['profile'], job['snapshot']['station_id'], self.store.job_dir(identity)) as remote:
                     removed = remote.prune(self.store.configuration()['remote_copies'], 1)
                     self.store.forget_remote(removed)
-            except Exception:
-                self.store.update(identity, warning='The new backup is safe, but cleanup of older remote copies failed. Check destination delete permission.')
+            except Exception as error:
+                journal(error, identity, 'retention', event='cmprovision-backup-failure')
+                self.store.update(identity, warning='The new backup is safe, but cleanup of older remote copies failed. Check the backup worker journal.')
         self.system.cleanup(self.store.job_dir(identity), keep_download=outcome == 'ready')
         self.store.update(identity, state=outcome, message=message)
         if pending:

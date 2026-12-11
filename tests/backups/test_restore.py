@@ -444,6 +444,36 @@ class RestoreTest(unittest.TestCase):
                                      ['/usr/bin/systemctl', 'unmask', '--runtime', 'cmprovision-device-vault.service'])
                     self.assertIn('cmprovision-device-vault.socket', deferred.mock_calls[1].args[0])
 
+    def test_remote_backup_ownership_follows_the_local_station_identity_on_restore(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from backup_restore_system import LinuxRestoreSystem
+        from backup_store import BackupStore
+
+        for mode in ('same-station', 'migrate'):
+            with self.subTest(mode=mode):
+                root = self.root/mode
+                root.mkdir()
+                store = BackupStore(root/'store', root/'runtime', owner=os.getuid())
+                station = store.configuration()['station_id']
+                receipt = {'id': 'a'*32, 'station_id': station, 'namespace': 'b'*64,
+                           'name': 'previous.cmpbackup', 'size': 100, 'sha256': 'c'*64}
+                store.mutate(lambda state: state['remote_copies'].append(receipt))
+                config = store.export_configuration()
+                config['remote_copies'] = [dict(receipt, id='d'*32)]
+                archive = Mock(manifest={'version': '2.30.28'})
+                archive.read.return_value = canonical_bytes(config)
+                job, _ = store.begin('e'*64, 'download', {'images': False, 'packages': False}, action='restore')
+                store.mark_pending(job['id'], {})
+                system = Mock(root=root, store=store, admission_lock=nullcontext)
+                system.context.return_value = {'utility_selector': 'bundled-modern'}
+                system.resume.return_value = {}
+                LinuxRestoreSystem.finish_restore(system, archive, {'mode': mode, 'restore_role': False}, job)
+
+                state = store.configuration()
+                self.assertEqual([receipt] if mode == 'same-station' else [], state['remote_copies'])
+                self.assertEqual(mode == 'same-station', state['station_id'] == station)
+
     def test_www_data_verifies_signed_managed_utility_with_restored_publisher_key(self):
         import shutil
         import subprocess

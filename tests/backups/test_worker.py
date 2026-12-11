@@ -113,6 +113,47 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(1, len(list((self.root/'remote').rglob('*.complete.json'))))
         self.assertIsNone(self.store.status()['pending'])
 
+    def test_busy_final_gate_does_not_report_a_remote_retention_failure(self):
+        from backup_store import BackupBusy
+        worker, target = self.remote_worker()
+        options = {'images': False, 'packages': False}
+        previous, _ = self.store.begin('a'*64, target, options)
+        worker.run(previous['id'])
+        replacement, _ = self.store.begin('b'*64, target, options)
+        attempts = 0
+
+        @contextmanager
+        def lock():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:  # Initial admission succeeded. Closing maintenance must retry.
+                raise BackupBusy('Station busy')
+            yield
+
+        with patch.object(self.system, 'admission_lock', lock):
+            worker.run(replacement['id'])
+        job = self.store.operation(replacement['id'])
+        self.assertEqual('succeeded', job['state'])
+        self.assertFalse(job.get('warning'), job.get('warning'))
+        self.assertIsNone(self.store.status()['pending'])
+        self.assertEqual([job['name']], [p.name for p in (self.root/'remote').rglob('*.cmpbackup')])
+        self.assertEqual(2, sum(event[0] == 'collect' for event in self.system.calls))
+
+    def test_remote_delete_error_preserves_receipts_and_reports_retention(self):
+        worker, target = self.remote_worker()
+        options = {'images': False, 'packages': False}
+        previous, _ = self.store.begin('a'*64, target, options)
+        worker.run(previous['id'])
+        new, _ = self.store.begin('b'*64, target, options)
+        failure = UpdateError('Remote delete refused')
+        with patch('backup_remote.Remote.remove', side_effect=failure), patch('backup_worker.journal') as log:
+            worker.run(new['id'])
+        log.assert_called_once_with(failure, new['id'], 'retention', event='cmprovision-backup-failure')
+        job = self.store.operation(new['id'])
+        self.assertEqual('succeeded', job['state'])
+        self.assertIn('cleanup', job['warning'])
+        self.assertEqual({previous['id'], new['id']}, {r['id'] for r in self.store.configuration()['remote_copies']})
+
     def test_busy_station_defers_without_stopping_services_and_cancel_is_safe(self):
         job = self.job()
         self.system.active = [{'serial': 'fixture', 'phase': 'write'}]
