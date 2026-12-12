@@ -29,6 +29,15 @@ class _MissingUpload(UpdateError):
     pass
 
 
+class _ConditionalConflict(UpdateError):
+    pass
+
+
+def publication_started(checkpoint):
+    # Older checkpoints recorded only the start of multipart completion.
+    return bool(checkpoint and checkpoint.get('publishing', checkpoint.get('completing', False)))
+
+
 def _interrupted_tls(error):
     # urllib3 may wrap the socket exception or pass OpenSSL's reason as text.
     causes, seen, interrupted = [getattr(error, 'kwargs', {}).get('error', error)], set(), False
@@ -75,7 +84,7 @@ def _errors():
         if status in (401, 403) or code in ('AccessDenied', 'InvalidAccessKeyId', 'SignatureDoesNotMatch', 'ExpiredToken'):
             raise UpdateError('The S3 destination rejected the credentials or denied permission for this operation.') from None
         if status in (409, 412):
-            raise UpdateError('The S3 destination object changed during this backup.') from None
+            raise _ConditionalConflict('The S3 destination object changed during this backup.') from None
         if code == 'NoSuchBucket':
             raise UpdateError('The configured S3 bucket does not exist.') from None
         raise UpdateError('The S3 destination rejected the backup request.') from None
@@ -239,7 +248,7 @@ class _Transfer:
 
     def discard(self):
         receipt = self.committed()
-        if receipt or not self.checkpoint:
+        if receipt or not self.checkpoint or publication_started(self.checkpoint):
             return receipt
         self.abort_parts()
         head = self.owned_object()
@@ -335,6 +344,9 @@ def upload(remote, name, path, sealed, checkpoint, save_checkpoint, canceled, pr
     with _transfer(remote, name, sealed, checkpoint) as transfer:
         receipt = transfer.committed(progress)
         if receipt: return receipt
+        # A marker PUT can still be in flight after a negative GET. Finish publication once begun.
+        if publication_started(checkpoint):
+            canceled = None
         try:
             with _errors():
                 _check_cancel(canceled)
@@ -352,9 +364,15 @@ def upload(remote, name, path, sealed, checkpoint, save_checkpoint, canceled, pr
                 if not transfer.checkpoint.get('publishing'):
                     # Once this intent is durable the marker PUT might have succeeded even without a reply.
                     transfer.remember(dict(transfer.checkpoint, completing=True, publishing=True), save_checkpoint)
-                transfer.writer.put_object(**transfer.marker_object, Body=marker, ContentType='application/json',
-                    ContentMD5=base64.b64encode(hashlib.md5(marker, usedforsecurity=False).digest()).decode('ascii'),
-                    IfNoneMatch='*')
+                try:
+                    with _errors():
+                        transfer.writer.put_object(**transfer.marker_object, Body=marker, ContentType='application/json',
+                            ContentMD5=base64.b64encode(hashlib.md5(marker, usedforsecurity=False).digest()).decode('ascii'),
+                            IfNoneMatch='*')
+                except _ConditionalConflict:
+                    receipt = transfer.committed(progress)
+                    if receipt: return receipt
+                    raise RetryUpload('Waiting for S3 to resolve the completion marker write.') from None
                 return transfer.receipt(sent)
         except RetryUpload:
             raise

@@ -247,6 +247,53 @@ class ResumeTest(unittest.TestCase):
             self.run_upload(canceled=lambda: True)
         self.assertEqual(set(), self.keys())
 
+    def test_cancel_after_marker_request_finishes_publication_even_if_marker_is_still_absent(self):
+        from botocore.exceptions import ClientError, ReadTimeoutError
+        marker = self.key+'.complete.json'
+        delayed = {}
+
+        def delay_marker(_perform, **request):
+            delayed.update(request)
+            raise ReadTimeoutError(endpoint_url='https://fixture.invalid')
+
+        with self.intercept(put_object=delay_marker), self.assertRaises(s3.RetryUpload):
+            self.run_upload()
+        self.assertTrue(self.checkpoint()['publishing'])
+        self.assertEqual({self.key}, self.keys())
+        self.path.unlink()
+
+        def conflict(_perform, **request):
+            raise ClientError({'Error': {'Code': 'ConditionalRequestConflict'},
+                               'ResponseMetadata': {'HTTPStatusCode': 409}}, 'PutObject')
+
+        with self.intercept(put_object=conflict), self.assertRaises(s3.RetryUpload):
+            self.run_upload(canceled=lambda: True)
+        self.assertEqual({self.key}, self.keys())
+
+        def first_request_finishes(perform, **request):
+            self.client.put_object(**delayed)
+            return perform(**request)
+
+        with self.intercept(put_object=first_request_finishes):
+            result = self.run_upload(canceled=lambda: True)
+        self.assertEqual(self.sealed['sha256'], result['sha256'])
+        self.assertEqual({self.key, marker}, self.keys())
+        self.assertEqual(0, result['sent_bytes'])
+
+    def test_legacy_completion_intent_keeps_the_archive_for_publication(self):
+        def stopped(_perform, **request):
+            raise PowerLoss()
+
+        with self.intercept(put_object=stopped), self.assertRaises(PowerLoss):
+            self.run_upload()
+        checkpoint = self.checkpoint()
+        del checkpoint['publishing']
+        self.saved.write_bytes(canonical_bytes(checkpoint))
+        self.assertIsNone(s3.discard(self.remote(), NAME, self.sealed, checkpoint))
+        self.assertEqual({self.key}, self.keys())
+        self.assertEqual(0, self.run_upload(canceled=lambda: True)['sent_bytes'])
+        self.assertEqual({self.key, self.key+'.complete.json'}, self.keys())
+
     def test_missing_upload_reports_expiration_without_starting_another(self):
         self.lose_part(1, PowerLoss(), [])
         self.client.abort_multipart_upload(**self.target, UploadId=self.checkpoint()['upload_id'])

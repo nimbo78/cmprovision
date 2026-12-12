@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from support import ROOT
 from test_worker import System
-from backup_archive import RESERVE
+from backup_archive import RESERVE, create
 from backup_broker import reconcile
 from backup_remote import Remote
 from backup_s3 import RetryUpload
@@ -358,6 +358,27 @@ class ResumableWorkerTest(unittest.TestCase):
         self.assertIsNone(self.store.status()['pending'])
         self.assertEqual(['pause', 'collect', 'resume'], [k for k, _ in self.system.calls])
         self.upload.assert_not_called()
+
+    def test_damaged_local_archive_never_replaces_the_verified_copy(self):
+        previous = self.existing_backup()
+        identity = self.new_job('b')
+        self.upload.reset_mock()
+
+        def damaged_after_capture(entries, path, *args, **kwargs):
+            manifest = create(entries, path, *args, **kwargs)
+            with path.open('r+b') as staged:
+                staged.seek(-1, os.SEEK_END)
+                last = staged.read(1)
+                staged.seek(-1, os.SEEK_END)
+                staged.write(bytes([last[0] ^ 1]))
+            return manifest
+
+        with patch('backup_worker.create', side_effect=damaged_after_capture):
+            self.worker().run(identity)
+        self.assertEqual('failed', self.store.operation(identity)['state'])
+        self.assertEqual(previous, self.objects)
+        self.upload.assert_not_called()
+        self.assertIsNone(self.store.status()['pending'])
 
 
 if __name__ == '__main__': unittest.main()

@@ -138,6 +138,9 @@ class Worker:
                     try: os.fsync(fd)
                     finally: os.close(fd)
                 sealed = self._fingerprint(path)
+                # Authenticate the bytes whose digest is about to become the rotation reference.
+                if verify_stream(path, password, directory, canceled=capture_canceled) != manifest:
+                    raise UpdateError('The staged S3 backup does not match the captured manifest.')
                 self.store.update(identity, sealed=sealed, state='uploading', bytes=0, total=sealed['size'],
                     message='Encrypted backup saved. Resuming station services before upload.')
                 self._upload_s3(self.store.operation(identity), checked=True)
@@ -214,8 +217,7 @@ class Worker:
     def _retry_s3(self, identity, error):
         job = self.store.operation(identity)
         checkpoint = job.get('multipart')
-        publication_possible = checkpoint and checkpoint.get('publishing', checkpoint.get('completing'))
-        if job['cancel_requested'] and not publication_possible:
+        if job['cancel_requested'] and not backup_s3.publication_started(checkpoint):
             if checkpoint:
                 # The completion marker cannot exist. Keep ownership of any
                 # parts or unpublished object until this destination is reachable.
