@@ -1,7 +1,10 @@
-cmprovision4 (2.30.30~dev1) trixie; urgency=medium
+cmprovision4 (2.30.30) trixie; urgency=medium
 
-  * Resume interrupted S3 backups from the same encrypted archive. Release
-    the stand after capture and verify the full remote file before rotation.
+  * Resume interrupted S3 uploads from the same encrypted backup. Keep
+    confirmed parts across worker restarts and release the stand after capture.
+  * Authenticate the local archive, including older in-progress backups,
+    and read back the remote object before retiring the previous copy.
+  * Resolve interrupted completion-marker publication before cleanup.
 
  -- cmprovision contributors <cmprovision@localhost>  Sat, 12 Dec 2026 00:00:00 +0000
 
