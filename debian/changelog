@@ -1,3 +1,10 @@
+cmprovision4 (2.30.31) trixie; urgency=medium
+
+  * Show the management uplink, station role and provisioning interface
+    on the setup wizard overview, above the switch count and active project.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sat, 12 Dec 2026 10:56:00 +0000
+
 cmprovision4 (2.30.30) trixie; urgency=medium
 
   * Resume interrupted S3 uploads from the same encrypted backup. Keep
