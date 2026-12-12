@@ -141,7 +141,7 @@ class Worker:
                 # Authenticate the bytes whose digest is about to become the rotation reference.
                 if verify_stream(path, password, directory, canceled=capture_canceled) != manifest:
                     raise UpdateError('The staged S3 backup does not match the captured manifest.')
-                self.store.update(identity, sealed=sealed, state='uploading', bytes=0, total=sealed['size'],
+                self.store.update(identity, sealed=sealed, seal_authenticated=True, state='uploading', bytes=0, total=sealed['size'],
                     message='Encrypted backup saved. Resuming station services before upload.')
                 self._upload_s3(self.store.operation(identity), checked=True)
                 return
@@ -188,6 +188,30 @@ class Worker:
             self.system.resume(pending['services'])
             with self.system.admission_lock(): self.store.clear_pending(identity)
 
+    def _authenticate_legacy_seal(self, job):
+        if not job.get('sealed') or job.get('seal_authenticated'):
+            return False
+        directory = self.store.job_dir(job['id'])
+        path = directory/'backup.cmpbackup'
+        try:
+            if self._fingerprint(path) != job['sealed']:
+                raise UpdateError('The staged file differs from its checkpoint.')
+            manifest = verify_stream(path, job['snapshot']['master_password'], directory)
+            if (manifest.get('station_id') != job['snapshot']['station_id'] or manifest.get('options') != job['options']
+                    or ('created_at' in manifest and manifest['created_at'] != job.get('captured_at', job['created_at']))):
+                raise UpdateError('The staged file belongs to a different capture.')
+        except (OSError, UpdateError) as error:
+            # A pre-release receipt can reflect the same damaged bytes as its old seal.
+            # Keep ownership records so a later verified backup can retire these copies.
+            checkpoint = job.get('multipart')
+            cleanup = None
+            if checkpoint and not backup_s3.publication_started(checkpoint):
+                cleanup = dict(station_id=job['snapshot']['station_id'], sealed=job['sealed'], checkpoint=checkpoint)
+            self.store.update(job['id'], committed=False, outcome='failed', deferred_abort=cleanup)
+            raise UpdateError('Could not authenticate the older S3 checkpoint. Previous remote copies were retained. Create a fresh backup.') from error
+        self.store.update(job['id'], seal_authenticated=True)
+        return True
+
     def _upload_s3(self, job, checked=False):
         identity = job['id']
         directory = self.store.job_dir(identity)
@@ -197,6 +221,7 @@ class Worker:
         try: self._release_capture(identity)
         except UpdateError as error:
             raise backup_s3.RetryUpload('Waiting to restore the captured station services.') from error
+        checked = self._authenticate_legacy_seal(job) or checked
         path, sealed = directory/'backup.cmpbackup', job['sealed']
         snapshot = job['snapshot']
         def validate_source():
@@ -248,6 +273,7 @@ class Worker:
         # A terminal job has already attempted retention and discarded its destination snapshot.
         # A retry may still need to release the station's maintenance gate.
         if outcome == 'succeeded' and job['target'] != 'download' and 'snapshot' in job:
+            self._authenticate_legacy_seal(job)
             try:
                 with self.remote(job['snapshot']['profile'], job['snapshot']['station_id'], self.store.job_dir(identity)) as remote:
                     removed = remote.prune(self.store.configuration()['remote_copies'], 1)

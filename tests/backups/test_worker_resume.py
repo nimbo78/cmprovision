@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from support import ROOT
 from test_worker import System
-from backup_archive import RESERVE, create
+from backup_archive import RESERVE, create, verify_stream
 from backup_broker import reconcile
 from backup_remote import Remote
 from backup_s3 import RetryUpload
@@ -378,6 +378,48 @@ class ResumableWorkerTest(unittest.TestCase):
         self.assertEqual('failed', self.store.operation(identity)['state'])
         self.assertEqual(previous, self.objects)
         self.upload.assert_not_called()
+        self.assertIsNone(self.store.status()['pending'])
+
+    def legacy_capture(self):
+        previous = self.existing_backup()
+        identity = self.new_job('b')
+        job = self.interrupt_with_checkpoint(identity, completing=True)
+        path = self.store.job_dir(identity)/'backup.cmpbackup'
+        self.store.mutate(lambda state: state['operations'][identity].pop('seal_authenticated', None))
+        self.upload.side_effect = self.publish
+        self.now += 86400
+        return previous, identity, job, path
+
+    def test_authenticates_an_older_staged_archive_before_resuming(self):
+        _, identity, job, _ = self.legacy_capture()
+        with patch('backup_worker.verify_stream', wraps=verify_stream) as authenticate:
+            self.worker().run(identity)
+        authenticate.assert_called_once()
+        self.assertEqual('succeeded', self.store.operation(identity)['state'])
+        self.assertEqual({job['name'], job['name']+'.complete.json'}, set(self.objects))
+
+    def test_old_digest_of_corrupt_bytes_cannot_authorize_rotation(self):
+        previous, identity, job, path = self.legacy_capture()
+        path.write_bytes(b'damaged ciphertext')
+        self.store.update(identity, sealed=self.worker()._fingerprint(path))
+        self.upload.reset_mock()
+        self.worker().run(identity)
+        self.assertEqual('failed', self.store.operation(identity)['state'])
+        self.upload.assert_not_called()
+        self.assertEqual(previous, self.objects)
+        self.assertEqual(job['multipart'], self.store.operation(identity)['deferred_abort']['checkpoint'])
+
+    def test_legacy_recorded_receipt_missing_its_file_keeps_previous_copy_on_recovery(self):
+        previous, identity, job, path = self.legacy_capture()
+        receipt = self.publish(Remote(self.profile, job['snapshot']['station_id'], path.parent),
+                               job['name'], path, job['sealed'], None, None, None, None)
+        receipt['namespace'] = job['multipart']['namespace']
+        self.store.record_remote(identity, receipt)
+        self.store.mark_pending(identity, self.system.services)
+        path.unlink()
+        self.worker().recover_pending()
+        self.assertEqual('failed', self.store.operation(identity)['state'])
+        self.assertTrue(previous.keys() <= self.objects.keys())
         self.assertIsNone(self.store.status()['pending'])
 
 
