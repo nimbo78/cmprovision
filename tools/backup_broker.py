@@ -4,6 +4,7 @@ import subprocess
 
 from backup_remote import _host
 from backup_schedule import next_run
+from backup_store import BackupStore
 from update_manifest import UpdateError
 from update_store import ID_RE, NONCE_RE, matches
 
@@ -44,10 +45,13 @@ def decode_request(raw):
 
 def launch(identity):
     if not matches(ID_RE, identity): raise UpdateError('Invalid backup worker identifier.')
+    # A slow full read-back after a restart must be able to finish in one pass.
+    # The SDK bounds each network wait; an operator can still cancel the job.
+    lifetime = 'infinity' if BackupStore().operation(identity).get('sealed') else '2h'
     try:
         result = subprocess.run(['/usr/bin/systemd-run', '--quiet', '--collect', '--unit=cmprovision-backup-'+identity,
             '--property=Type=exec', '--property=Nice=15', '--property=IOSchedulingClass=idle',
-            '--property=RuntimeMaxSec=2h', '--property=TimeoutStopSec=30s', '--',
+            '--property=RuntimeMaxSec='+lifetime, '--property=TimeoutStopSec=30s', '--',
             '/usr/bin/python3', '-I', '/usr/lib/cmprovision/station-backups.py', '--worker', identity],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
         if result.returncode: raise UpdateError('Backup worker start was not confirmed. Reload status before trying again.')
@@ -92,10 +96,10 @@ class Broker:
 
 
 def reconcile(store, system, launcher=launch):
-    """Timer/status repair never replays an interrupted snapshot or upload."""
+    """Restart a sealed S3 transfer without taking another snapshot."""
     state = store.configuration()
     job = state['operations'].get(state['current'])
-    if not job or store.clock()-job['updated_at'] < 30: return
+    if not job or store.clock()-job['updated_at'] < 30 or store.clock() < job.get('retry_at', 0): return
     unit = system.command(['/usr/bin/systemctl', 'is-active', 'cmprovision-backup-'+job['id']], check=False, timeout=5)
     if unit.stdout.strip() in ('active', 'activating', 'deactivating'): return
     if state['pending']:
@@ -106,7 +110,7 @@ def reconcile(store, system, launcher=launch):
             system.command(['/usr/bin/systemd-run', '--quiet', '--collect', '--unit=cmprovision-backup-recovery', '--',
                 '/usr/bin/python3', '-I', '/usr/lib/cmprovision/station-backups.py', '--recover'], timeout=8)
         except UpdateError: pass # An existing recovery unit or a lost reply never repeats a snapshot.
-    elif job['state'] in ('queued', 'waiting'):
+    elif job['state'] in ('queued', 'waiting') or (job.get('sealed') and job['state'] not in ('ready', 'succeeded', 'failed', 'canceled')):
         try: launcher(job['id'])
         except UpdateError: pass
     elif job['state'] not in ('ready', 'succeeded', 'failed', 'canceled', 'recovery-required'):

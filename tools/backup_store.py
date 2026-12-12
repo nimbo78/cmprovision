@@ -160,7 +160,7 @@ class BackupStore(UpdateStore):
                 # its actual archive is retired, even after 50 unrelated jobs.
                 download = (old['action'] == 'backup' and old['target'] == 'download' and old['state'] == 'ready'
                             and os.path.lexists(self.private/'jobs'/old['id']/'backup.cmpbackup'))
-                if old['state'] in TERMINAL and not old.get('recovery_file') and not download:
+                if old['state'] in TERMINAL and not old.get('recovery_file') and not old.get('deferred_abort') and not download:
                     state['operations'].pop(old['id'])
             state['requests'] = dict(list(state['requests'].items())[-4096:])
             return job, True
@@ -191,7 +191,9 @@ class BackupStore(UpdateStore):
             job.update(fields, updated_at=int(self.clock()))
             if fields.get('committed'): self._cover_schedule(state, job)
             if job['state'] == 'succeeded' and job['action'] == 'backup': state['last_success_at'] = job.get('committed_at', int(self.clock()))
-            if job['state'] in TERMINAL: job.pop('snapshot', None)
+            if job['state'] in TERMINAL:
+                for key in ('snapshot', 'sealed', 'multipart', 'retry_at', 'retry_delay'):
+                    job.pop(key, None)
             return job
         return self.mutate(change)
 
@@ -244,6 +246,7 @@ class BackupStore(UpdateStore):
             if job['action'] == 'restore': raise UpdateError('Administrator restores must be recovered over SSH; they cannot be canceled in the browser.')
             if job.get('committed'): raise UpdateError('This backup is already complete; station cleanup is finishing.')
             job['cancel_requested'] = True
+            if job.get('sealed'): job['retry_at'] = 0
             job['message'] = 'Cancellation requested. A network operation can take up to 60 seconds to stop.'
         self.mutate(change)
         return self.status()
@@ -300,6 +303,8 @@ class BackupStore(UpdateStore):
             job.update(committed=True, committed_at=int(self.clock()), updated_at=int(self.clock()),
                 outcome='succeeded', bytes=receipt['size'], total=receipt['size'], sha256=receipt['sha256'],
                 expires_at=None, cancel_requested=False)
+            if 'reused_bytes' in receipt and 'sent_bytes' in receipt:
+                job.update(reused_bytes=receipt['reused_bytes'], sent_bytes=receipt['sent_bytes'])
             self._cover_schedule(state, job)
         self.mutate(change)
 
