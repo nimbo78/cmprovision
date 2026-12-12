@@ -36,10 +36,16 @@
                 @endif
                 <div data-wizard-content wire:key="wizard-step-{{ $step }}" class="space-y-2">
                     @if ($step === 1)
-                        <dl class="cmp-wizard-facts">
-                            <div><dt>Stand role</dt><dd><span class="cmp-chip cmp-chip-idle">{{ ucfirst($state['role']) }}</span></dd></div>
-                            <div><dt>Managed switches</dt><dd>{{ $state['switches'] }}</dd></div>
-                            <div><dt>Active project</dt><dd>{{ $state['project']['name'] ?? 'None' }}</dd></div>
+                        @include('livewire.wizard.connections', ['collapsible' => false])
+                        <dl class="flex flex-wrap gap-4 border-t border-line pt-2 text-sm">
+                            <div class="flex min-w-0 items-baseline gap-2">
+                                <dt class="text-fg-muted">Managed switches</dt>
+                                <dd class="font-semibold">{{ $state['switches'] }}</dd>
+                            </div>
+                            <div class="flex min-w-0 items-baseline gap-2">
+                                <dt class="shrink-0 text-fg-muted">Active project</dt>
+                                <dd class="min-w-0 break-words font-semibold">{{ $state['project']['name'] ?? 'None' }}</dd>
+                            </div>
                         </dl>
                     @elseif ($step === 2)
                         <livewire:network-settings section="management" :key="'wizard-management'" />

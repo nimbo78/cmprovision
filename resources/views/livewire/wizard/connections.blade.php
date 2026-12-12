@@ -2,7 +2,7 @@
     $uplink = $state['uplink'];
     $stand = $state['stand'];
 @endphp
-<x-wizard-disclosure title="Show connections">
+<x-wizard-disclosure title="Show connections" :enabled="$collapsible ?? true">
     <ul class="cmp-wizard-map" aria-label="Management and provisioning connections">
         <li>
             <span class="cmp-wizard-equipment" aria-hidden="true"><span class="cmp-wizard-router"></span></span>

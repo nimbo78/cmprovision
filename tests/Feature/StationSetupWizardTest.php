@@ -66,7 +66,7 @@ class StationSetupWizardTest extends TestCase
         $this->get('/register')->assertNotFound();
     }
 
-    public function test_overview_is_a_summary_and_connections_use_the_reported_uplink_only_on_network_steps(): void
+    public function test_overview_shows_connections_inline_and_network_steps_keep_the_disclosure(): void
     {
         $wifi = ['role' => 'uplink', 'name' => 'wlan1', 'kind' => 'wifi', 'up' => true,
             'addresses' => ['192.0.2.18/24'], 'wifi' => ['ssid' => 'Workshop <A>']];
@@ -76,7 +76,9 @@ class StationSetupWizardTest extends TestCase
         ], uplink: $wifi);
         $this->actingAs(User::factory()->create());
         $wizard = Livewire::test(StationSetupWizard::class)
-            ->assertSee('Continue to network')->assertSee('Managed switches')->assertSee('Secondary')
+            ->assertSee('Continue to network')
+            ->assertSeeInOrder(['Management Wi-Fi', 'Workshop <A>', 'Secondary', 'Provisioning stand', 'Managed switches', 'Active project'])
+            ->assertSee('192.0.2.18/24')->assertDontSee('Workshop <A>', false)
             ->assertDontSee('Show connections')->assertDontSee('Next checks progress');
         foreach ([2, 6] as $step) {
             $wizard->call('go', $step)->assertSee('Show connections')->assertSee('Workshop <A>')
@@ -90,7 +92,8 @@ class StationSetupWizardTest extends TestCase
     {
         $this->network(links: [['role' => 'stand', 'name' => 'eth0', 'up' => true, 'addresses' => ['172.20.0.2/16']]]);
         $this->actingAs(User::factory()->create());
-        Livewire::test(StationSetupWizard::class)->call('go', 2)->assertSee('No uplink reported');
+        Livewire::test(StationSetupWizard::class)->assertSee('No uplink reported')
+            ->call('go', 2)->assertSee('No uplink reported');
         $this->assertStringContainsString('uplink', implode(' ', app(StationWizardState::class)->read()['warnings']));
     }
 

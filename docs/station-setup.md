@@ -6,7 +6,7 @@
 
 Open **Settings → System → Open setup wizard**. A new, unconfigured station also offers **Set up station** on its dashboard. After **Complete setup**, the wizard card disappears from Settings for everyone. To review the setup later, sign in and open `/settings/setup`.
 
-![Station setup: current role and guided steps](assets/guides/station-setup.png)
+![Overview with the management uplink, station role, provisioning interface and active project](assets/guides/station-setup.png)
 
 *Actual UI with a disposable demonstration database; no hardware changed for the capture.*
 
@@ -46,7 +46,7 @@ Web and Linux/SSH accounts are separate. No default web password or public regis
 
 | Step | What to do |
 | --- | --- |
-| Overview | Check the existing role, switches and active project |
+| Overview | See how the station is connected, its role, the number of managed switches and the active project |
 | Management network | Save Wi-Fi or Ethernet/VLAN profiles; check connectivity and confirm temporary changes before their rollback timer expires |
 | Switch | Add and test SNMP access; an unmanaged switch can be skipped, without port mapping or PoE controls |
 | Access | Save your web account, optional station SSH changes and optional sensor accounts |
@@ -54,7 +54,7 @@ Web and Linux/SSH accounts are separate. No default web password or public regis
 | Stand role | Choose Primary, Secondary or Disabled; acknowledge an isolated network for Primary, then check and confirm the temporary role change |
 | Review | Refresh actual role, address, services and project readiness; resolve blockers and complete setup |
 
-On a phone, use the step selector above the summary to jump by name. **Continue to network** opens the first configuration step. **Show connections** on Management network and Stand role shows the management uplink, this station and the provisioning interface. A pending network change keeps its countdown, **Confirm network** and **Restore previous** in view.
+Overview opens with a diagram of the management uplink, this station and the provisioning interface. Choose **Continue to network** to start configuring the station. On **Management network** and **Stand role**, expand **Show connections** to see the same diagram. On a phone, use the step selector above the summary to jump by name. A pending network change keeps its countdown, **Confirm network** and **Restore previous** in view.
 
 ![Management Wi-Fi on wlan1 and the provisioning stand on eth0 in the expanded connection diagram](assets/guides/station-setup-network.png)
 
