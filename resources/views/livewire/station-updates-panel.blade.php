@@ -177,7 +177,6 @@
                     @if ($available)
                         <div class="flex flex-wrap gap-2">
                             <x-confirms-password wire:then="begin('activate', 'bundled-modern')"><button type="button" class="cmp-btn cmp-btn-secondary" :disabled="blocked()">Use bundled Utility OS</button></x-confirms-password>
-                            <x-confirms-password wire:then="begin('activate', 'legacy')"><button type="button" class="cmp-btn cmp-btn-secondary" :disabled="blocked()">Use legacy Utility OS</button></x-confirms-password>
                         </div>
                     @endif
                 </div>

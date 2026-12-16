@@ -6,14 +6,15 @@ use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use RuntimeException;
 
-/* The utility OS modules boot to be provisioned (2.7.0). The package ships two in the application directory, each with a
-   MANIFEST (tools/utility-os/manifest.sh): scriptexecute64/ (ours, buildroot, docs/utility-os.md) and scriptexecute/ (the
-   legacy one from raspberrypi/scriptexecutor). The link etc/boot picks the one modules get: dnsmasq's tftp-root and
-   rpiboot -d (the usb/ ramdisk beneath it) follow it on every file, so a switch replaces the link and takes effect at once. */
+/** Verified 64-bit boot trees. Ethernet and USB both follow etc/boot. */
 class UtilityOs
 {
-    /** the directories an OS of the package lives in, in the order the page lists them */
-    const DIRS = ['scriptexecute64', 'scriptexecute'];
+    const DIRS = ['scriptexecute64'];
+    const REQUIRED = [
+        'kernel8.img', 'cmdline.txt', 'config.txt', 'scriptexecute.img', 'start4.elf', 'fixup4.dat',
+        'bcm2711-rpi-cm4.dtb', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb', 'overlays/dwc2.dtbo',
+        'overlays/spi-gpio40-45.dtbo', 'usb/boot.img', 'usb/config.txt', 'usb/bootfiles.bin',
+    ];
     const MANAGED = '/var/lib/cmprovision-utility-os/releases';
 
     /** How long a verified directory is taken as it was while no file of it changes size, time or inode. Hashing the files
@@ -47,13 +48,13 @@ class UtilityOs
     public function selector(): ?string
     {
         return match ($current = $this->current()) {
-            'scriptexecute' => 'legacy', 'scriptexecute64' => 'bundled-modern', default => $current,
+            'scriptexecute64' => 'bundled-modern', default => $current,
         };
     }
 
     public function select(string $selector): void
     {
-        $dir = match ($selector) { 'legacy' => 'scriptexecute', 'bundled-modern' => 'scriptexecute64', default => $selector };
+        $dir = match ($selector) { 'bundled-modern' => 'scriptexecute64', default => $selector };
         $this->switchTo($dir);
     }
 
@@ -89,10 +90,13 @@ class UtilityOs
                     return null;
                 $values['files'][$m[3]] = ['sha256' => $m[1], 'size' => (int) $m[2]];
             }
-            elseif (!in_array($key, ['dir', 'files'], true))
+            elseif (array_key_exists($key, $values))
+                return null;
+            else
                 $values[$key] = $value;
         }
-        if (!preg_match('/^[0-9A-Za-z.-]{1,32}$/D', $values['version'] ?? '') || !$values['files'])
+        if (!preg_match('/^[0-9A-Za-z.-]{1,32}$/D', $values['version'] ?? '') || ($values['bits'] ?? '') !== '64'
+            || array_diff(self::REQUIRED, array_keys($values['files'])))
             return null;
         return $this->filesMatch($dir, $values['files'], $fresh) ? $values : null;
     }
@@ -216,7 +220,7 @@ class UtilityOs
         return $this->tftpRoot() === $this->link();
     }
 
-    /** "2026.10 (64-bit)", "legacy (32-bit)": an OS in one line */
+    /** Display the version and architecture in one line. */
     public static function label(?array $system): string
     {
         if (!$system)

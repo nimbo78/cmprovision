@@ -1,8 +1,8 @@
 {{-- Settings → Utility OS (2.7.0): the OSes of the package, the one modules get, the switch --}}
 <x-settings-card title="Utility OS" id="utility-os" description="The system a module boots from the network or over USB to be provisioned.">
     <x-slot name="help">
-        The package has two: ours, built from current versions (64-bit), and the legacy one from 2022 (32-bit). A switch
-        takes effect for the next file a module asks for.
+        USB and Ethernet use the same verified 64-bit system. Choose the bundled version or a signed
+        release installed on this station. Switch versions only while the stand is idle.
     </x-slot>
     @if ($updatesAvailable)
         <p class="text-sm mb-4">Activate a version with the confirmed idle-only workflow in <a class="text-link hover:underline" href="{{ route('settings', ['tab' => 'updates']) }}">Settings → Updates</a>.</p>

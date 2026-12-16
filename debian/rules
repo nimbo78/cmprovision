@@ -94,5 +94,6 @@ override_dh_fixperms:
 	dh_fixperms
 	chmod 755 $(WEB_CONTENT)artisan
 	chmod 440 debian/cmprovision4/etc/sudoers.d/025_cmprovision-usb-prep
+	chmod 440 debian/cmprovision4/etc/sudoers.d/027_cmprovision-services
 	for d in $(WRITABLE); do chown -R www-data:www-data $(WEB_CONTENT)$$d; done
 	chown www-data:www-data $(WEB_CONTENT)database

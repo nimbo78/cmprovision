@@ -2,23 +2,18 @@
 
 # Utility OS
 
-The target module boots into a minimal micro-OS loaded either over the network (TFTP via dnsmasq) or over USB (`rpiboot`). Starting with 2.7.0, two options are packaged:
+From 2.31.0 the station serves a 64-bit Utility OS over both Ethernet (TFTP) and USB (`rpiboot`). This temporary OS runs in RAM. The project still chooses the image written to eMMC independently.
 
-| Directory | Description |
-|---|---|
-| `scriptexecute64/` | Primary modern OS: Buildroot LTS, 64-bit Raspberry Pi kernel, modern BusyBox, curl, e2fsprogs, flashrom. Built from `utility-os/` |
-| `scriptexecute/` | Legacy OS: prebuilt 32-bit binaries from raspberrypi/scriptexecutor (2022). Scheduled for removal in a future release |
+The package includes `scriptexecute64/`, built from `utility-os/` with Buildroot. The same link, `/var/lib/cmprovision/etc/boot`, selects the network files and the USB ramdisk in `usb/`. See **Settings → Provisioning → Utility OS** for the selected version. To change it on an idle station, use **Settings → Updates → Utility OS**.
 
-The active operating system is controlled by the symlink `/var/lib/cmprovision/etc/boot` pointing to either `../scriptexecute` or `../scriptexecute64`: both dnsmasq `tftp-root` and `rpiboot -d /var/lib/cmprovision/etc/boot/usb` follow this link. The toggle is available in Settings → Utility OS. It updates the symlink immediately without requiring service restarts and logs operator actions in the Laravel audit log. Switch the OS only when no modules are actively booting: a module fetching files during the switch could download mismatched components.
+Installation and restore run `tools/boot-link` as `www-data`. A valid managed release stays selected on upgrade. An old 32-bit selection, a missing link or a damaged managed release triggers verification of the bundled 64-bit version. The link changes only after successful verification. If the bundle also fails verification, repair the package before booting boards.
 
-Manual switch from the CLI:
+On an idle station with no web access, select the verified bundle with
 
-    sudo -u www-data ln -sfn ../scriptexecute /var/lib/cmprovision/etc/boot      # legacy 32-bit
-    sudo -u www-data ln -sfn ../scriptexecute64 /var/lib/cmprovision/etc/boot    # modern 64-bit
+    cd /var/lib/cmprovision
+    sudo -u www-data php artisan updates:utility --activate=bundled-modern
 
-The symlink is created and validated by `tools/boot-link` (`/usr/lib/cmprovision/boot-link`), called by `postinst`, `prerm` (when rolling back below 2.7), and `cmprovision-restore`, always as `www-data`. Rolling back below 2.7 automatically reverts the boot link to the legacy OS.
-
-Both directories include `bootfiles.bin` from usbboot. Starting with usbboot 20261002, `rpiboot` does not embed `bootcode4.bin` internally; since September 28, 2026, usbboot encapsulates it inside `bootfiles.bin` (`2711/bootcode4.bin` alongside required helpers). When `rpiboot` locates `bootfiles.bin` inside its `-d` directory, it extracts the second-stage bootloader directly from it and serves remaining files from the directory.
+The USB directory includes `bootfiles.bin` from usbboot. Starting with usbboot 20261002, `rpiboot` does not embed `bootcode4.bin` internally; since September 28, 2026, usbboot encapsulates it inside `bootfiles.bin` (`2711/bootcode4.bin` alongside required helpers). When `rpiboot` locates `bootfiles.bin` inside its `-d` directory, it extracts the second-stage bootloader directly from it and serves remaining files from the directory.
 
 For USB booting, each variant contains a dedicated `usb/` subdirectory: its `config.txt` sets `boot_ramdisk=1`, and `boot.img` contains a FAT32 filesystem packaging the exact same kernel, initramfs, DTB, overlays, and configuration used for network booting. On test stands, streaming individual files over USB stalled after `start4.elf` and `fixup4.dat`; a consolidated `boot.img` resolved boot reliability. This approach is [recommended by Raspberry Pi for CM4](https://github.com/raspberrypi/usbboot#booting-linux). Network boot files remain in the root of the OS directory. The `tools/utility-os/usb_image.py` script builds the USB image without root privileges or loop mounts; `--check` extracts its contents and verifies parity with source files. Both network and USB files are validated by `MANIFEST`, ensuring corrupted USB images prevent the OS from being selected.
 
@@ -34,7 +29,7 @@ The temporary micro-OS boots via network or USB, and its local console provides 
 
 ## Architecture
 
-- `utility-os/` — BR2_EXTERNAL tree `CMPROVISION`: `configs/cmprovision_defconfig`, `board/cmprovision/` (kernel and BusyBox config fragments, init `S99scriptexec`, `post-build.sh`, `post-image.sh`, `config.txt` and `cmdline.txt` templates), `package/` (firmware bootloaders, `raspberrypi/utils`, `bootfiles.bin`), `legacy-commands.txt`.
+- `utility-os/` — BR2_EXTERNAL tree `CMPROVISION`: `configs/cmprovision_defconfig`, `board/cmprovision/` (kernel and BusyBox config fragments, init `S99scriptexec`, `post-build.sh`, `post-image.sh`, `config.txt` and `cmdline.txt` templates), `package/` (firmware bootloaders, `raspberrypi/utils`, `bootfiles.bin`), `required-commands.txt`.
 - `utility-os/versions.env` — Single source of truth for component versions and SHA-256 hashes.
 - XZ images are decompressed with `xz-utils`: it emits explicit format error messages where BusyBox xz can fail silently. BusyBox includes awk mathematical extensions, and util-linux provides `ipcmk` to retain legacy utility compatibility.
 - lldpd (since 2026.10.2): Target module advertises its identity to managed switches over LLDP. Buildroot `S60lldpd` launches the daemon on `eth0` (`/etc/default/lldpd`, `-I eth0`), `S61lldpname` assigns hostname `cm-<eth0 MAC without colons>` and system description `cmprovision utility OS <version> (Linux <kernel> <arch>)`, setting `lldp status tx-only`: the OS strictly transmits and ignores neighbor frames. Only the core LLDP protocol is built (CDP, FDP, EDP, SONMP, LLDP-MED, DOT1, DOT3, and custom TLVs are disabled). Script execution runs in the background; failures preserve fallback hostnames without blocking boot. The Ports web view identifies this OS on switch ports (`StandMap::utilityOs()`): a module booted into the utility OS but waiting for script execution is clearly marked as "Stand utility OS running, script not requested" rather than an unknown device. Automated tests: `UtilityOsLldpTest`; QEMU smoke test: `lldp` stage in `tools/utility-os/smoke/check.sh`.
@@ -64,10 +59,10 @@ When build inputs change, the working output directory is rebuilt from scratch: 
     sh tools/utility-os/test.sh
 
 - Kernel: required configuration options are compiled in;
-- Composition: all utilities listed in `legacy-commands.txt` are present, loadable kernel modules are absent, network login services are removed;
+- Composition: all utilities listed in `required-commands.txt` are present, loadable kernel modules are absent, network login services are removed;
 - QEMU (`qemu-system-aarch64 -M virt`) boots the exact `kernel8.img` and `scriptexecute.img`, init queries a mock server following an initial 502 response, returning startup parameters, utility versions, and CLI messages;
 - Size constraints and `MANIFEST` validation;
-- USB images for both operating systems: kernel, initramfs, and settings inside FAT match the corresponding standalone files.
+- The USB ramdisk contains the same kernel, initramfs and configuration as the selected network boot tree.
 
 CLI messages are recorded in `tests/fixtures/utility-os/messages.txt`. PHPUnit (`UtilityOsMessagesTest`) validates them against regex patterns used by the server to explain failures. Pi-specific hardware features (LEDs, SPI/flashrom, `vcgencmd`, hardware jumpers, eMMC) are validated on real hardware.
 
@@ -104,9 +99,9 @@ The `build.sh` script enriches standard licensing output with `tools/utility-os/
 
 ## Troubleshooting
 
-- Target module fails to boot with modern OS: Settings → Utility OS → select legacy OS, reboot module. Inspect the target console (display, tty1) and server logs to determine which step halted.
+- If the module fails to boot, inspect tty1 and the station logs. Select the verified bundle on the idle station and power-cycle the module.
 - Settings warns dnsmasq is not following symlink: verify `etc/dnsmasq.conf` contains `tftp-root=/var/lib/cmprovision/etc/boot`, then run `systemctl restart cmprovision-dnsmasq`.
-- USB booting does not start: verify `bootfiles.bin` is present in the directory targeted by `etc/boot`. Without it, `rpiboot` aborts with "Failed to open second stage bootloader" (systemd restarts it automatically).
+- USB booting does not start: verify `bootfiles.bin` is present in the `etc/boot/usb/`. Without it, `rpiboot` aborts with "Failed to open second stage bootloader" (systemd restarts it automatically).
 - Build fails on checksum mismatch: verify download connection and upstream release. Altered files on existing tags require manual investigation; `update.sh` recalculates hashes when bumping versions, never to mask modified upstream artifacts.
 - QEMU test fails before script execution: inspect module console output in `$UOS_WORK/qemu.log` and mock server capture in `$UOS_WORK/smoke/`.
 

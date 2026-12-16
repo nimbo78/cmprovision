@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check the built utility OS (2.7.0, docs/utility-os.md), after tools/utility-os/build.sh with the same UOS_WORK:
 #   kernel    every option the OS needs is built in (=y); modules stay on (no =m of the defconfig built in)
-#   contents  every command of utility-os/legacy-commands.txt and pinctrl, no kernel module, no network login service
+#   contents  every command of utility-os/required-commands.txt and pinctrl, no kernel module, no network login service
 #   qemu      qemu-system-aarch64 -M virt boots the same kernel8.img and scriptexecute.img; the init gets its script from
 #             smoke/server.py after a 502, and the script sends back the start parameters, the versions of the tools and
 #             their messages (smoke/verify.py writes tests/fixtures/utility-os/messages.txt)
@@ -45,7 +45,9 @@ fi
 TARGET=$OUT/target
 set -f
 missing=
-for cmd in $(grep -v '^#' "$REPO/utility-os/legacy-commands.txt") pinctrl; do
+required=$(grep -v '^#' "$REPO/utility-os/required-commands.txt")
+[ -n "$required" ] || fail "contents: required command inventory is missing or empty"
+for cmd in $required pinctrl; do
     found=
     for d in bin sbin usr/bin usr/sbin; do
         if [ -e "$TARGET/$d/$cmd" ] || [ -L "$TARGET/$d/$cmd" ]; then found=1; fi
@@ -53,11 +55,11 @@ for cmd in $(grep -v '^#' "$REPO/utility-os/legacy-commands.txt") pinctrl; do
     [ -n "$found" ] || missing="$missing $cmd"
 done
 set +f
-if [ -z "$missing" ]; then ok "contents: every command of the legacy OS"; else fail "contents: missing:$missing"; fi
+if [ -z "$missing" ]; then ok "contents: required provisioning commands"; else fail "contents: missing:$missing"; fi
 if [ -d "$TARGET/lib/modules" ]; then fail "contents: kernel modules in the image"; else ok "contents: no kernel modules"; fi
 SCRIPTS=$(ls "$TARGET/etc/init.d" | tr '\n' ' ')
 case " $SCRIPTS " in
-    *telnet*|*ssh*|*dropbear*|*httpd*|*ftpd*|*inetd*|*crond*) fail "contents: a service the legacy OS did not start: $SCRIPTS" ;;
+    *telnet*|*ssh*|*dropbear*|*httpd*|*ftpd*|*inetd*|*crond*) fail "contents: unexpected network or scheduler service: $SCRIPTS" ;;
     *" S99scriptexec "*) ok "contents: init scripts $SCRIPTS" ;;
     *) fail "contents: no S99scriptexec among $SCRIPTS" ;;
 esac
@@ -105,13 +107,11 @@ present=$(cd "$TFTP" && find . -type f ! -name MANIFEST | sed 's#^\./##' | LC_AL
 if [ "$listed" = "$present" ]; then ok "manifest: lists exactly the files"; else fail "manifest: differs from the files"; fi
 
 # --- USB uses the same OS without changing its network boot files.
-for directory in scriptexecute64 scriptexecute; do
-    if PATH="$OUT/host/bin:$OUT/host/sbin:$PATH" python3 "$REPO/tools/utility-os/usb_image.py" --check "$REPO/$directory"; then
-        ok "USB: $directory ramdisk matches its kernel, initramfs and boot configuration"
-    else
-        fail "USB: $directory ramdisk differs from the utility OS"
-    fi
-done
+if PATH="$OUT/host/bin:$OUT/host/sbin:$PATH" python3 "$REPO/tools/utility-os/usb_image.py" --check "$TFTP"; then
+    ok "USB: 64-bit ramdisk matches its kernel, initramfs and boot configuration"
+else
+    fail "USB: 64-bit ramdisk differs from the utility OS"
+fi
 
 if ! python3 -m unittest discover -s "$REPO/tests/transport" -v; then
     fail "enrolled transport: standalone client checks"

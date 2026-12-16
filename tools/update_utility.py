@@ -55,8 +55,9 @@ def verify_tree(base, value=None, owner=0):
             if key in values: raise UpdateError('Duplicate Utility OS inventory metadata.')
             values[key] = content
     if not REQUIRED <= set(files) or len(files) > MAX_FILES: raise UpdateError('Required Ethernet/USB boot files are missing.')
+    if values.get('bits') != '64': raise UpdateError('Only 64-bit Utility OS trees are supported.')
     if value:
-        if (values.get('version') != value['version'] or values.get('bits') != '64'
+        if (values.get('version') != value['version']
                 or not re.search(r'(?:^|[ (])'+re.escape(value['utility']['kernel'])+r'(?:$|[ )])', values.get('kernel', ''))):
             raise UpdateError('Utility OS inventory does not match the signed release.')
     actual, total = set(), 0

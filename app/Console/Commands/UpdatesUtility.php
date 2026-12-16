@@ -21,9 +21,11 @@ class UpdatesUtility extends Command
                 $process->setTimeout(120);
                 $process->mustRun();
             }
-            $dir = match ($selector) { 'legacy' => 'scriptexecute', 'bundled-modern' => 'scriptexecute64', default => $selector };
-            if ($utility->manifest($dir, true) === null) throw new \InvalidArgumentException('Utility OS files failed verification.');
-            if ($this->option('activate') !== null) $utility->select($selector);
+            if ($this->option('activate') !== null) {
+                $utility->select($selector); // switchTo verifies every file before replacing the link.
+            } elseif ($utility->manifest($selector === 'bundled-modern' ? 'scriptexecute64' : $selector, true) === null) {
+                throw new \InvalidArgumentException('Utility OS files failed verification.');
+            }
             $this->line(json_encode(['ok' => true, 'current' => $utility->selector()]));
             return self::SUCCESS;
         } catch (\Throwable $error) { $this->line('{"ok":false}'); return self::FAILURE; }

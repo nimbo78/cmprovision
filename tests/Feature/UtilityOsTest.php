@@ -18,25 +18,22 @@ class UtilityOsTest extends TestCase
         $this->makeTree();
     }
 
-    public function test_both_systems_with_what_their_manifests_say()
+    public function test_only_the_64_bit_system_is_available_even_with_legacy_files_present()
     {
         $systems = app(UtilityOs::class)->systems();
 
-        $this->assertSame(['scriptexecute64', 'scriptexecute'], array_keys($systems), 'ours first');
+        $this->assertSame(['scriptexecute64'], array_keys($systems));
         $this->assertSame('2026.10', $systems['scriptexecute64']['version']);
         $this->assertSame('64', $systems['scriptexecute64']['bits']);
-        $this->assertSame('Linux 5.4', $systems['scriptexecute']['kernel']);
-        $this->assertSame(['sha256' => hash('sha256', 'kernel of scriptexecute'), 'size' => 23],
-            $systems['scriptexecute']['files']['kernel8.img']);
         $this->assertSame('2026.10 (64-bit)', UtilityOs::label($systems['scriptexecute64']));
-        $this->assertSame('legacy (32-bit)', UtilityOs::label($systems['scriptexecute']));
+        $this->assertSame('bundled-modern', app(UtilityOs::class)->selector());
         $this->assertSame('none', UtilityOs::label(null));
     }
 
     public function test_the_current_one_is_where_the_link_points()
     {
         $os = app(UtilityOs::class);
-        $this->assertSame('scriptexecute', $os->current());
+        $this->assertSame('scriptexecute64', $os->current());
 
         unlink($this->tree.'/etc/boot');
         $this->assertNull($os->current(), 'no link');
@@ -59,7 +56,7 @@ class UtilityOsTest extends TestCase
     public function test_only_an_os_of_the_package_can_be_served()
     {
         $os = app(UtilityOs::class);
-        foreach (['../../etc', '/etc', 'storage', ''] as $dir)
+        foreach (['../../etc', '/etc', 'storage', 'legacy', 'scriptexecute', ''] as $dir)
         {
             try
             {
@@ -68,7 +65,7 @@ class UtilityOsTest extends TestCase
             }
             catch (\InvalidArgumentException $e)
             {
-                $this->assertSame('../scriptexecute', readlink($this->tree.'/etc/boot'), "'$dir' left the link alone");
+                $this->assertSame('../scriptexecute64', readlink($this->tree.'/etc/boot'), "'$dir' left the link alone");
             }
         }
     }
@@ -79,7 +76,7 @@ class UtilityOsTest extends TestCase
         file_put_contents($this->tree.'/scriptexecute64/MANIFEST', "# cut short\nbits=64\n");
         $os = app(UtilityOs::class);
 
-        $this->assertSame(['scriptexecute'], array_keys($os->systems()));
+        $this->assertSame([], array_keys($os->systems()));
         $this->expectException(\InvalidArgumentException::class);
         $os->switchTo('scriptexecute64');
     }
@@ -151,7 +148,7 @@ class UtilityOsTest extends TestCase
 
     public static function brokenSystems(): array
     {
-        return array_map(fn ($case) => [$case], ['missing-file', 'wrong-size', 'wrong-hash', 'empty-version',
+        return array_map(fn ($case) => [$case], ['wrong-arch', 'missing-usb', 'missing-file', 'wrong-size', 'wrong-hash', 'empty-version',
             'duplicate-file', 'malformed-file', 'traversal', 'unlisted-file', 'outside-symlink', 'null-path']);
     }
 
@@ -163,6 +160,11 @@ class UtilityOsTest extends TestCase
         $fileLine = 'file='.hash('sha256', 'kernel of scriptexecute64').' 25 kernel8.img';
         switch ($case)
         {
+            case 'wrong-arch': $manifest = str_replace('bits=64', 'bits=32', $manifest); break;
+            case 'missing-usb':
+                unlink($dir.'/usb/boot.img');
+                $manifest = preg_replace('#^file=.* usb/boot.img\n#m', '', $manifest);
+                break;
             case 'missing-file': unlink($dir.'/kernel8.img'); break;
             case 'wrong-size': file_put_contents($dir.'/kernel8.img', 'short'); break;
             case 'wrong-hash': file_put_contents($dir.'/kernel8.img', 'KERNEL OF SCRIPTEXECUTE64'); break;

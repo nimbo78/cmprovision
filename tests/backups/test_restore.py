@@ -573,6 +573,18 @@ class RestoreTest(unittest.TestCase):
         self.assertTrue(preview['requires_snapshot_software_opt_in'])
         self.assertIsNone(store.configuration()['pending'])
 
+    def test_old_32_bit_backup_uses_installed_bundle_without_copying_the_retired_files(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from backup_store import BackupStore
+        from backup_restore_system import LinuxRestoreSystem
+        system = LinuxRestoreSystem(BackupStore(self.root/'state', self.root/'run', owner=os.getuid()), root=self.root)
+        system.platform.activate_utility = Mock()
+        archive = SimpleNamespace(manifest={'utility_selector': 'legacy', 'software': [{'component': 'utility-os'}]})
+        system._restore_utility(archive, {'evidence': {}}, self.root/'stage')
+        system.platform.activate_utility.assert_called_once_with('bundled-modern')
+        self.assertFalse((system.app/'scriptexecute').exists())
+
     def test_utility_replacement_is_exact_for_unsigned_managed_and_bundled_recovery(self):
         import hashlib
         from types import SimpleNamespace

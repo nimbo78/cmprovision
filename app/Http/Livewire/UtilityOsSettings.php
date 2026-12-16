@@ -7,8 +7,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Livewire\Component;
 
-/* Settings page section (2.7.0): the utility OSes of the package and the one modules get. Serving the other one replaces
-   the link etc/boot, which dnsmasq and rpiboot follow (App\Services\UtilityOs) */
+/** The bundled and managed boot trees available to new modules. */
 class UtilityOsSettings extends Component
 {
     public $notice = null, $noticeIsError = false;

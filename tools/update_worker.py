@@ -410,6 +410,8 @@ class Worker:
             self.system.health(previous_operation['previous'], services)
         else:
             selector = previous_operation['previous']['utility_selector']
+            # Utility-only rollback can refer to an activation before the 64-bit cutover.
+            if selector == 'legacy': selector = 'bundled-modern'
             self.system.validate_utility(selector)
             self.system.activate_utility(selector)
             self.system.utility_health(selector)

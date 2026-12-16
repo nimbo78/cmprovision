@@ -122,10 +122,7 @@ For carrier-board and boot-mode setup, see Raspberry Pi's [Using the Compute Mod
 
 ## Utility OS
 
-Modules are provisioned from a small OS they boot over the network or over USB. Since 2.7.0 the package ships two: ours
-(`scriptexecute64/`, built with buildroot from current versions, 64-bit) and the legacy one (`scriptexecute/`, 2022,
-32-bit). Settings → Utility OS picks the one modules get; switching back is the same button. How the OS is built and
-updated: [docs/utility-os.md](docs/utility-os.md).
+From 2.31.0, USB and Ethernet boot the same verified 64-bit [Utility OS](docs/utility-os.md). The package ships a Buildroot image in `scriptexecute64/`. An upgrade keeps a valid managed release selected. The project controls which image is written to eMMC.
 
 USB boot can start a CM4 whose installed system or boot order prevents network boot;
 Ethernet still carries the script and image. A local shell on **tty2**, reached with a

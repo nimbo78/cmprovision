@@ -1,5 +1,5 @@
-# The commands of the legacy utility OS (scriptexecute/scriptexecute.img), made by tools/utility-os/legacy_commands.py:
-# the new OS has every one of them (tools/utility-os/test.sh). Left out, with the reason:
+# Required shell commands for provisioning scripts. tools/utility-os/test.sh checks the 64-bit build.
+# Exclusions from the original command inventory and their rationale:
 #   containers_check_frame_int containers_datagram_receiver containers_datagram_sender containers_dump_pktfile containers_rtp_decoder containers_stream_client containers_stream_server containers_test containers_test_bits containers_test_uri containers_uri_pipe mmal_vc_diag raspistill raspivid raspividyuv raspiyuv tvservice vcfiled vchiq_test vcsmem: camera, multimedia and VideoCore test tools of rpi-userland, which no provisioning script uses
 #   dtoverlay-post dtoverlay-pre: hooks of rpi-userland's dtoverlay; the dtoverlay of raspberrypi/utils does not call them
 #   dlist_test get_device get_driver get_module: test programs of sysfsutils 2.1.0; sysfsutils 2.1.1 (libsysfs of buildroot 2025.02) installs only systool

@@ -1,7 +1,7 @@
 #!/bin/sh
 # cmprovision utility OS (utility-os/, docs/utility-os.md): fill the module's facts into the script address of the kernel
-# command line, get the provisioning script from the server and run it. The parameters and their formats are the legacy
-# OS's (etc/init.d/S99scriptexec of scriptexecute/scriptexecute.img): the server knows a module by its serial number.
+# command line, get the provisioning script from the server and run it. Keep the existing parameter formats:
+# the server identifies each module by its serial number.
 # No set -e: a fact that cannot be read leaves its value empty, it does not stop the module.
 # UOS_PROC, UOS_SYS and UOS_TMP move /proc, /sys and /tmp (tests/Feature/UtilityOsInitTest.php).
 

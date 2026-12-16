@@ -9,8 +9,6 @@ use PHPUnit\Framework\TestCase;
     and each directory carries usbboot's bootfiles.bin, which rpiboot (20261002 and later) takes the CM4's second stage from */
 class UtilityOsFilesTest extends TestCase
 {
-    const BOOTFILES_SHA256 = '177cf37ad7f4a1ff2de44ae18b14d67d02cd32c6c44042f3f845278c58e46e89';
-
     protected static function root(): string
     {
         return dirname(__DIR__, 2);
@@ -18,7 +16,7 @@ class UtilityOsFilesTest extends TestCase
 
     public static function dirs(): array
     {
-        return [['scriptexecute'], ['scriptexecute64']];
+        return [['scriptexecute64']];
     }
 
     /** the file= lines of a MANIFEST: path => [sha256, size] */
@@ -79,19 +77,6 @@ class UtilityOsFilesTest extends TestCase
         $this->assertContains('2711/bootcode4.bin', self::tarNames(self::root()."/$dir/bootfiles.bin"), 'the CM4\'s second stage is in it');
     }
 
-    public function test_the_legacy_directory_has_bootfiles_bin_of_the_pinned_usbboot()
-    {
-        // usbboot tag 20261002-115811; ours follows UOS_BOOTFILES_SHA256 of versions.env (update.sh moves it)
-        $this->assertSame(self::BOOTFILES_SHA256, hash_file('sha256', self::root().'/scriptexecute/bootfiles.bin'));
-    }
-
-    public function test_the_legacy_manifest_says_what_it_is()
-    {
-        $manifest = file_get_contents(self::root().'/scriptexecute/MANIFEST');
-        foreach (["version=legacy\n", "bits=32\n", "kernel=Linux 5.4\n", "built=2022-11\n"] as $line)
-            $this->assertStringContainsString($line, $manifest);
-    }
-
     public function test_manifest_sh_lists_every_file_sorted_with_its_hash_and_size()
     {
         if (!is_executable('/bin/sh') || trim((string) shell_exec('command -v sha256sum 2>/dev/null')) === '')
@@ -115,6 +100,15 @@ class UtilityOsFilesTest extends TestCase
         {
             exec('rm -rf '.escapeshellarg($dir));
         }
+    }
+
+    public function test_the_retired_boot_tree_is_absent_and_the_command_inventory_is_present(): void
+    {
+        $this->assertDirectoryDoesNotExist(self::root().'/scriptexecute');
+        $this->assertFileExists(self::root().'/resources/views/scriptexecute/write.blade.php');
+        $commands = file(self::root().'/utility-os/required-commands.txt', FILE_IGNORE_NEW_LINES);
+        foreach (['sh', 'dd', 'sha256sum'] as $required)
+            $this->assertContains($required, $commands);
     }
 
     public function test_ours_says_the_versions_it_was_built_from()

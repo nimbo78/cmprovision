@@ -228,6 +228,16 @@ body { background: var(--page); color: var(--text); }
     .cmp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
     .cmp-row:last-child { border-bottom: 0; }
     .cmp-row-name { flex: 1 1 8rem; min-width: 8rem; }
+    .cmp-service { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 9rem; }
+    .cmp-service > .cmp-chip { justify-self: start; }
+    .cmp-service-name { overflow-wrap: anywhere; }
+    .cmp-service-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .cmp-service-actions .cmp-btn { min-width: 3.75rem; min-height: 30px; white-space: nowrap; }
+    @media (max-width: 640px) {
+        .cmp-service { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+        .cmp-service-actions { grid-column: 1 / -1; }
+        .cmp-service-actions .cmp-btn { min-height: 38px; min-width: 5rem; }
+    }
     .cmp-section-body > .cmp-section-part + .cmp-section-part { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
     .cmp-help { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
     .cmp-help button { font-size: 13px; color: var(--link); }

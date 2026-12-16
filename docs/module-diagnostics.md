@@ -114,10 +114,10 @@ For a new board shown as **Unrecognized / UNR** on Ports, use the
 [discovery troubleshooting guide](unrecognized-devices.md) before changing its boot setup.
 
 The target must boot Linux. Ethernet delivery works with either network or
-[USB boot](usb-provisioning.md); USB report delivery additionally needs utility OS
-**2026.10.1** and a USB data connection in Device mode. The legacy utility OS and
-older already-running scripts/images do not gain the USB agent from a server-only
-upgrade. Missing telemetry alone is not evidence of failed hardware.
+[USB boot](usb-provisioning.md). USB report delivery also requires Utility OS
+**2026.10.1** or later and a USB data connection in Device mode. After a station
+upgrade, reboot the module into the updated Utility OS to load the new USB agent.
+Missing telemetry alone is not evidence of failed hardware.
 
 A target stuck before Linux or USB enumeration cannot send its own report. Inspect
 rpiboot/USB events on the provisioner and, where available, HDMI or hardware UART.

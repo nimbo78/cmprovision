@@ -96,7 +96,9 @@ The first-boot verification service (`resources/views/scriptexecute/firstboot.bl
 | Automated tests | `tests/Feature/ModuleLedsTest.php`, `FirstBootServiceTest.php`, `LedDocsTest.php` (diagrams) |
 | Documentation diagrams | `docs/leds/build_diagrams.py` |
 
-The helper is a static 32-bit ARM binary: the utility OS is 32-bit, while the 64-bit kernel of installed systems runs it under arm32 compatibility mode. Precompiled in repository. Recompilation:
+The repository includes a prebuilt, statically linked 32-bit ARM helper. The 64-bit Utility OS kernel runs it through `CONFIG_COMPAT`. On the installed OS, the script falls back to kernel LED triggers if the helper cannot run.
+
+To rebuild the helper, run the following command from the repository root.
 
 ```sh
 sh tools/ledpattern/build.sh    # requires gcc-arm-linux-gnueabihf

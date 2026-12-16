@@ -11,9 +11,9 @@
  *   ledpattern identify   ACT and PWR alternate sharply every 0.15 s
  *   ledpattern check      exit status 0 when both LEDs can be written
  *
- * Built static for the 32-bit utility OS by build.sh; the module downloads it from the server
- * (public/tools/ledpattern), and the OS check copies it into the written system, whose 64-bit
- * kernel runs it in compat mode. Without it the script shows the same states with kernel triggers.
+ * The 64-bit Utility OS runs this static ARM32 helper via CONFIG_COMPAT. The module
+ * downloads public/tools/ledpattern and the OS check copies it into the installed system.
+ * Without it the script shows the same states with kernel triggers.
  */
 #include <fcntl.h>
 #include <math.h>

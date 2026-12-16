@@ -184,8 +184,8 @@ SH
     {
         // CM3 reached the server only over USB with IPv6 link-local addresses, which /scriptexecute no longer answers (2.5.1)
         $this->assertStringNotContainsString('dhcpcd', $this->file('debian/postinst'));
-        $this->assertStringNotContainsString('[pi3]', $this->file('scriptexecute/config.txt'));
-        $this->assertFileDoesNotExist(dirname(__DIR__, 2).'/scriptexecute/cmdline.txt.ipv6ll');
+        $this->assertStringNotContainsString('[pi3]', $this->file('scriptexecute64/config.txt'));
+        $this->assertFileDoesNotExist(dirname(__DIR__, 2).'/scriptexecute64/cmdline.txt.ipv6ll');
     }
 
     public function test_the_cold_spare_is_installed_as_networkmanager_and_systemd_want_it()
@@ -432,7 +432,8 @@ SH
 
     public function test_dnsmasq_and_rpiboot_follow_the_link_and_the_shipped_conffile_stays()
     {
-        $this->assertStringContainsString("scriptexecute var/lib/cmprovision\nscriptexecute64 var/lib/cmprovision\n", $this->file('debian/install'));
+        $this->assertStringContainsString("scriptexecute64 var/lib/cmprovision\n", $this->file('debian/install'));
+        $this->assertStringNotContainsString("scriptexecute var/lib/cmprovision", $this->file('debian/install'));
         // the application edits dnsmasq.conf (dhcp-host=): a changed shipped copy would stop an upgrade at dpkg's question,
         // so postinst moves tftp-root in the live file instead
         $this->assertStringContainsString("tftp-root=/var/lib/cmprovision/scriptexecute\n", $this->file('etc/dnsmasq.conf'));

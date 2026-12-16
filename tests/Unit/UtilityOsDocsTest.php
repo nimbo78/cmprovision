@@ -17,12 +17,12 @@ class UtilityOsDocsTest extends TestCase
     {
         $doc = $this->file('docs/utility-os.md');
         foreach (['tools/utility-os/build.sh', 'tools/utility-os/update.sh', 'tools/utility-os/test.sh', 'utility-os/versions.env',
-                  '.github/workflows/utility-os.yml', 'etc/boot', 'sudo -u www-data ln -sfn ../scriptexecute /var/lib/cmprovision/etc/boot',
-                  'legal-info', 'bootfiles.bin', 'MANIFEST', 'Settings → Utility OS'] as $needle)
+                  '.github/workflows/utility-os.yml', 'etc/boot', 'updates:utility --activate=bundled-modern',
+                  'legal-info', 'bootfiles.bin', 'MANIFEST', 'Settings → Updates → Utility OS'] as $needle)
             $this->assertStringContainsString($needle, $doc, $needle);
     }
 
-    public function test_claude_md_describes_both_systems()
+    public function test_claude_md_describes_the_utility_os()
     {
         $claude = $this->file('CLAUDE.md');
         $this->assertStringNotContainsString('исходников в репозитории нет', $claude);

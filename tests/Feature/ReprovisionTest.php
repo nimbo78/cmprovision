@@ -4,7 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Livewire\ReprovisionDialog;
 use App\Http\Livewire\Projects;
-use App\Models\{Cm,Cmlog,Image,Project,Script,Setting,User,ReprovisionOperation};
+use App\Models\{Cm,Cmlog,Image,Project,Script,Setting,User,ReprovisionOperation,UsbPrepBoard};
 use App\Services\{SensorAddress,ModuleOperationLock};
 use App\Services\Sensor\{Reprovision,SensorShell,Credentials,ReprovisionIntent,SavedAccounts};
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -50,6 +50,41 @@ class ReprovisionTest extends TestCase
     {
         return app(Reprovision::class)->wipe($op->id, $this->user->id, 'test-session', 'Test operator');
     }
+    private function addCompletedUsbBoard(): void
+    {
+        $id = (string) \Illuminate\Support\Str::uuid();
+        Setting::updateOrCreate(['key'=>'usb_prep_batch'], ['value'=>json_encode(['id'=>$id])]);
+        UsbPrepBoard::create(['batch_id'=>$id, 'project_id'=>$this->project->id, 'serial'=>$this->cm->serial,
+            'mac'=>$this->cm->mac, 'cid'=>$this->cm->cid, 'state'=>'done', 'attempt'=>1,
+            'image_sha'=>hash('sha256','test image'), 'origin'=>'https://stand.example.test', 'run'=>hash('sha256',$id)]);
+    }
+
+    public function test_open_usb_batch_blocks_only_its_member_before_the_reset(): void
+    {
+        $this->addCompletedUsbBoard();
+        $service = app(Reprovision::class);
+        $this->assertStringContainsString('Stop USB Prep', $service->blocker($this->cm) ?? '');
+        $other = clone $this->cm;
+        $other->serial = '0000000000000002';
+        $this->assertNull($service->blocker($other));
+        Setting::whereKey('usb_prep_batch')->delete();
+        $this->assertSame('waiting', $this->wipe($this->check())->state);
+    }
+
+    public function test_joining_a_usb_batch_after_access_check_prevents_the_wipe(): void
+    {
+        $op = $this->check();
+        $this->addCompletedUsbBoard();
+        $this->expectExceptionMessage('Stop USB Prep');
+        try {
+            $this->wipe($op);
+        } finally {
+            $this->assertSame(0, $this->shell->wipes());
+            $this->assertSame('checked', $op->fresh()->state);
+            $this->assertSame(8388608, $this->cm->fresh()->durable_bytes);
+        }
+    }
+
     public function test_key_wipe_is_idempotent_and_clears_resume_before_dispatch(): void
     {
         $op = $this->check(); $this->assertSame('checked', $op->state);

@@ -314,8 +314,8 @@ class LinuxBackupSystem:
 
     def _utility(self, context, catalogues):
         selector = context.get('utility_selector')
-        if selector in ('legacy', 'bundled-modern'):
-            boot = self.app/('scriptexecute' if selector == 'legacy' else 'scriptexecute64')
+        if selector == 'bundled-modern':
+            boot = self.app/'scriptexecute64'
             label = selector
             evidence = {'component': 'utility-os', 'selector': selector, 'provenance': 'local-snapshot'}
         elif type(selector) is str and re.fullmatch(r'managed:[0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?', selector):
@@ -333,8 +333,7 @@ class LinuxBackupSystem:
         target = os.readlink(link)
         actual = self.root/target.lstrip('/') if target.startswith('/') else link.parent/target
         if Path(os.path.normpath(actual)) != boot: raise UpdateError('The active boot link does not match the selected Utility OS.')
-        required = (REQUIRED-{'kernel8.img'}) | ({'kernel.img'} if selector == 'legacy' else {'kernel8.img'})
-        for name in required:
+        for name in REQUIRED:
             with safe_open(boot, name) as stream:
                 info = os.fstat(stream.fileno())
                 if info.st_uid != self.store.owner or info.st_mode & 0o022: raise UpdateError('Active Utility OS files are not protected.')
@@ -373,7 +372,7 @@ class LinuxBackupSystem:
                 entry, evidence = self._package(name, version, stage, catalogues)
                 entries.append(entry); software.append(evidence)
         utility, evidence = self._utility(context, catalogues)
-        if context['utility_selector'] in ('legacy', 'bundled-modern'):
+        if context['utility_selector'] == 'bundled-modern':
             evidence.update(provenance=software[0]['provenance'], covered_by='cmprovision4')
         entries.extend(utility); software.append(evidence)
         pending = self.store.configuration()['pending']

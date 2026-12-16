@@ -21,13 +21,11 @@ from update_utility import MAX_FILE, MAX_TOTAL, REQUIRED
 PINS = 'utility-os/versions.env'
 MESSAGES = 'tests/fixtures/utility-os/messages.txt'
 OS64 = 'scriptexecute64'
-LEGACY = 'scriptexecute'
 USB = {'usb/' + name for name in ('boot.img', 'bootfiles.bin', 'config.txt')}
 BOOT_FILES = {f'{OS64}/{name}' for name in REQUIRED | {'MANIFEST', 'bootfiles.bin'}}
-BOOT_FILES.update(f'{LEGACY}/{name}' for name in USB | {'MANIFEST'})
 ARTIFACT_FILES = BOOT_FILES | {MESSAGES}
 BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
-BUILD_INPUTS = ('utility-os', OS64, LEGACY, 'resources/shell', 'tools/utility-os', 'tools/usb-diagnostics.py',
+BUILD_INPUTS = ('utility-os', OS64, 'resources/shell', 'tools/utility-os', 'tools/usb-diagnostics.py',
                 'tools/secure_boot_image.py', 'tests/updates/test_secure_boot_image.py',
                 'tests/tools/test_usb_diagnostics*.py', 'tests/fixtures/utility-os', 'tools/update_manifest.py',
                 'tools/update_utility.py', 'image/ci/monthly_utility.py', 'image/ci/package_utility_tree.py',
@@ -96,29 +94,24 @@ def export_pins():
 
 
 def verify_inventory(pins, sizes, text):
-    for directory in (OS64, LEGACY):
-        manifest = directory + '/MANIFEST'
-        previous = git('show', 'HEAD:' + manifest).decode('ascii').splitlines()
-        supplied = text[manifest].decode('ascii').splitlines()
-        if directory == OS64:
-            built = [line for line in supplied if re.fullmatch(r'built=[0-9]{4}-[0-9]{2}-[0-9]{2}', line)]
-            if len(built) != 1:
-                raise ValueError('Missing Utility OS build date.')
-            date.fromisoformat(built[0].removeprefix('built='))
-            header = [previous[0], 'version=' + pins['UOS_VERSION'], 'bits=64',
-                      f"kernel=Linux {pins['UOS_LINUX_VERSION']} (raspberrypi/linux {pins['UOS_LINUX_TAG']})",
-                      built[0], 'buildroot=' + pins['UOS_BUILDROOT_VERSION'], 'firmware=' + pins['UOS_FIRMWARE_TAG'],
-                      'rpi_utils=' + pins['UOS_RPI_UTILS_COMMIT'], 'usbboot=' + pins['UOS_USBBOOT_TAG']]
-            rows = {}
-        else:
-            header = [line for line in previous if not line.startswith('file=')]
-            rows = {line.split(' ', 2)[2]: line for line in previous if line.startswith('file=')}
-        for path, (digest, size) in sizes.items():
-            if path.startswith(directory + '/') and path != manifest:
-                name = path.removeprefix(directory + '/')
-                rows[name] = f'file={digest} {size} {name}'
-        if supplied != header + [rows[name] for name in sorted(rows)]:
-            raise ValueError(f'{manifest} does not match the pins or the boot files.')
+    manifest = OS64 + '/MANIFEST'
+    previous = git('show', 'HEAD:' + manifest).decode('ascii').splitlines()
+    supplied = text[manifest].decode('ascii').splitlines()
+    built = [line for line in supplied if re.fullmatch(r'built=[0-9]{4}-[0-9]{2}-[0-9]{2}', line)]
+    if len(built) != 1:
+        raise ValueError('Missing Utility OS build date.')
+    date.fromisoformat(built[0].removeprefix('built='))
+    header = [previous[0], 'version=' + pins['UOS_VERSION'], 'bits=64',
+              f"kernel=Linux {pins['UOS_LINUX_VERSION']} (raspberrypi/linux {pins['UOS_LINUX_TAG']})",
+              built[0], 'buildroot=' + pins['UOS_BUILDROOT_VERSION'], 'firmware=' + pins['UOS_FIRMWARE_TAG'],
+              'rpi_utils=' + pins['UOS_RPI_UTILS_COMMIT'], 'usbboot=' + pins['UOS_USBBOOT_TAG']]
+    rows = {}
+    for path, (digest, size) in sizes.items():
+        if path.startswith(OS64 + '/') and path != manifest:
+            name = path.removeprefix(OS64 + '/')
+            rows[name] = f'file={digest} {size} {name}'
+    if supplied != header + [rows[name] for name in sorted(rows)]:
+        raise ValueError(f'{manifest} does not match the pins or the boot files.')
 
     for name, key in [('start4.elf', 'UOS_START4_SHA256'), ('fixup4.dat', 'UOS_FIXUP4_SHA256'),
                       ('bootfiles.bin', 'UOS_BOOTFILES_SHA256'), ('usb/bootfiles.bin', 'UOS_BOOTFILES_SHA256')]:
@@ -127,9 +120,8 @@ def verify_inventory(pins, sizes, text):
     board = 'HEAD:utility-os/board/cmprovision/'
     if (text[f'{OS64}/config.txt'] != git('show', board + 'config.txt')
             or text[f'{OS64}/cmdline.txt'] != git('show', board + 'cmdline.txt').replace(b'@UOS_VERSION@', pins['UOS_VERSION'].encode())
-            or any(text[f'{directory}/usb/config.txt'] != b'boot_ramdisk=1\n' for directory in (OS64, LEGACY))
-            or sizes[f'{LEGACY}/usb/bootfiles.bin'][0] != hashlib.sha256(git('show', f'HEAD:{LEGACY}/bootfiles.bin')).hexdigest()):
-        raise ValueError('Boot configuration or legacy boot files differ from the checked source.')
+            or text[f'{OS64}/usb/config.txt'] != b'boot_ramdisk=1\n'):
+        raise ValueError('Boot configuration differs from the checked source.')
 
 
 def stage(download):

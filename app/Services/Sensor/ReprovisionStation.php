@@ -19,7 +19,8 @@ class ReprovisionStation
         if (!$stand || !($state['ok'] ?? false))
             throw new RuntimeException('The current provisioning interface and service role could not be verified. Check Settings → Network.');
         $binding = trim((string) @file_get_contents($this->bindingPath ?? '/etc/default/cmprovision-stand-interface'));
-        return $stand + ['binding' => $binding, 'dhcp' => $state['result']['dhcp'] ?? []];
+        return $stand + ['binding' => $binding, 'dhcp' => $state['result']['dhcp'] ?? [],
+            'usb' => $state['result']['usb'] ?? []];
     }
 
     public function requireReady(): array

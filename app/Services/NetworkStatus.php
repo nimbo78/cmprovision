@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class NetworkStatus
 {
-    /** the modules' network is the interface holding the server address (etc/dnsmasq.conf, scriptexecute/cmdline.txt) */
+    /** the modules' network is the interface holding the server address (etc/dnsmasq.conf, etc/boot/cmdline.txt) */
     const SERVER_ADDRESS = '172.20.0.1';
     /** the stand network, dnsmasq's range (etc/dnsmasq.conf): /scriptexecute answers only it and this server (StandNetworkOnly) */
     const STAND_NETWORK = '172.20.0.0/16';
