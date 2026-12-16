@@ -129,7 +129,9 @@ On **Settings → Status**, use **View log** for the live journal. **Start** and
 
 - The station checks each action again when you submit it. Wait for maintenance and active writes to finish. A busy worker must drain its queue first.
 - Stop USB Prep before stopping its boot services. For a disabled boot server, review the primary role and USB boot setting in **Settings → Network**.
-- Stopping the Wi-Fi spare timer pauses automatic failover checks. Keep management access available and start the timer again after testing.
+- Before starting either boot service, the station rechecks the files of the selected Utility OS. For DHCP/TFTP, the TFTP root must also point to `etc/boot`. If a check fails, review the selection and configuration before retrying.
+- While a Re-provision request is waiting for network boot, DHCP/TFTP must stay running. The station checks this even if you opened Settings before the disk reset.
+- Stopping the Wi-Fi spare timer pauses only the five-minute checks. NetworkManager events and previously scheduled retries still trigger checks. Rescue Wi-Fi runs on a separate timer.
 
 Links from before the tabs (`/settings#wifi`, `#reprovision-key`, `#utility-os`, `#hdmi-display`) still work: the page takes them to the tab that holds the section.
 

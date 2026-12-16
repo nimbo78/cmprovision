@@ -159,8 +159,10 @@ class UtilityOs
             return true;
         $base = realpath($this->path($dir));
         foreach ($files as $path => $expected)
-            if ($this->hash($base.'/'.$path) !== $expected['sha256'])
+            if ($this->hash($base.'/'.$path) !== $expected['sha256']) {
+                if ($fresh) Cache::forget($key);
                 return false;
+            }
         Cache::put($key, true, self::VERIFIED_SECONDS);
         return true;
     }
@@ -172,16 +174,16 @@ class UtilityOs
     }
 
     /** The directory modules get now: where the link points, when that is an OS of the package */
-    public function current(): ?string
+    public function current(bool $fresh = false): ?string
     {
         $target = @readlink($this->link());
         if ($target === false)
             return null;
         foreach (self::DIRS as $dir)
-            if ($target === '../'.$dir && $this->manifest($dir) !== null)
+            if ($target === '../'.$dir && $this->manifest($dir, $fresh) !== null)
                 return $dir;
         if (preg_match('#\A'.preg_quote(self::MANAGED, '#').'/([0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)/boot\z#D', $target, $m)
-            && $this->manifest('managed:'.$m[1]) !== null) return 'managed:'.$m[1];
+            && $this->manifest('managed:'.$m[1], $fresh) !== null) return 'managed:'.$m[1];
         return null;
     }
 

@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Cm, UsbPrepBoard};
+use App\Models\{Cm, ReprovisionOperation, UsbPrepBoard};
 use App\Services\Sensor\ReprovisionStation;
 use Illuminate\Support\Facades\{DB, Log, Process};
 use RuntimeException;
@@ -17,7 +17,7 @@ class StationServices
         'usb-diagnostics' => ['USB diagnostic fallback receiver', 'cmprovision-usb-diagnostics', 'USB diagnostics'],
         'queue' => ['queue worker (switch ports, notifications)', 'cmprovision-queue', 'queue'],
         'queue-images' => ['queue worker (image checksums)', 'cmprovision-queue-images', 'image queue'],
-        'uplink-spare' => ['uplink cold spare (built-in Wi-Fi)', 'cmprovision-uplink.timer', 'Wi-Fi spare'],
+        'uplink-spare' => ['uplink cold spare (built-in Wi-Fi) · 5-minute timer', 'cmprovision-uplink.timer', 'Wi-Fi spare'],
         'laravel' => ['web interface', null, 'web'],
     ];
 
@@ -47,6 +47,10 @@ class StationServices
         if ($prep)
             foreach (['rpiboot', 'dnsmasq', 'usb-diagnostics'] as $name)
                 $blocked[$name] = 'Stop USB Prep first and wait for its services to be restored.';
+
+        // A wiped board still shows its previous phase until the DHCP/TFTP boot reaches us.
+        if (ReprovisionOperation::whereIn('state', ReprovisionOperation::PENDING)->where('expires_at', '>', now())->exists())
+            $blocked['dnsmasq'] = 'Re-provision is waiting for network boot. Keep DHCP/TFTP running.';
 
         foreach (['queue' => ['boards', 'notifications'], 'queue-images' => ['boards', 'images', 'default']] as $name => $queues)
             if (DB::table('jobs')->whereIn('queue', $queues)->exists())
@@ -85,8 +89,14 @@ class StationServices
             if ($reason = $this->reason($this->restrictions(), $source, $status)) return $reason;
             if (($action === 'stop') !== ($status === 'running'))
                 return 'Service state changed. Check its current status before trying again.';
-            if ($action === 'start' && in_array($source, ['dnsmasq', 'rpiboot'], true) && !$this->canStartBootService($source))
-                return self::ROLE;
+            if ($action === 'start' && in_array($source, ['dnsmasq', 'rpiboot'], true)) {
+                if (!$this->canStartBootService($source)) return self::ROLE;
+                $os = app(UtilityOs::class);
+                if ($os->current(fresh: true) === null)
+                    return 'Verify the selected Utility OS before starting a boot service.';
+                if ($source === 'dnsmasq' && $os->tftpRootFollowsLink() !== true)
+                    return 'Check the TFTP root. It must point to the active Utility OS link (etc/boot).';
+            }
 
             $target = str_ends_with($unit, '.timer') ? $unit : $unit.'.service';
             try {

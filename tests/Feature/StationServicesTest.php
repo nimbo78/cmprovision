@@ -9,12 +9,12 @@ use App\Services\Sensor\ReprovisionStation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{DB, Process};
 use Livewire\Livewire;
-use Tests\Support\{FakeServiceState, FakeStationPowerControl};
+use Tests\Support\{FakeServiceState, FakeStationPowerControl, UtilityOsTree};
 use Tests\TestCase;
 
 class StationServicesTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, UtilityOsTree;
 
     private FakeServiceState $state;
     private FakeStationPowerControl $power;
@@ -123,6 +123,7 @@ class StationServicesTest extends TestCase
 
     public function test_boot_start_requires_the_enabled_primary_role_and_matching_binding(): void
     {
+        $this->makeTree();
         $enabled = ['enabled' => 'enabled', 'boot_enabled' => true];
         $role = ['address' => NetworkStatus::SERVER_ADDRESS, 'device' => 'eth0', 'binding' => 'eth0',
             'dhcp' => $enabled, 'usb' => $enabled];
@@ -135,6 +136,33 @@ class StationServicesTest extends TestCase
         $profile->shouldReceive('current')->once()->andReturn($role);
         Livewire::test(Settings::class)->call('changeService', 'dnsmasq', 'start');
         Process::assertRan(fn ($p) => $p->command[4] === 'cmprovision-dnsmasq.service');
+    }
+
+    public function test_boot_start_rechecks_the_active_files_and_tftp_root_without_switching_os(): void
+    {
+        $this->makeTree();
+        $enabled = ['enabled' => 'enabled', 'boot_enabled' => true];
+        $this->mock(ReprovisionStation::class)->shouldReceive('current')->andReturn([
+            'address' => NetworkStatus::SERVER_ADDRESS, 'device' => 'eth0', 'binding' => 'eth0',
+            'dhcp' => $enabled, 'usb' => $enabled,
+        ]);
+        $page = Livewire::test(Settings::class);
+        $config = $this->tree.'/etc/dnsmasq.conf';
+        $original = file_get_contents($config);
+        file_put_contents($config, "tftp-root={$this->tree}/scriptexecute\n");
+        $page->call('changeService', 'dnsmasq', 'start')->assertSee('TFTP root');
+        file_put_contents($config, $original);
+
+        // Keep the size, mtime and inode identical to the inventory cached by the page.
+        $kernel = $this->tree.'/scriptexecute64/kernel8.img';
+        $mtime = filemtime($kernel);
+        file_put_contents($kernel, str_repeat('x', filesize($kernel)));
+        touch($kernel, $mtime);
+        foreach (['rpiboot', 'dnsmasq'] as $source)
+            $page->call('changeService', $source, 'start')->assertSee('Verify the selected Utility OS');
+        $this->assertNull(app(\App\Services\UtilityOs::class)->current(), 'Discard the cached success after a failed fresh check.');
+        $this->assertSame('../scriptexecute64', readlink($this->tree.'/etc/boot'));
+        Process::assertNothingRan();
     }
 
     public function test_transition_stale_state_maintenance_and_exclusive_gate_prevent_changes(): void

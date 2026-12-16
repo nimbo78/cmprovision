@@ -4,14 +4,17 @@ namespace Tests\Feature;
 
 use App\Http\Livewire\ReprovisionDialog;
 use App\Http\Livewire\Projects;
+use App\Http\Livewire\Settings;
 use App\Models\{Cm,Cmlog,Image,Project,Script,Setting,User,ReprovisionOperation,UsbPrepBoard};
-use App\Services\{SensorAddress,ModuleOperationLock};
+use App\Services\{SensorAddress,ModuleOperationLock,ServiceState};
 use App\Services\Sensor\{Reprovision,SensorShell,Credentials,ReprovisionIntent,SavedAccounts};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Process;
 use Laravel\Sanctum\Sanctum;
 use Livewire\Livewire;
 use Tests\Support\FakeSensorShell;
+use Tests\Support\FakeServiceState;
 use Tests\TestCase;
 
 class ReprovisionTest extends TestCase
@@ -69,6 +72,25 @@ class ReprovisionTest extends TestCase
         $this->assertNull($service->blocker($other));
         Setting::whereKey('usb_prep_batch')->delete();
         $this->assertSame('waiting', $this->wipe($this->check())->state);
+    }
+
+    public function test_settings_cannot_stop_dhcp_between_the_disk_reset_and_network_boot(): void
+    {
+        $this->app->instance(ServiceState::class, new FakeServiceState(['cmprovision-dnsmasq']));
+        session(['auth.password_confirmed_at' => time()]);
+        Process::fake();
+        $page = Livewire::test(Settings::class)->assertDontSee('waiting for network boot');
+        $op = $this->wipe($this->check());
+        $this->assertSame('waiting', $op->state);
+        foreach (['waiting', 'dispatching', 'unknown'] as $state) {
+            $op->update(['state' => $state]);
+            $page->call('changeService', 'dnsmasq', 'stop')->assertSee('waiting for network boot');
+        }
+        Process::assertNothingRan();
+
+        $op->update(['expires_at' => now()->subSecond()]);
+        $page->call('changeService', 'dnsmasq', 'stop')->assertDontSee('waiting for network boot');
+        Process::assertRan(fn ($p) => $p->command[4] === 'cmprovision-dnsmasq.service');
     }
 
     public function test_joining_a_usb_batch_after_access_check_prevents_the_wipe(): void

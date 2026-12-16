@@ -5,6 +5,8 @@ cmprovision4 (2.31.0) trixie; urgency=medium
     on package installation and restore.
   * Add temporary start and stop controls to Settings > Status. Respect
     station roles, maintenance, USB Prep, active writes and queued jobs.
+    Keep DHCP/TFTP running during pending network boots. Recheck the
+    selected boot files before manually starting a boot service.
   * Defer the Rescue Wi-Fi timer check if a station or radio operation
     holds the lock. Keep failures visible for manual actions.
   * Block a network re-provision before the disk reset while the target
