@@ -102,7 +102,7 @@ class UtilityOsWorkflowTest extends TestCase
             'USB receiver' => [['tools/usb-diagnostics.py'], ['utility-os']],
             'USB boot builder' => [['tools/utility-os/usb_image.py'], ['utility-os']],
             'network boot asset' => [['scriptexecute64/config.txt'], ['utility-os']],
-            'legacy USB boot asset' => [['scriptexecute/usb/config.txt'], ['utility-os']],
+            'USB boot asset' => [['scriptexecute64/usb/config.txt'], ['utility-os']],
             'diagnostic fixture' => [['tests/fixtures/utility-os/messages.txt'], ['utility-os']],
             'kernel workflow' => [['.github/workflows/utility-os.yml'], ['utility-os']],
             'monthly artifact validation' => [['image/ci/monthly_utility.py'], ['utility-os']],

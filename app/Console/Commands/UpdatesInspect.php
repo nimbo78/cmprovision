@@ -16,9 +16,8 @@ class UpdatesInspect extends Command
     {
         $current = $utility->current();
         $commit = (string) config('version.commit');
-        $this->line(json_encode(['source_commit' => preg_match('/\A[0-9a-f]{7,40}\z/D', $commit) ? $commit : 'unknown', 'utility_selector' => match ($current) {
-            'scriptexecute' => 'legacy', 'scriptexecute64' => 'bundled-modern', default => $current,
-        }, 'utility_os_version' => $current && $current !== 'scriptexecute' ? ($utility->manifest($current)['version'] ?? '0') : '0',
+        $this->line(json_encode(['source_commit' => preg_match('/\A[0-9a-f]{7,40}\z/D', $commit) ? $commit : 'unknown', 'utility_selector' => $utility->selector(),
+            'utility_os_version' => $current ? ($utility->manifest($current)['version'] ?? '0') : '0',
             'utility_os_label' => $current ? ($utility->manifest($current)['version'] ?? 'unknown') : 'none',
             'admission' => ['active' => Cm::whereIn('phase', Cm::ACTIVE_PHASES)->orderBy('id')->get(['id', 'phase'])->toArray(),
                 'reserved_jobs' => DB::table('jobs')->whereNotNull('reserved_at')->count()]], JSON_THROW_ON_ERROR));

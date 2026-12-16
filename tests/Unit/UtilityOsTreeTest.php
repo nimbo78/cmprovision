@@ -89,23 +89,6 @@ class UtilityOsTreeTest extends TestCase
         $this->assertStringContainsString('rm -rf "$TARGET/lib/modules"', $this->file('utility-os/board/cmprovision/post-build.sh'));
     }
 
-    public function test_the_legacy_command_list_is_made_from_the_legacy_image()
-    {
-        $python = trim((string) shell_exec('command -v python3 2>/dev/null'));
-        if ($python === '')
-            $this->markTestSkipped('needs python3');
-        exec(escapeshellarg($python).' -I '.escapeshellarg(self::root().'/tools/utility-os/legacy_commands.py').' '
-            .escapeshellarg(self::root().'/scriptexecute/scriptexecute.img'), $out, $code);
-        $this->assertSame(0, $code);
-        $this->assertSame(implode("\n", $out)."\n", $this->file('utility-os/legacy-commands.txt'), 'run legacy_commands.py again');
-        $commands = array_values(array_filter($out, fn ($l) => $l !== '' && $l[0] !== '#'));
-        $this->assertCount(340, $commands);
-        foreach (['busybox', 'flashrom', 'resize2fs', 'vcgencmd', 'curl', 'parted', 'mmc', 'bsdtar', '[['] as $cmd)
-            $this->assertContains($cmd, $commands);
-        foreach (['raspistill', 'tvservice', 'dtoverlay-pre', 'get_module', 'e2scrub'] as $cmd)
-            $this->assertNotContains($cmd, $commands);
-    }
-
     public function test_hashes_sh_writes_every_hash_file_buildroot_checks()
     {
         $dir = sys_get_temp_dir().'/uos-hashes-'.bin2hex(random_bytes(4));

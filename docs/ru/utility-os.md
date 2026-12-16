@@ -2,28 +2,18 @@
 
 # Утилитарная ОС
 
-Модуль прошивается из маленькой ОС, которую грузит по сети (TFTP от dnsmasq) или по USB (`rpiboot`). С 2.7.0 их в
-пакете две:
+С версии 2.31.0 модуль загружает по Ethernet (TFTP) и USB (`rpiboot`) одну 64-битную Utility OS. Она работает в оперативной памяти. Образ для записи на eMMC по-прежнему выбирают в проекте.
 
-| Каталог | Что это |
-|---|---|
-| `scriptexecute64/` | наша: buildroot LTS, 64-битное ядро Raspberry Pi, свежие BusyBox, curl, e2fsprogs, flashrom. Собирается из `utility-os/` |
-| `scriptexecute/` | старая: готовые файлы raspberrypi/scriptexecutor 2022 года, 32 бита. Уйдёт отдельным выпуском |
+Сборка из `utility-os/` на базе Buildroot входит в пакет как `scriptexecute64/`. Ссылка `/var/lib/cmprovision/etc/boot` определяет одновременно каталог сетевой загрузки и образ USB в подкаталоге `usb/`. Версия видна в **Settings → Provisioning → Utility OS**. На свободном стенде её можно сменить в **Settings → Updates → Utility OS**.
 
-Какую получают модули, задаёт ссылка `/var/lib/cmprovision/etc/boot` (`../scriptexecute` или `../scriptexecute64`):
-по ней идут `tftp-root` у dnsmasq и `rpiboot -d /var/lib/cmprovision/etc/boot/usb`. Переключатель — Settings → Utility OS. Он заменяет ссылку сразу, без
-перезапуска служб, и пишет в журнал Laravel, кто переключил. Переключайте, когда ни один модуль не грузится: модуль,
-который грузится в эту секунду, может взять файлы обеих.
+При установке и восстановлении `tools/boot-link` работает от имени `www-data`. Обновление сохраняет исправную управляемую версию. Если раньше была выбрана 32-битная ОС, ссылка отсутствует или файлы управляемой версии повреждены, станция проверяет 64-битную сборку из пакета. Ссылка меняется только после успешной проверки. Если проверка не прошла, восстановите пакет до подключения плат.
 
-Вручную, если веб-интерфейс недоступен:
+На свободном стенде без доступа к вебу выбрать проверенную сборку из пакета можно так
 
-    sudo -u www-data ln -sfn ../scriptexecute /var/lib/cmprovision/etc/boot      # старая
-    sudo -u www-data ln -sfn ../scriptexecute64 /var/lib/cmprovision/etc/boot    # наша
+    cd /var/lib/cmprovision
+    sudo -u www-data php artisan updates:utility --activate=bundled-modern
 
-Ссылку делает и чинит `tools/boot-link` (`/usr/lib/cmprovision/boot-link`). Его зовут `postinst`, `prerm` при откате
-ниже 2.7 и `cmprovision-restore`, всегда от www-data. Откат пакета ниже 2.7 возвращает модули на старую ОС.
-
-В обоих каталогах лежит `bootfiles.bin` из usbboot. С usbboot 20261002 `rpiboot` не несёт `bootcode4.bin` в себе, а с
+В каталоге USB лежит `bootfiles.bin` из usbboot. С usbboot 20261002 `rpiboot` не несёт `bootcode4.bin` в себе, а с
 28 сентября 2026 usbboot держит его только внутри `bootfiles.bin` (член `2711/bootcode4.bin` вместе с нужными ему
 файлами). Найдя `bootfiles.bin` в каталоге `-d`, `rpiboot` берёт вторую ступень оттуда, а остальное — из каталога.
 
@@ -55,7 +45,7 @@ Settings показывает его, а тесты сверяют с файла
 
 - `utility-os/` — BR2_EXTERNAL-дерево `CMPROVISION`: `configs/cmprovision_defconfig`, `board/cmprovision/` (фрагменты
   конфигурации ядра и BusyBox, init `S99scriptexec`, `post-build.sh`, `post-image.sh`, шаблоны `config.txt` и
-  `cmdline.txt`), `package/` (загрузочные файлы, `raspberrypi/utils`, `bootfiles.bin`), `legacy-commands.txt`.
+  `cmdline.txt`), `package/` (загрузочные файлы, `raspberrypi/utils`, `bootfiles.bin`), `required-commands.txt`.
 - `utility-os/versions.env` — единственное место с версиями и SHA256.
 - XZ-образы распаковывает `xz-utils`: он сообщает об ошибке формата, где BusyBox xz может завершиться молча.
   В BusyBox включена математика awk, а в util-linux — `ipcmk`, чтобы сохранить возможности прежней ОС.
@@ -103,11 +93,11 @@ xz-utils bzip2`; для проверок — `qemu-system-arm`.
     sh tools/utility-os/test.sh
 
 - ядро: обязательные опции встроены;
-- состав: все команды из `legacy-commands.txt` есть, модулей ядра нет, нет служб входа по сети;
+- состав: все команды из `required-commands.txt` есть, модулей ядра нет, нет служб входа по сети;
 - QEMU (`qemu-system-aarch64 -M virt`) грузит тот же `kernel8.img` и `scriptexecute.img`, init получает скрипт от
   тестового сервера после ответа 502 и возвращает параметры старта, версии программ и их сообщения;
 - размер и `MANIFEST`;
-- USB-образы обеих ОС: ядро, initramfs и настройки внутри FAT совпадают с файлами выбранной ОС.
+- В USB-образе ядро, initramfs и настройки совпадают с файлами сетевой загрузки.
 
 Сообщения программ ложатся в `tests/fixtures/utility-os/messages.txt`. PHPUnit (`UtilityOsMessagesTest`) сверяет их с
 шаблонами, по которым сервер объясняет сбои. Специфику Pi (светодиоды, SPI и flashrom, `vcgencmd`, перемычки, eMMC)
@@ -166,8 +156,7 @@ xz-utils bzip2`; для проверок — `qemu-system-arm`.
 
 ## Разбор проблем
 
-- Модуль с новой ОС не стартует или стартует не так: Settings → Utility OS → старая, модуль перезапустить. Журнал консоли
-  модуля (экран, tty1) и отчёты на сервере покажут, на каком шаге он встал.
+- Если модуль не стартует, изучите вывод tty1 и журнал станции. На свободном стенде выберите проверенную сборку из пакета и перезапустите модуль.
 - Settings предупреждает, что dnsmasq не идёт по ссылке: в `etc/dnsmasq.conf` должна быть строка
   `tftp-root=/var/lib/cmprovision/etc/boot`, затем `systemctl restart cmprovision-dnsmasq`.
 - Загрузка по USB не идёт: в каталоге, на который указывает `etc/boot`, должен лежать `bootfiles.bin`. Без него

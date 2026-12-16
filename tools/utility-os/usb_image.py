@@ -9,11 +9,10 @@ import tempfile
 
 
 def payload_files(source: Path) -> list[str]:
-    kernels = [name for name in ("kernel8.img", "kernel.img") if (source / name).is_file()]
-    if len(kernels) != 1:
-        raise ValueError("expected exactly one utility kernel")
+    if not (source / "kernel8.img").is_file() or (source / "kernel.img").exists():
+        raise ValueError("expected only the 64-bit utility kernel")
     return [
-        "config.txt", "cmdline.txt", kernels[0], "scriptexecute.img", "start4.elf", "fixup4.dat",
+        "config.txt", "cmdline.txt", "kernel8.img", "scriptexecute.img", "start4.elf", "fixup4.dat",
         "bcm2711-rpi-cm4.dtb", "bcm2711-rpi-4-b.dtb", "bcm2711-rpi-400.dtb",
         "overlays/dwc2.dtbo", "overlays/spi-gpio40-45.dtbo",
     ]

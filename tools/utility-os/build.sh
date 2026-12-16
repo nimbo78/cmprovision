@@ -102,6 +102,5 @@ python3 "$REPO/tools/utility-os/legal_info.py" prepare "$REPO" "$WORK" "$CACHE"
 make -C "$OUT" legal-info > /dev/null
 python3 "$REPO/tools/utility-os/legal_info.py" collect "$REPO" "$WORK" "$CACHE"
 
-PATH="$OUT/host/bin:$OUT/host/sbin:$PATH" python3 "$REPO/tools/utility-os/usb_image.py" "$REPO/scriptexecute"
 rsync -a --checksum --delete "$OUT/images/scriptexecute64/" "$REPO/scriptexecute64/"
 echo "build.sh: done: $REPO/scriptexecute64 ($(du -sh "$REPO/scriptexecute64" | cut -f1)), legal-info in $OUT/legal-info"

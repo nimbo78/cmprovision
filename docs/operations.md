@@ -125,7 +125,13 @@ Settings has six tabs, each at its own address (`/settings?tab=network`), so a l
 | **Notifications** | Notification channels and the current batch. |
 | **Updates** | Independent signed application and Utility OS checks, optional daily checks, verified downloads, confirmed installation and recovery. See [station updates](updates.md). |
 
-Service status and **View log** buttons are grouped on **Status**. The other tabs focus on their own settings and do not repeat the service strip or Logs dropdown. Each section has one line of what it is, its actions at the right, and a longer explanation behind **How it works**. Only the open tab is read: server services are checked on Status, and Wi-Fi and switches on Network.
+On **Settings → Status**, use **View log** for the live journal. **Start** and **Stop** change the current state of DHCP/TFTP, USB boot, the USB diagnostics receiver, the two queue workers or the Wi-Fi spare timer. Confirm your web password when prompted. The web service is read-only. Actions leave the station role and systemd startup policy intact. A reboot or a role change can start a stopped service again.
+
+- The station checks each action again when you submit it. Wait for maintenance and active writes to finish. A busy worker must drain its queue first.
+- Stop USB Prep before stopping its boot services. For a disabled boot server, review the primary role and USB boot setting in **Settings → Network**.
+- Before starting either boot service, the station rechecks the files of the selected Utility OS. For DHCP/TFTP, the TFTP root must also point to `etc/boot`. If a check fails, review the selection and configuration before retrying.
+- While a Re-provision request is waiting for network boot, DHCP/TFTP must stay running. The station checks this even if you opened Settings before the disk reset.
+- Stopping the Wi-Fi spare timer pauses only the five-minute checks. NetworkManager events and previously scheduled retries still trigger checks. Rescue Wi-Fi runs on a separate timer.
 
 Links from before the tabs (`/settings#wifi`, `#reprovision-key`, `#utility-os`, `#hdmi-display`) still work: the page takes them to the tab that holds the section.
 
@@ -172,6 +178,8 @@ Identify after the OS check lasts **until the next reboot**. Only the LED helper
 ## Re-provision an installed sensor
 
 Use **Ports → device → Re-provision…**, **CMs → module → Re-provision…**, or the **Re-provision…** action on CMs to enter an IPv4 address. The same wizard handles a local module, **OURS** from another station and an unrecognized compatible board. Ownership and the previous provisioner are informational; neither must be present or online.
+
+If this board belongs to an open USB Prep batch, finish the other boards and select **Stop** on the Dashboard before re-provisioning over Ethernet. **Done** alone keeps the board in the batch. The station checks this again before erasing the boot sector. For another USB write in the same batch, use **Flash again**.
 
 Only **CM4 / Raspberry Pi 4**, a whole eMMC/SD disk, **MBR** and an **ext4 root on partition 2** are supported. SSH and privileged access are required. CM3, CM5, Pi 5, GPT, encrypted roots and USB/NVMe roots are refused. A module already in the utility OS normally needs a PoE restart instead.
 

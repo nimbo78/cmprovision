@@ -45,13 +45,12 @@ class MonthlyUtilityTest(unittest.TestCase):
         self.archive = self.download / 'utility-os-42-1.zip'
 
         # Derive boot paths from the shipped manifests, also available in an exported source tree.
-        names = {MESSAGES, 'scriptexecute64/MANIFEST', 'scriptexecute/MANIFEST'}
-        for osdir in ('scriptexecute64', 'scriptexecute'):
-            for line in (ROOT / osdir / 'MANIFEST').read_text().splitlines():
-                if line.startswith('file='):
-                    name = line.split(' ', 2)[2]
-                    if osdir == 'scriptexecute64' or name.startswith('usb/'):
-                        names.add(osdir + '/' + name)
+        names = {MESSAGES, 'scriptexecute64/MANIFEST'}
+        osdir = 'scriptexecute64'
+        for line in (ROOT / osdir / 'MANIFEST').read_text().splitlines():
+            if line.startswith('file='):
+                name = line.split(' ', 2)[2]
+                names.add(osdir + '/' + name)
         self.files = {name: (name + '\n').encode() for name in names}
         self.pin_text = (ROOT / PINS).read_text().splitlines()
         self.values = dict(line.split('=', 1) for line in self.pin_text if line.startswith('UOS_'))
@@ -60,9 +59,7 @@ class MonthlyUtilityTest(unittest.TestCase):
                           ('bootfiles.bin', 'UOS_BOOTFILES_SHA256')]:
             self.values[key] = sha(self.files['scriptexecute64/' + name])
         self.files['scriptexecute64/usb/bootfiles.bin'] = self.files['scriptexecute64/bootfiles.bin']
-        for osdir in ('scriptexecute', 'scriptexecute64'):
-            self.files[osdir + '/usb/config.txt'] = b'boot_ramdisk=1\n'
-        self.write('scriptexecute/bootfiles.bin', self.files['scriptexecute/usb/bootfiles.bin'])
+        self.files['scriptexecute64/usb/config.txt'] = b'boot_ramdisk=1\n'
         self.write('utility-os/board/cmprovision/config.txt', self.files['scriptexecute64/config.txt'])
         self.write('utility-os/board/cmprovision/cmdline.txt', b'console=tty1 uos=@UOS_VERSION@\n')
         self.write(PINS, self.pins())
@@ -97,19 +94,16 @@ class MonthlyUtilityTest(unittest.TestCase):
         version = self.values['UOS_VERSION']
         self.files['scriptexecute64/cmdline.txt'] = ('console=tty1 uos=' + version + '\n').encode()
         self.files[MESSAGES] = ('# The messages of the tools of the utility OS ' + version + ', recorded under QEMU\n').encode()
-        for osdir in ('scriptexecute', 'scriptexecute64'):
-            manifest = osdir + '/MANIFEST'
-            metadata = (ROOT / manifest).read_text().split('file=')[0].splitlines()
-            if osdir == 'scriptexecute64':
-                metadata = [line if not line.startswith(('version=', 'rpi_utils=')) else
-                            ('version=' + version if line.startswith('version=') else
-                             'rpi_utils=' + self.values['UOS_RPI_UTILS_COMMIT']) for line in metadata]
-            data = {n.removeprefix(osdir + '/'): v for n, v in self.files.items()
-                    if n.startswith(osdir + '/') and n != manifest}
-            if osdir == 'scriptexecute':
-                data['bootfiles.bin'] = self.files['scriptexecute/usb/bootfiles.bin']
-            rows = [f'file={sha(data[name])} {len(data[name])} {name}' for name in sorted(data)]
-            self.files[manifest] = ('\n'.join(metadata + rows) + '\n').encode()
+        osdir = 'scriptexecute64'
+        manifest = osdir + '/MANIFEST'
+        metadata = (ROOT / manifest).read_text().split('file=')[0].splitlines()
+        metadata = [line if not line.startswith(('version=', 'rpi_utils=')) else
+                    ('version=' + version if line.startswith('version=') else
+                     'rpi_utils=' + self.values['UOS_RPI_UTILS_COMMIT']) for line in metadata]
+        data = {n.removeprefix(osdir + '/'): v for n, v in self.files.items()
+                if n.startswith(osdir + '/') and n != manifest}
+        rows = [f'file={sha(data[name])} {len(data[name])} {name}' for name in sorted(data)]
+        self.files[manifest] = ('\n'.join(metadata + rows) + '\n').encode()
 
     def pack(self, files=None, duplicate=False):
         with zipfile.ZipFile(self.archive, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
@@ -169,8 +163,7 @@ class MonthlyUtilityTest(unittest.TestCase):
             'wrong inventory': dict(self.files, **{regular: b'incomplete transfer'}),
             'wrong source version': dict(self.files, **{'scriptexecute64/MANIFEST':
                 self.files['scriptexecute64/MANIFEST'].replace(b'version=2025.11', b'version=2025.10')}),
-            'legacy inventory': dict(self.files, **{'scriptexecute/MANIFEST':
-                self.files['scriptexecute/MANIFEST'] + b'note=extra\n'}),
+            'legacy inventory': dict(self.files, **{'scriptexecute/MANIFEST': b'unexpected'}),
             'wrong upstream firmware': dict(self.files, **{'scriptexecute64/start4.elf': b'other firmware'}),
             'duplicates': self.files, 'wrong digest': self.files, 'wrong source': self.files, 'invalid pins': self.files,
         }

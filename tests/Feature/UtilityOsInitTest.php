@@ -297,20 +297,18 @@ class UtilityOsInitTest extends TestCase
         $this->assertStringContainsString('Note: shell is available on tty2 for debugging purposes', $console);
     }
 
-    public function test_cmdline_txt_is_the_legacy_one_with_uos_at_the_end()
+    public function test_cmdline_uses_the_provisioning_endpoint_and_appends_the_utility_version()
     {
-        $legacy = trim(file_get_contents(dirname(__DIR__, 2).'/scriptexecute/cmdline.txt'));
-
-        $this->assertSame($legacy.'&uos=@UOS_VERSION@', trim(file_get_contents(self::path('cmdline.txt'))));
+        $line = trim(file_get_contents(self::path('cmdline.txt')));
+        $this->assertStringStartsWith('readjumper script=http://'.\App\Services\NetworkStatus::SERVER_ADDRESS.'/scriptexecute?', $line);
+        $this->assertStringEndsWith('&bootmode={bootmode}&uos=@UOS_VERSION@', $line);
+        $this->assertSame(1, substr_count($line, '&uos='));
     }
 
-    public function test_config_txt_is_the_legacy_one_with_the_64_bit_kernel_said_outright()
+    public function test_config_requests_64_bit_boot_and_keeps_jumper_and_flash_interfaces()
     {
-        $lines = fn (string $file) => array_values(array_filter(array_map('trim', file($file)), fn ($l) => $l !== '' && $l[0] !== '#'));
-        $legacy = $lines(dirname(__DIR__, 2).'/scriptexecute/config.txt');
-        $ours = $lines(self::path('config.txt'));
-
-        $expected = array_merge(['arm_64bit=1'], str_replace('initramfs scriptexecute.img', 'initramfs scriptexecute.img followkernel', $legacy));
-        $this->assertSame($expected, $ours);
+        $lines = array_values(array_filter(array_map('trim', file(self::path('config.txt'))), fn ($l) => $l !== '' && $l[0] !== '#'));
+        $this->assertSame(['arm_64bit=1', 'gpio=5,13,21=pu', 'initramfs scriptexecute.img followkernel',
+            '[pi4]', 'dtoverlay=dwc2', 'dtparam=audio=off', 'dtoverlay=spi-gpio40-45'], $lines);
     }
 }

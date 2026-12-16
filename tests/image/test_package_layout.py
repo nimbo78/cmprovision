@@ -40,6 +40,26 @@ class PackageRuntimeLayoutTest(unittest.TestCase):
                 self.assertTrue(metadata.st_mode & stat.S_IXUSR, f'owner cannot enter: {name}')
                 self.assertFalse(stat.S_IMODE(metadata.st_mode) & 0o002)
 
+    def test_one_64_bit_boot_tree_and_the_separate_provisioning_templates(self):
+        # The release workflow can also build tags predating the cutover.
+        version = subprocess.check_output(['dpkg-deb', '-f', PACKAGE, 'Version'], text=True).strip()
+        if subprocess.run(['dpkg', '--compare-versions', version, 'lt', '2.31.0~']).returncode == 0:
+            self.skipTest('Package predates the 64-bit cutover')
+        app = self.root / 'var/lib/cmprovision'
+        self.assertFalse(os.path.lexists(app / 'scriptexecute'))
+        boot = app / 'scriptexecute64'
+        self.assertIn('bits=64', (boot / 'MANIFEST').read_text().splitlines())
+        for name in ('kernel8.img', 'scriptexecute.img', 'usb/boot.img', 'usb/bootfiles.bin', 'usb/config.txt'):
+            self.assertTrue((boot / name).is_file(), name)
+        # Excluding every directory named scriptexecute would also remove the Blade scripts.
+        views = app / 'resources/views/scriptexecute'
+        for name in ('diagnostics', 'write', 'failed', 'firstboot', 'usbprep', 'usb-batch-wait'):
+            self.assertTrue((views / (name + '.blade.php')).is_file(), name)
+        for name in ('025_cmprovision-usb-prep', '027_cmprovision-services'):
+            metadata = (self.root / 'etc/sudoers.d' / name).lstat()
+            self.assertTrue(stat.S_ISREG(metadata.st_mode))
+            self.assertEqual((metadata.st_uid, metadata.st_gid, stat.S_IMODE(metadata.st_mode)), (0, 0, 0o440))
+
     def test_graphical_hdmi_package_ships_the_modules_and_runtime_dependencies(self):
         runtime = self.root / 'usr/lib/cmprovision'
         entrypoint = runtime / 'hdmi-wallboard.py'

@@ -1,5 +1,7 @@
 """Root-only state paths must remain safe even with malicious files below them."""
+import fcntl
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[2]/'tools'
 sys.path.insert(0, str(TOOLS))
@@ -54,6 +57,37 @@ class StoreTest(unittest.TestCase):
                 self.fail('Second worker acquired an already-held radio lock.')
         with other.lock():
             pass
+
+    def invoke(self, action):
+        import rescue_wifi
+        with patch.object(rescue_wifi, 'Store', return_value=self.store), \
+                patch('rescue_wifi_linux.Linux'), patch.object(os, 'geteuid', return_value=0), \
+                patch.object(sys, 'argv', ['rescue-wifi', action]), patch('sys.stdout', new_callable=io.StringIO) as stdout:
+            code = rescue_wifi.main()
+        return code, json.loads(stdout.getvalue())
+
+    def test_check_defers_only_while_another_worker_owns_the_lock(self):
+        path = self.root/'run/cmprovision-network/provisioning.lock'
+        path.parent.mkdir()
+        self.store.write(self.store.status, {'state':'waiting'}, public=True)
+        with path.open('w') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual((0, {'deferred':True}), self.invoke('check'))
+            self.assertEqual(1, self.invoke('start')[0])
+        with self.store.lock():
+            self.assertEqual((0, {'deferred':True}), self.invoke('check'))
+            self.assertEqual(1, self.invoke('pause')[0])
+        self.assertEqual({'state':'waiting'}, self.store.read(self.store.status, public=True))
+        self.assertFalse(self.store.state.exists())
+        self.assertEqual(0, self.invoke('check')[0])
+        self.assertEqual('off', self.store.read(self.store.status, public=True)['state'])
+
+    def test_check_still_fails_for_an_unsafe_lock(self):
+        self.store.radio_lock.touch()
+        self.store.radio_lock.chmod(0o666)
+        code, result = self.invoke('check')
+        self.assertEqual(1, code)
+        self.assertIn('error', result)
 
     def test_large_and_non_json_state_fail_closed(self):
         self.store.write(self.store.config, {})

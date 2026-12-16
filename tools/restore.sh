@@ -200,7 +200,7 @@ for f in "$APP/.env" "$APP"/database/database.sqlite*; do
 done
 # A restored 2.6 package has no boot-link; keep its own TFTP root in that case.
 if [ -x /usr/lib/cmprovision/boot-link ]; then
-    runuser -u www-data -- /usr/lib/cmprovision/boot-link fix "$APP" || echo "could not set up the utility OS link $APP/etc/boot"
+    runuser -u www-data -- /usr/lib/cmprovision/boot-link fix "$APP" || { echo "Could not restore a verified Utility OS" >&2; exit 1; }
 fi
 # artisan runs as the web user: the database is in WAL, and -wal and -shm files root created would lock it out
 if [ "$DATA_ONLY" = 1 ]; then

@@ -15,4 +15,13 @@ class UsbPrepBoard extends Model
     protected $fillable = ['serial', 'batch_id', 'mac', 'cid', 'hostname', 'project_id', 'image_sha', 'origin', 'run', 'boot_id', 'state', 'attempt', 'error'];
     protected $casts = ['project_id' => 'integer', 'attempt' => 'integer'];
     protected $hidden = ['run'];
+
+    /** Re-provision must check the same reservation before erasing the boot sector as at boot. */
+    public function bootBlocker(?string $batchId, bool $usbBoot): ?string
+    {
+        if ($batchId !== null && $this->batch_id === $batchId)
+            return $usbBoot ? null : 'This board is in the current USB batch. Stop USB Prep on the Dashboard before re-provisioning over Ethernet.';
+
+        return $this->state === 'running' ? 'A USB batch write is still running on this board.' : null;
+    }
 }

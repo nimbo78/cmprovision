@@ -18,6 +18,10 @@ class RescueError(RuntimeError):
     pass
 
 
+class RescueBusy(RescueError):
+    """Another station or radio operation holds a nonblocking lock."""
+
+
 class Store:
     LIMIT = 65536
 
@@ -117,7 +121,7 @@ class Store:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                raise RescueError('Another Wi-Fi operation is running; try again.') from error
+                raise RescueBusy('Another Wi-Fi operation is running; try again.') from error
             yield
         finally:
             os.close(fd)
@@ -143,7 +147,7 @@ class Store:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError as error:
-                    raise RescueError('A station operation is in progress; retry shortly.') from error
+                    raise RescueBusy('A station operation is in progress; retry shortly.') from error
             yield
         finally:
             for fd in reversed(descriptors):
@@ -407,7 +411,11 @@ def main():
         elif action == 'reveal':
             result = control.reveal()
         elif action == 'check':
-            result = control.check()
+            try:
+                result = control.check()
+            except RescueBusy:
+                # The timer retries in 15 seconds. Leave the last observation untouched.
+                result = {'deferred':True}
         elif action == 'retire':
             result = control.retire()
         else:

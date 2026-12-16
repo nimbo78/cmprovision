@@ -364,12 +364,16 @@ class LinuxRestoreSystem(LinuxBackupSystem):
 
     def _restore_utility(self, archive, plan, stage):
         selector = archive.manifest['utility_selector']
+        if selector == 'legacy':
+            # Import the station data, never publish a captured 32-bit boot tree.
+            self.platform.activate_utility('bundled-modern')
+            return
         utility = next(item for item in archive.manifest['software'] if item.get('component') == 'utility-os')
         member = utility.get('archive')
         if member in plan['evidence']:
             from update_utility import ManagedUtility
             ManagedUtility(self.store).prepare(plan['evidence'][member], stage/member)
-        elif selector in ('bundled-modern', 'legacy') or selector.startswith('managed:') and (
+        elif selector == 'bundled-modern' or selector.startswith('managed:') and (
                 getattr(self, 'recovering', False) or self.context()['utility_selector'] != selector):
             # Root explicitly trusted the snapshot tree. Publish as the package's editable bundled OS,
             # never forge a signed managed receipt for unverifiable captured files.
@@ -382,11 +386,9 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                     path = Path(current)/name
                     if not path.is_file() or path.is_symlink(): raise UpdateError('Unsafe staged Utility OS file.')
                     path.chmod(0o644)
-            if selector != 'legacy':
-                from update_utility import verify_tree
-                verify_tree(base, owner=self.store.owner)
-            target = 'scriptexecute' if selector == 'legacy' else 'scriptexecute64'
-            with parent_fd(self.root, APP+'/'+target) as (parent, leaf):
+            from update_utility import verify_tree
+            verify_tree(base, owner=self.store.owner)
+            with parent_fd(self.root, APP+'/scriptexecute64') as (parent, leaf):
                 try: info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
                 except FileNotFoundError: os.rename(base, leaf, dst_dir_fd=parent)
                 else:

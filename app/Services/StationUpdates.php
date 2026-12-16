@@ -69,7 +69,7 @@ class StationUpdates
                 ' and its recorded data. Changes after that snapshot will be lost.';
             if ($previous['component'] !== 'utility-os') $spaceTarget = ['operation' => $target];
         } elseif ($action === 'activate') {
-            if (!preg_match('/\A(?:legacy|bundled-modern|managed:[0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)\z/D', $target)) throw new \InvalidArgumentException('Invalid Utility OS selection.');
+            if (!preg_match('/\A(?:bundled-modern|managed:[0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)\z/D', $target)) throw new \InvalidArgumentException('Invalid Utility OS selection.');
             $request += ['selector' => $target];
             $description = 'Use Utility OS '.$target.' for subsequent boots.';
         } else throw new \InvalidArgumentException('Unknown update action.');

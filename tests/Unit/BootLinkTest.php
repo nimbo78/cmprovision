@@ -20,6 +20,13 @@ class BootLinkTest extends TestCase
         mkdir($this->app.'/etc', 0755, true);
         mkdir($this->app.'/scriptexecute');
         mkdir($this->app.'/scriptexecute64');
+        // Stand in for the verified activation command. UtilityOsTest exercises its file checks.
+        file_put_contents($this->app.'/artisan', <<<'PHP'
+<?php
+if (array_slice($argv, 1) !== ['updates:utility', '--activate=bundled-modern']
+    || !is_dir(__DIR__.'/scriptexecute64')) exit(1);
+if (!symlink('../scriptexecute64', __DIR__.'/etc/.new') || !rename(__DIR__.'/etc/.new', __DIR__.'/etc/boot')) exit(1);
+PHP);
         file_put_contents($this->conf(), "port=0\nenable-tftp\ntftp-root={$this->app}/scriptexecute\n\nlog-dhcp\n");
     }
 
@@ -46,11 +53,11 @@ class BootLinkTest extends TestCase
         return $code;
     }
 
-    public function test_fix_points_a_new_link_at_the_legacy_os_and_moves_tftp_root_to_it()
+    public function test_fix_points_a_new_link_at_the_64_bit_os_and_moves_tftp_root_to_it()
     {
         $this->assertSame(0, $this->helper('fix', $this->app));
 
-        $this->assertSame('../scriptexecute', readlink($this->link()), 'relative: it works wherever the directory is mounted');
+        $this->assertSame('../scriptexecute64', readlink($this->link()), 'relative: it works wherever the directory is mounted');
         $this->assertSame("port=0\nenable-tftp\ntftp-root={$this->app}/etc/boot\n\nlog-dhcp\n", file_get_contents($this->conf()),
             'only that line changes');
     }
@@ -62,7 +69,7 @@ class BootLinkTest extends TestCase
 
         $this->assertSame(0, $this->helper('fix', $this->app));
 
-        $this->assertSame('../scriptexecute', readlink($this->link()));
+        $this->assertSame('../scriptexecute64', readlink($this->link()));
         $this->assertSame($conf, file_get_contents($this->conf()));
     }
 
@@ -75,24 +82,35 @@ class BootLinkTest extends TestCase
         $this->assertSame('../scriptexecute64', readlink($this->link()), 'an upgrade keeps the operator\'s choice');
     }
 
-    public function test_fix_points_a_link_to_a_missing_os_back_at_the_legacy_one()
+    public function test_fix_migrates_an_old_selection_even_when_its_files_are_present()
     {
-        // a snapshot of a later version restored here, or a directory gone with a downgrade
-        rmdir($this->app.'/scriptexecute64');
-        symlink('../scriptexecute64', $this->link());
-
+        symlink('../scriptexecute', $this->link());
         $this->assertSame(0, $this->helper('fix', $this->app));
-
-        $this->assertSame('../scriptexecute', readlink($this->link()));
+        $this->assertSame('../scriptexecute64', readlink($this->link()));
     }
 
-    public function test_fix_points_a_foreign_link_back_at_the_legacy_one()
+    public function test_fix_replaces_an_invalid_managed_selection_with_the_verified_bundle()
+    {
+        symlink('/var/lib/cmprovision-utility-os/releases/invalid/boot', $this->link());
+
+        $this->assertSame(0, $this->helper('fix', $this->app));
+        $this->assertSame('../scriptexecute64', readlink($this->link()));
+    }
+
+    public function test_fix_never_falls_back_to_a_32_bit_tree_on_verification_failure()
+    {
+        rmdir($this->app.'/scriptexecute64');
+        $this->assertSame(1, $this->helper('fix', $this->app));
+        $this->assertFalse(is_link($this->link()));
+    }
+
+    public function test_fix_points_a_foreign_link_at_the_bundle()
     {
         symlink('/etc', $this->link());
 
         $this->assertSame(0, $this->helper('fix', $this->app));
 
-        $this->assertSame('../scriptexecute', readlink($this->link()));
+        $this->assertSame('../scriptexecute64', readlink($this->link()));
     }
 
     public function test_fix_leaves_a_tftp_root_set_by_hand_alone()

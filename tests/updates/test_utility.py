@@ -7,7 +7,7 @@ import unittest
 from support import CONTEXT, signed_utility_archive, utility_files
 from update_manifest import UpdateError
 from update_store import UpdateStore
-from update_utility import ManagedUtility
+from update_utility import ManagedUtility, verify_tree
 
 
 class UtilityTest(unittest.TestCase):
@@ -30,6 +30,18 @@ class UtilityTest(unittest.TestCase):
         with self.assertRaises(UpdateError): utility.validate(selector, dict(CONTEXT, cmprovision='2.0.0'))
         self.assertFalse((self.root/'managed/current').exists())
         self.assertEqual(0o755, (self.root/'managed/releases/2026.11.1/boot').stat().st_mode & 0o777)
+
+    def test_unmanaged_32_bit_inventory_is_rejected_even_when_all_file_hashes_match(self):
+        tree = self.root/'boot'
+        for name, content in self.files.items():
+            path = tree/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        verify_tree(tree, owner=os.getuid())
+        manifest = tree/'MANIFEST'
+        manifest.write_bytes(manifest.read_bytes().replace(b'bits=64', b'bits=32'))
+        with self.assertRaisesRegex(UpdateError, '64-bit'):
+            verify_tree(tree, owner=os.getuid())
 
     def test_paths_links_duplicates_special_files_and_oversized_members_are_rejected(self):
         for name, kind, size in [('../escape', tarfile.REGTYPE, 1), ('/tmp/escape', tarfile.REGTYPE, 1),

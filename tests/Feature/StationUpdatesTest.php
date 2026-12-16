@@ -246,11 +246,13 @@ class StationUpdatesTest extends TestCase
         $control->spaceError = 'Unsupported request';
         $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $panel = \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class);
-        foreach (['apply' => $candidate, 'rollback' => $operation, 'activate' => 'legacy'] as $action => $target) {
+        foreach (['apply' => $candidate, 'rollback' => $operation, 'activate' => 'bundled-modern'] as $action => $target) {
             $panel->call('begin', $action, $target)->assertSet('open', true)
                 ->assertDontSee('Disk space estimate')->assertDontSee('Recheck space')
                 ->assertSeeHtml('wire:click="confirm"')->call('confirm')->assertSet('open', false);
         }
+        $panel->call('begin', 'activate', 'legacy')->assertSet('open', false)
+            ->assertSee('Invalid Utility OS selection.')->assertDontSee('Use legacy Utility OS');
         $this->assertSame(['apply', 'rollback', 'activate'], array_column($control->calls, 'action'));
     }
 
@@ -320,7 +322,7 @@ class StationUpdatesTest extends TestCase
         \Livewire\Livewire::test(\App\Http\Livewire\UtilityOsSettings::class)
             ->assertDontSeeHtml('wire:click="serve(')
             ->call('serve', 'scriptexecute64')->assertSet('noticeIsError', true);
-        $this->assertSame('scriptexecute', app(\App\Services\UtilityOs::class)->current());
+        $this->assertSame('scriptexecute64', app(\App\Services\UtilityOs::class)->current());
     }
 
     public function test_installed_versions_and_prepared_release_render_with_escaped_notes(): void

@@ -2,8 +2,8 @@
 
 namespace App\Services\Sensor;
 
-use App\Models\{Cm,Cmlog,Project,ReprovisionOperation as Operation};
-use App\Services\{ModuleOperationLock,NetworkChangeGate};
+use App\Models\{Cm,Cmlog,Project,ReprovisionOperation as Operation,UsbPrepBoard};
+use App\Services\{ModuleOperationLock,NetworkChangeGate,UsbPrep};
 use Illuminate\Support\Facades\{Cache,Log};
 use RuntimeException;
 
@@ -19,7 +19,12 @@ class Reprovision
         if (!preg_match('/^[a-f0-9]{16}$/Di', $cm->serial) || $cm->serial === str_repeat('0',16)) return 'The module has no valid hardware serial.';
         if ($cm->isRunning()) return 'The module is being provisioned or its first boot is being checked.';
         if (!(($project = Project::getActive()) && $project->image)) return 'Select an active project with an OS image first.';
-        return null;
+        return $this->usbBlocker($cm->serial);
+    }
+
+    private function usbBlocker(string $serial): ?string
+    {
+        return UsbPrepBoard::find($serial)?->bootBlocker(app(UsbPrep::class)->batch()['id'] ?? null, false);
     }
 
     public function check(string $serial, int $user, string $session, ?string $id = null, ?array $account = null): Operation
@@ -116,6 +121,7 @@ class Reprovision
             $cm = $this->record($op);
             $this->inspection->validate($identity,$op->mac,$cm);
             $this->uniqueSerial($identity['serial'],$op->mac);
+            if (!$cm && ($why = $this->usbBlocker($identity['serial']))) throw new RuntimeException($why);
             if ($op->serial !== null && $op->serial !== $identity['serial']) throw new RuntimeException('The hardware serial changed. Check access again.');
             if (Operation::pendingTarget($op->mac,$identity['serial'])?->id !== $op->supersedes_id)
                 throw new RuntimeException('Another re-provision request is pending.');
@@ -252,6 +258,7 @@ class Reprovision
     {
         $cm = $this->record($op);
         if ($cm && ($why = $this->blocker($cm))) throw new RuntimeException($why);
+        if (!$cm && $op->serial && ($why = $this->usbBlocker($op->serial))) throw new RuntimeException($why);
         if ($op->address !== $target['address'] || $op->mac !== $target['mac'] || ($op->context['target'] ?? null) !== $target
             || ($cm && $op->serial !== $cm->serial) || $op->run_started_at !== $cm?->provisioning_started_at?->toISOString()
             || $op->project_id != $project->id || !hash_equals($op->project_hash,ReprovisionIntent::fingerprint($project)))

@@ -1,0 +1,6 @@
+# Runtime actions only. The rpiboot pair is granted by 025_cmprovision-usb-prep.
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-dnsmasq.service, /bin/systemctl stop cmprovision-dnsmasq.service
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-usb-diagnostics.service, /bin/systemctl stop cmprovision-usb-diagnostics.service
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-queue.service, /bin/systemctl stop cmprovision-queue.service
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-queue-images.service, /bin/systemctl stop cmprovision-queue-images.service
+www-data ALL=(root) NOPASSWD: /bin/systemctl start cmprovision-uplink.timer, /bin/systemctl stop cmprovision-uplink.timer

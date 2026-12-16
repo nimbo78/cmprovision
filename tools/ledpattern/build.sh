@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds public/tools/ledpattern for the utility OS (32-bit ARM, static, stripped) and checks it.
+# Build and check the static ARM32 LED helper used by the 64-bit Utility OS via CONFIG_COMPAT.
 # Run from the repository root on Debian/Ubuntu with the cross compiler:
 #   apt-get install gcc-arm-linux-gnueabihf
 #   sh tools/ledpattern/build.sh

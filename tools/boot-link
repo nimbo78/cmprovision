@@ -1,14 +1,7 @@
 #!/bin/sh
-# cmprovision (2.7.0): the utility OS modules get. <app>/etc/boot points at scriptexecute/ (the legacy OS) or
-# scriptexecute64/ (ours, see docs/utility-os.md); dnsmasq's tftp-root and rpiboot -d follow it, so a switch needs no
-# restart.
-#   boot-link fix <app>      make the link if there is none and point it back at the legacy OS if it points anywhere but
-#                            an OS of the package; turn tftp-root=<app>/scriptexecute in <app>/etc/dnsmasq.conf into
-#                            tftp-root=<app>/etc/boot (the shipped conffile keeps the old line: a changed one would stop
-#                            an upgrade at dpkg's question)
-#   boot-link legacy <app>   point the link at the legacy OS (going back below 2.7, whose package has no scriptexecute64/)
-# postinst, prerm and cmprovision-restore run it as the web user (runuser -u www-data): etc/ is its directory, and root
-# reading or writing there would follow whatever link the web user planted.
+# Run as www-data. Both TFTP and rpiboot follow etc/boot.
+# Keep a verified managed selection, otherwise activate the verified 64-bit bundle.
+# The legacy subcommand is reserved for prerm downgrades to a pre-2.7 package.
 set -eu
 
 usage() { echo "usage: boot-link fix|legacy <application directory>" >&2; exit 2; }
@@ -29,20 +22,22 @@ point() { ln -sfn "../$1" "$LINK"; }
 case "$CMD" in
     fix)
         target=$(readlink "$LINK" 2>/dev/null || true)
+        bundled=yes
         case "$target" in
-            ../scriptexecute|../scriptexecute64) [ -d "$APP/${target#../}" ] || point scriptexecute ;;
             /var/lib/cmprovision-utility-os/releases/*/boot)
                 version=${target#/var/lib/cmprovision-utility-os/releases/}
                 version=${version%/boot}
-                if ! /usr/bin/python3 -I /usr/lib/cmprovision/update_utility.py --validate "managed:$version" >/dev/null 2>&1; then
-                    echo "boot-link: managed Utility OS is unavailable; verifying a bundled fallback" >&2
-                    /usr/bin/php "$APP/artisan" updates:utility --activate=bundled-modern >/dev/null 2>&1 \
-                        || /usr/bin/php "$APP/artisan" updates:utility --activate=legacy >/dev/null 2>&1 \
-                        || { echo "boot-link: no verified bundled fallback is available" >&2; exit 1; }
+                if /usr/bin/python3 -I /usr/lib/cmprovision/update_utility.py --validate "managed:$version" >/dev/null 2>&1; then
+                    bundled=no
+                else
+                    echo "boot-link: managed Utility OS is unavailable, verifying the bundled fallback" >&2
                 fi
                 ;;
-            *) point scriptexecute ;;
         esac
+        if [ "$bundled" = yes ]; then
+            /usr/bin/php "$APP/artisan" updates:utility --activate=bundled-modern >/dev/null \
+                || { echo "boot-link: no verified 64-bit bundle is available" >&2; exit 1; }
+        fi
         CONF=$APP/etc/dnsmasq.conf
         if [ -f "$CONF" ] && grep -qxF "tftp-root=$APP/scriptexecute" "$CONF"; then
             sed -i "s#^tftp-root=$APP/scriptexecute\$#tftp-root=$LINK#" "$CONF"

@@ -438,6 +438,22 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(1, sum(item[0] == 'recover' for item in self.system.calls))
         self.assertFalse(any(item[0] == 'install' for item in self.system.calls))
 
+    def test_old_utility_rollback_selects_the_verified_bundle_and_never_activates_legacy(self):
+        calls = []
+        self.system.current['utility_selector'] = 'legacy'
+        self.system.validate_utility = lambda choice: calls.append(('validate', choice))
+        self.system.activate_utility = lambda choice: self.system.current.update(utility_selector=choice)
+        self.system.utility_health = lambda choice: self.assertEqual(choice, self.system.current['utility_selector'])
+        selected = self.run_operation('activate', selector='managed:2026.11.1')
+        self.assertEqual('succeeded', selected['state'], selected.get('message'))
+        result = self.run_operation('rollback', operation=selected['id'])
+        self.assertEqual('succeeded', result['state'], result.get('message'))
+        self.assertEqual('bundled-modern', self.system.current['utility_selector'])
+        self.assertIn(('validate', 'bundled-modern'), calls)
+        self.assertNotIn(('validate', 'legacy'), calls)
+        with self.assertRaises(UpdateError):
+            self.run_operation('activate', selector='legacy')
+
     def test_invalid_manual_rollback_keeps_station_online_and_preserves_current_version(self):
         installed = self.apply(self.download())
         self.system.snapshots.pop(installed['id'])

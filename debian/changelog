@@ -1,3 +1,19 @@
+cmprovision4 (2.31.0) trixie; urgency=medium
+
+  * Use verified 64-bit Utility OS trees for network and USB boot.
+    Preserve valid managed versions and migrate the retired boot choice
+    on package installation and restore.
+  * Add temporary start and stop controls to Settings > Status. Respect
+    station roles, maintenance, USB Prep, active writes and queued jobs.
+    Keep DHCP/TFTP running during pending network boots. Recheck the
+    selected boot files before manually starting a boot service.
+  * Defer the Rescue Wi-Fi timer check if a station or radio operation
+    holds the lock. Keep failures visible for manual actions.
+  * Block a network re-provision before the disk reset while the target
+    is reserved by USB Prep.
+
+ -- cmprovision contributors <cmprovision@localhost>  Thu, 17 Dec 2026 01:10:00 +0300
+
 cmprovision4 (2.30.32) trixie; urgency=medium
 
   * Boot CM4 boards over USB and write the selected project over Ethernet

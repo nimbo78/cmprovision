@@ -83,7 +83,7 @@ def validate_request(request):
         raise UpdateError('Invalid prepared update identifier.')
     if action == 'rollback' and not matches(ID_RE, request['operation']):
         raise UpdateError('Invalid recovery operation identifier.')
-    if action == 'activate' and not (request['selector'] in ('legacy', 'bundled-modern')
+    if action == 'activate' and not (request['selector'] == 'bundled-modern'
                                     or matches(r'managed:'+UOS_VERSION_RE, request['selector'])):
         raise UpdateError('Invalid Utility OS selection.')
     return request

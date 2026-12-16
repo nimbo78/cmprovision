@@ -3,6 +3,9 @@
 namespace App\Http\Livewire;
 
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Locked;
+use Laravel\Jetstream\ConfirmsPasswords;
+use App\Services\StationServices;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use App\Models\Host;
@@ -25,16 +28,21 @@ class Settings extends Component
         'updates' => 'Updates',
     ];
 
-    /** Log source => [service label, systemd unit, FPMS short name]; the web interface answers this request. */
-    const SERVICES = [
-        'dnsmasq' => ['dnsmasq (DHCP server)', 'cmprovision-dnsmasq', 'dnsmasq'],
-        'rpiboot' => ['rpiboot (USB file server)', 'cmprovision-rpiboot', 'rpiboot'],
-        'usb-diagnostics' => ['USB diagnostic fallback receiver', 'cmprovision-usb-diagnostics', 'USB diagnostics'],
-        'queue' => ['queue worker (switch ports, notifications)', 'cmprovision-queue', 'queue'],
-        'queue-images' => ['queue worker (image checksums)', 'cmprovision-queue-images', 'image queue'],
-        'uplink-spare' => ['uplink cold spare (built-in Wi-Fi)', 'cmprovision-uplink.timer', 'Wi-Fi spare'],
-        'laravel' => ['web interface', null, 'web'],
-    ];
+    use ConfirmsPasswords;
+
+    const SERVICES = StationServices::SERVICES;
+
+    #[Locked] public ?string $serviceNotice = null;
+    #[Locked] public ?string $serviceError = null;
+
+    public function changeService(string $source, string $action): void
+    {
+        abort_unless(auth()->check(), 403);
+        $this->ensurePasswordIsConfirmed();
+        $this->serviceNotice = null;
+        $this->serviceError = app(StationServices::class)->change($source, $action);
+        if (!$this->serviceError) $this->serviceNotice = $action === 'start' ? 'Service started.' : 'Service stopped.';
+    }
 
     #[Url(as: 'tab')]
     public $tab = 'status';
@@ -51,11 +59,18 @@ class Settings extends Component
         $data = ['tabs' => self::TABS];
         if ($this->tab === 'status') {
             $state = app(ServiceState::class);
+            $controls = app(StationServices::class);
+            $restrictions = $controls->restrictions();
             $data['services'] = [];
+            $data['serviceBlocks'] = [];
             foreach (self::SERVICES as $source => [$label, $unit]) {
                 $status = $unit === null ? 'running' : $state->status($unit);
+                $reason = $unit === null ? null : $controls->reason($restrictions, $source, $status);
+                if ($reason) $data['serviceBlocks'][$reason][] = self::SERVICES[$source][2];
                 $data['services'][$source] = [
                     'label' => $label,
+                    'action' => $unit === null ? null : ($status === 'running' ? 'stop' : 'start'),
+                    'reason' => $reason,
                     'status' => $status,
                     'chip' => ['running' => 'cmp-chip-ok', 'disabled' => 'cmp-chip-idle', 'stopped' => 'cmp-chip-fail'][$status],
                     'method' => 'viewLog'.str_replace(' ', '', ucwords(str_replace('-', ' ', $source))),

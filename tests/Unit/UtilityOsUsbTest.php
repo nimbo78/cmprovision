@@ -36,7 +36,7 @@ class UtilityOsUsbTest extends TestCase
 
     public static function systems(): array
     {
-        return [['scriptexecute', 'kernel.img'], ['scriptexecute64', 'kernel8.img']];
+        return [['scriptexecute64', 'kernel8.img']];
     }
 
     protected function files(string $kernel): array

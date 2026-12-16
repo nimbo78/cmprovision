@@ -323,13 +323,11 @@ exit 1
         if ($req->has('usb_stop_receipt') || (!$batch && $req->query('bootmode') === '3' && $record?->state === 'cancelled' && !$usb->active())) {
             return $this->usbStopReceipt($req, $record);
         }
-        $board = $record && $batch && $record->batch_id === $batch['id'] ? $record : null;
-        if ($record && !$board && $record->state === 'running') {
-            return $this->failureScript($req, 'A USB batch write is still running on this board.');
-        }
-        if (!$batch || $req->query('bootmode') !== '3') {
-            return $board ? $this->failureScript($req, 'This board is in the current USB batch. Use USB boot or stop the batch.') : null;
-        }
+        $usbBoot = $req->query('bootmode') === '3';
+        if ($why = $record?->bootBlocker($batch['id'] ?? null, $usbBoot))
+            return $this->failureScript($req, $why);
+        if (!$batch || !$usbBoot) return null;
+        $board = $record?->batch_id === $batch['id'] ? $record : null;
         if ($req->routeIs('module.enrolled') || $previous?->pinned_transport) {
             return $this->failureScript($req, 'Enrolled boot cannot replace the station boot key with a generic EEPROM update.');
         }

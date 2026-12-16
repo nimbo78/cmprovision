@@ -56,7 +56,7 @@ Before changing packages, the updater verifies the new snapshot and flushes its 
 
 ## Utility OS and recovery
 
-Downloaded Utility OS releases live outside application package directories in `/var/lib/cmprovision-utility-os/releases`. Preparation validates the complete inventory, checksums and required Ethernet/USB files. Checking or downloading never changes the boot selection. Applying changes the boot link as the web user; a package upgrade preserves a valid managed selection. Legacy and bundled modern boot files remain selectable.
+Downloaded Utility OS releases live outside application package directories in `/var/lib/cmprovision-utility-os/releases`. Preparation validates the complete inventory, checksums and required Ethernet/USB files. Checking or downloading never changes the boot selection. Applying changes the boot link as the web user; a package upgrade preserves a valid managed selection. From 2.31.0 a retired 32-bit selection maps to the verified 64-bit bundle, including when restoring an older backup. Select **Use bundled Utility OS** to switch back from a managed release.
 
 **Recovery and other versions → Recovery history → Review rollback** can restore a retained prior version within its seven-day window, until another snapshot retires it. An application rollback also restores that snapshot's application data: later changes are discarded. Immediate automatic recovery runs while maintenance blocks intervening work.
 
