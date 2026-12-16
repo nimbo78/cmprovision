@@ -1,10 +1,30 @@
 > **Language / Язык:** [English](usb-prep.md) | [Русский](ru/usb-prep.md)
 
-# Prepare a CM4 for network boot
+# Prepare CM4 boards over USB
 
 [Operations](operations.md) · [Full USB provisioning](usb-provisioning.md) · [M4+ hardware](hardware/wlanpi-m4-plus.md)
 
-Use **USB prep** when a CM4 boots its existing OS instead of reaching the stand. Prepare its bootloader over USB, then move it to the PoE switch for network provisioning.
+## Write one project to a batch of CM4s
+
+The **USB → ETH** badge identifies the hybrid workflow. USB starts the board and Ethernet carries the image. The Dashboard shows the badge during review. Once **Accepting USB boards** appears, the badge stays on HDMI and HyperPixel until **Stop**. Small FPMS panels and text HDMI show **USB->ETH**. The **USB Prep** badge on these displays is reserved for the timed bootloader-only mode.
+
+1. On the Dashboard, select **USB prep → Flash active project** to review the active project. Use **Change project** to pick another CM4 eMMC project for this batch. If the stand has no active project, select **Choose project**, then **Review write**.
+2. Check the image filename, its uncompressed SHA-256, the EEPROM firmware and its SHA-256. **Start batch and erase eMMC** authorizes the provisioner to erase eMMC and write this project on **each new USB-connected CM4** until you select **Stop**. Boards that boot over Ethernet continue to use the stand's active project.
+3. With the first CM4 powered off, set BOOT and OTG for USB device mode. Connect its Ethernet to the stand switch and its USB programming port to the provisioner. Leave the jumpers and both cables in place through **Done**. Connect each subsequent board the same way.
+4. The Dashboard lists each board with its serial, hostname when known, and write status. Open its link for the device log. After **Done** or **Failed**, polling and reconnecting the board leave the eMMC untouched. Select **Flash again** once to authorize one more write to that board. With USB and Ethernet connected, Utility OS can pick it up without a reboot.
+
+**Retry requested** means the station is waiting for the board to collect the job. Reconnect a removed board in USB boot mode. If the station shows **Retry blocked**, read the reason in the board's row. The previous write result stays in the device log. If the project or image changed, stop the batch and review the new selection before starting another batch.
+5. Select **Stop** when the last board has started writing. This closes the batch immediately. Boards already writing finish verification. Subsequent ordinary provisioning uses the normal stand workflow.
+
+The CM4 loads Utility OS into RAM over USB. It prepares its EEPROM, downloads the image over Ethernet, writes eMMC and verifies the uncompressed SHA-256 by reading the image back. If the project specifies EEPROM firmware, its settings apply. Otherwise the board gets the firmware and settings configured in USB prep. For enrolled boards, use an image-only project with the [enrolled USB profile](enrolled-cm4-boot.md#physically-connected-cm4) to preserve the site key.
+
+If the board is still running a previous Utility OS session when you start a batch, wait for any active write to finish. Disconnect USB and PoE Ethernet from the board for 5 seconds. Leave BOOT and OTG in USB device mode. Reconnect Ethernet, wait for the switch to supply power, then reconnect USB. Disabling a hub port in software can leave USB power on. For **Flash again** in the current batch, keep both cables connected.
+
+`Done` confirms the EEPROM result and the image read-back. USB boots skip the project's first-boot OS check and the scripts and packages attached to it. Power off the finished board, disconnect USB, return BOOT and OTG to their normal positions, then apply power to boot the installed OS according to its EEPROM boot order.
+
+## Prepare the bootloader only
+
+Use **Bootloader only** to enable network boot and move the board to the PoE switch later.
 
 | During USB prep | Afterwards, on the stand |
 | --- | --- |
@@ -12,7 +32,7 @@ Use **USB prep** when a CM4 boots its existing OS instead of reaching the stand.
 | Wait for **ready** | Wait for the normal provisioning result |
 
 > [!IMPORTANT]
-> **USB prep prepares the bootloader, not the OS image.** Ethernet is required during preparation too: USB supplies boot files; Ethernet supplies DHCP and the preparation script.
+> In bootloader-only mode the OS stays on eMMC. USB supplies the boot files and Ethernet supplies DHCP and the preparation script.
 
 <a href="diagrams/usb-prep-flow.png"><img src="diagrams/usb-prep-flow.png" width="100%" alt="Prepare EEPROM with USB and Ethernet, disconnect all power and release boot controls, then provision over Ethernet with PoE"></a>
 
@@ -28,13 +48,13 @@ Use **USB prep** when a CM4 boots its existing OS instead of reaching the stand.
 
 ## 1. Turn on USB prep
 
-On **Dashboard**, find **USB prep** and select **Start** (accessible name: **Start USB prep**). Below 1440 px, the tile has its own row.
+On **Dashboard**, find **USB prep** and select **Bootloader only**. Below 1440 px, the tile has its own row.
 
-<a href="assets/guides/usb-prep-start.png"><img src="assets/guides/usb-prep-start.png" width="500" alt="Actual USB prep tile with numbered callouts for Start and Bootloader settings"></a>
+<a href="assets/guides/usb-prep-start.png"><img src="assets/guides/usb-prep-start.png" width="500" alt="USB prep tile with numbered callouts for Bootloader only and Bootloader settings"></a>
 
-**1 — Start. 2 — Bootloader settings:** review EEPROM firmware and configuration under **Settings → Provisioning → USB prep**.
+**1 — Bootloader only** starts preparation. **2 — Bootloader settings** opens the firmware and EEPROM configuration under **Settings → Provisioning → USB prep**.
 
-**Expected:** **on** and **Connect a board over USB**. If Start is disabled, read its reason and add or select EEPROM firmware first.
+The card shows **Bootloader only**, the remaining minutes and **Connect a board over USB**. If the button is disabled, read the reason and add or select EEPROM firmware first.
 
 USB Prep starts a stopped USB boot service for the duration of the mode. **Stop** or an expired timer stops a service that USB Prep started. A service that was already running keeps running. Enable a masked USB boot service in the primary station role before you start USB Prep.
 
@@ -73,7 +93,7 @@ For the green carrier or another revision, use the [board-specific table](hardwa
 
 | What you see | Next check |
 | --- | --- |
-| **Start** disabled | Read the reason; check **Firmware** and **Bootloader settings** |
+| **Bootloader only** disabled | Check **Firmware** and **Bootloader settings** for the reported problem |
 | **Connect a board over USB** persists | BOOT, Device routing, programming connector, data cable and power |
 | USB files transfer, but no board appears | Target Ethernet, DHCP and connectivity to the provisioner |
 | **failed** | Open the MAC link and inspect its log before retrying |
@@ -93,7 +113,7 @@ Default preparation uses `BOOT_ORDER=0xf12`: network first, then eMMC. It uses i
 
 A later project with an EEPROM update can restore its own order, for example `0xf21` with eMMC first. A project without one leaves the preparation order in place. Without an answering network DHCP server, that board can wait up to 45 seconds before booting eMMC.
 
-USB prep switches off after **one hour without a board**; each arriving board extends the timer. Network-booted boards continue normal provisioning while it is on. Prepared boards are excluded from the normal batch and notification channels.
+Bootloader-only preparation switches off after **one hour without a board**. Each arriving board extends the timer. Network-booted boards continue normal provisioning while it is on. Boards prepared only for network boot are excluded from the normal batch and notification channels.
 
 </details>
 

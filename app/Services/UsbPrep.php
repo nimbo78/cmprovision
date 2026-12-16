@@ -4,18 +4,20 @@ namespace App\Services;
 
 use App\Models\Cm;
 use App\Models\Firmware;
+use App\Models\Project;
 use App\Models\Setting;
+use App\Models\UsbPrepBoard;
+use App\Services\Sensor\ReprovisionIntent;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * The USB preparation of a board (2.12): while it is on, a board that boots over USB (rpiboot, boot mode 3) is given the
- * bootloader below and nothing else: no image, no OS check, no label, nothing counted in the batch. The board is then
- * unplugged and put on the PoE switch, where it boots from the network, and the stand writes the image there.
- *
- * The mode is the stand's, off by itself after IDLE_MINUTES without a board. The bootloader is its own: a firmware of the
- * store and the settings below (network first by default), not those of the active project.
+ * The bootloader-only mode expires after an idle hour. A confirmed project batch serves new USB boards until Stop.
  */
 class UsbPrep
 {
@@ -47,36 +49,212 @@ class UsbPrep
 
     public function active(): bool
     {
-        return ($this->until() ?? 0) > now()->getTimestamp();
+        return ($this->until() ?? 0) > now()->getTimestamp() || $this->batch() !== null;
     }
 
-    /** Turns it on (the image is made first: a mode that cannot serve is not on). */
-    public function start(): void
+    public function batch(): ?array
     {
-        $this->change(function () {
-            if ($problem = $this->problem()) {
-                throw new RuntimeException($problem);
-            }
-            $this->build();
-            // The board may already be waiting in USB boot. Publish prep mode before serving it.
-            $this->extend();
+        $json = $this->get('usb_prep_batch');
+        return $json === null ? null : json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function start(?array $review = null): void
+    {
+        $this->change(function () use ($review) {
+            DB::transaction(function () use ($review) {
+                if ($this->batch() !== null || ($review !== null && ($this->until() ?? 0) > now()->timestamp)) {
+                    throw new RuntimeException('Stop the current USB preparation before starting a project batch.');
+                }
+                if ($review === null) {
+                    if ($problem = $this->problem()) throw new RuntimeException($problem);
+                    $this->build();
+                    $this->extend();
+                    return;
+                }
+                $current = $this->projectReview((int) ($review['project_id'] ?? 0), $bytes);
+                if ($current !== $review) throw new RuntimeException('The project, image or EEPROM changed. Review it again.');
+                $this->pruneSnapshots();
+                $id = (string) Str::uuid();
+                $path = self::projectImage($id);
+                File::replace(public_path($path), $bytes, 0644);
+                $this->put('usb_prep_batch', json_encode($current + ['id' => $id, 'eeprom_path' => $path], JSON_THROW_ON_ERROR));
+                $this->put('usb_prep_until', '0');
+            });
+            // A board may already be waiting in USB boot when rpiboot starts.
             $this->ensureBoot();
         });
     }
 
-    public function stop(): void
+    public function stop(?string $expectedBatch = null): void
     {
-        $this->change(function () {
-            $this->put('usb_prep_until', '0');
+        $this->change(function () use ($expectedBatch) {
+            DB::transaction(function () use ($expectedBatch) {
+                if (($this->batch()['id'] ?? null) !== $expectedBatch) {
+                    throw new RuntimeException('USB Prep changed. Refresh the Dashboard before stopping it.');
+                }
+                $this->endMode();
+            });
             $this->boot->restore();
         });
+    }
+
+    /** Called inside the same transaction as Stop or replacement of USB settings. */
+    public function endMode(): void
+    {
+        $this->put('usb_prep_until', '0');
+        $batch = $this->batch();
+        if (!$batch) return;
+        Setting::whereKey('usb_prep_batch')->delete();
+        foreach (UsbPrepBoard::where('batch_id', $batch['id'])->whereIn('state', ['issued', 'retry'])->get() as $board) {
+            $this->cancelBoard($board, 'USB Prep stopped before this board began writing.', 'cancelled');
+        }
+        $this->cleanupEeprom($batch['id']);
+    }
+
+    /** The restored database represents a different instant on the stand; no saved USB writer can still report. */
+    public function cancelRestoredWrites(string $reason): void
+    {
+        if ($this->batch() !== null) $this->endMode();
+        $writes = UsbPrepBoard::whereIn('state', ['issued', 'running', 'retry'])->get();
+        foreach ($writes as $board) $this->cancelBoard($board, $reason);
+        foreach ($writes->pluck('batch_id')->unique() as $id) $this->cleanupEeprom($id);
+    }
+
+    public static function projectImage(string $batchId): string
+    {
+        return 'uploads/pieeprom-usb-batch-'.$batchId.'.bin';
+    }
+
+    /** A committed terminal report can release this batch's immutable EEPROM once the last writer has finished. */
+    public function cleanupEeprom(string $batchId): void
+    {
+        DB::afterCommit(function () use ($batchId) {
+            if (!Str::isUuid($batchId) || ($this->batch()['id'] ?? null) === $batchId
+                || UsbPrepBoard::where('batch_id', $batchId)->whereIn('state', ['issued', 'running'])->exists()) return;
+            if ($batchId === UsbPrepBoard::LEGACY_BATCH) {
+                $projectId = UsbPrepBoard::where('batch_id', $batchId)->value('project_id');
+                if ($projectId) File::delete(public_path('uploads/pieeprom-usb-project-'.$projectId.'.bin'));
+            } else {
+                File::delete(public_path(self::projectImage($batchId)));
+            }
+        });
+    }
+
+    /** Recover snapshots left by a process interrupted between the filesystem write and the SQLite commit. */
+    private function pruneSnapshots(): void
+    {
+        // start() holds the write transaction and has checked that no batch is accepting boards.
+        $keep = [];
+        foreach (UsbPrepBoard::whereIn('state', ['issued', 'running'])->get(['batch_id', 'project_id']) as $board) {
+            $name = $board->batch_id === UsbPrepBoard::LEGACY_BATCH ? 'pieeprom-usb-project-'.$board->project_id.'.bin' : basename(self::projectImage($board->batch_id));
+            $keep[$name] = true;
+        }
+        foreach (glob(public_path('uploads/pieeprom-usb-*.bin')) ?: [] as $file) {
+            $name = basename($file);
+            if (!isset($keep[$name]) && preg_match('/\Apieeprom-usb-(?:batch-[a-f0-9-]{36}|project-[0-9]+)\.bin\z/', $name)) File::delete($file);
+        }
+    }
+
+    public function failedProject(Cm $cm): void
+    {
+        if (!$cm->report_token) return;
+        $query = UsbPrepBoard::whereKey($cm->serial)->where('run', hash('sha256', $cm->report_token))->whereIn('state', ['issued', 'running']);
+        $batchId = (clone $query)->value('batch_id');
+        if ($batchId && $query->update(['state' => 'failed', 'error' => $cm->phase_detail])) {
+            Cache::forget('usb-project-script:'.hash('sha256', $cm->report_token));
+            $this->cleanupEeprom($batchId);
+        }
+    }
+
+    private function cancelBoard(UsbPrepBoard $board, string $reason, string $state = 'failed'): void
+    {
+        $cm = Cm::where('serial', $board->serial)->first();
+        if ($cm?->report_token && hash_equals($board->run, hash('sha256', $cm->report_token))) {
+            if ($cm->isActive()) $cm->markFailed($reason);
+            $cm->report_token = Str::random(40);
+            $cm->save();
+        }
+        $board->update(['state' => $state, 'error' => $reason]);
+        Cache::forget('usb-project-script:'.$board->run);
+    }
+
+    public function allowRetry(string $batchId, string $serial, int $attempt): bool
+    {
+        return DB::transaction(function () use ($batchId, $serial, $attempt) {
+            $batch = $this->batch();
+            if (($batch['id'] ?? null) !== $batchId) return false;
+            $board = UsbPrepBoard::whereKey($serial)->where('batch_id', $batchId)->where('attempt', $attempt)
+                ->whereIn('state', ['done', 'failed', 'blocked', 'retry'])->first();
+            if (!$board) return false;
+            if ($reason = $this->batchProblem($batch)) throw new RuntimeException($reason);
+            return $board->state === 'retry' || $board->update(['state' => 'retry', 'error' => null]);
+        });
+    }
+
+    public function batchProblem(array $batch): ?string
+    {
+        try {
+            $current = $this->reviewProject($batch['project_id']);
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+        return $current['fingerprint'] === $batch['fingerprint'] && $current['image'] === $batch['image']
+            ? null : 'The approved USB project changed. Stop the batch and review it again.';
+    }
+
+    public function boards(string $batchId): Collection
+    {
+        return UsbPrepBoard::where('batch_id', $batchId)->orderByDesc('updated_at')->orderBy('serial')->get();
+    }
+
+    public function reviewProject(int $projectId): array
+    {
+        return $this->projectReview($projectId, $bytes);
+    }
+
+    private function projectReview(int $projectId, ?string &$bytes): array
+    {
+        $project = Project::with('image')->find($projectId);
+        $image = $project?->image;
+        if (!$image || strtolower((string) $project->device) !== 'cm4' || $project->storage !== '/dev/mmcblk0') {
+            throw new RuntimeException('Choose a CM4 project with an image for eMMC.');
+        }
+        if ($reason = $image->notReadyReason()) throw new RuntimeException($reason);
+        $split = $project->split_image && $image->splitReady();
+        $source = $split ? $image->splitPath() : $image->imagepath();
+        clearstatcache(true, $source);
+        $stat = is_file($source) && is_readable($source) ? stat($source) : false;
+        if (!$stat || !$stat['size']) {
+            throw new RuntimeException('The selected image file is missing or unreadable.');
+        }
+        if ($split) {
+            $offsets = $image->splitOffsets();
+            if ($stat['size'] !== (int) end($offsets)) throw new RuntimeException('The split image length does not match its stored offsets.');
+        }
+        if (!preg_match('/\A[0-9a-f]{64}\z/', (string) $image->uncompressed_sha256)
+            || !$image->uncompressed_size || $image->uncompressed_size % 512 !== 0) {
+            throw new RuntimeException('The uncompressed image size and SHA-256 must be ready for verification.');
+        }
+        if ($project->getRawOriginal('station_setup') !== null) {
+            throw new RuntimeException('Use enrolled USB boot with an image-only project to preserve the station boot key.');
+        }
+        $firmware = $project->eeprom_firmware ?: (string) $this->firmware();
+        $bytes = EepromImage::forFirmware($firmware, (string) ($project->eeprom_firmware ? $project->eeprom_settings : $this->settings()));
+        $sha = hash('sha256', $bytes);
+        return [
+            'project_id' => $project->id, 'project' => $project->name, 'image' => $image->filename,
+            'image_sha' => $image->uncompressed_sha256, 'firmware' => $firmware, 'eeprom_sha' => $sha,
+            'fingerprint' => hash('sha256', ReprovisionIntent::fingerprint($project, $sha)
+                .json_encode([$project->orderedScripts()->pluck('scripts.id'), basename($source), $offsets ?? [],
+                    $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']], JSON_THROW_ON_ERROR)),
+        ];
     }
 
     /** A board came: the hour starts again (a stopped mode stays stopped). */
     public function touch(): void
     {
         $this->locked(function () {
-            if ($this->active()) $this->extend();
+            if (($this->until() ?? 0) > now()->timestamp) $this->extend();
         });
     }
 
@@ -84,6 +262,7 @@ class UsbPrep
     {
         // Backups, updates and role changes can temporarily stop USB boot. Let them finish.
         app(NetworkChangeGate::class)->start(function () {
+            $this->expireInterruptedWrites();
             if (!$this->active() && !$this->boot->owned()) return;
 
             $this->locked(function () {
@@ -96,12 +275,34 @@ class UsbPrep
         });
     }
 
+    private function expireInterruptedWrites(): void
+    {
+        $cutoff = now()->subHours(Cm::ACTIVE_HOURS);
+        DB::transaction(function () use ($cutoff) {
+            // An unplugged board cannot poll to discover a rejected retry.
+            if ($batch = $this->batch()) {
+                $pending = UsbPrepBoard::where('batch_id', $batch['id'])->where('state', 'retry');
+                if ($pending->exists() && ($reason = $this->batchProblem($batch))) {
+                    $pending->update(['state' => 'blocked', 'error' => $reason]);
+                }
+            }
+            $boards = UsbPrepBoard::whereIn('state', ['issued', 'running'])->where('updated_at', '<', $cutoff)->get();
+            foreach ($boards as $board) {
+                $cm = Cm::where('serial', $board->serial)->first();
+                if ($cm?->report_token && hash_equals($board->run, hash('sha256', $cm->report_token))
+                    && $cm->isActive() && $cm->progress_updated_at?->gte($cutoff)) continue;
+                $this->cancelBoard($board, 'The USB board stopped reporting. Check its power and USB connection before retrying.');
+                $this->cleanupEeprom($board->batch_id);
+            }
+        });
+    }
+
     private function ensureBoot(): void
     {
         try {
             $this->boot->ensureRunning();
         } catch (RuntimeException $error) {
-            $this->put('usb_prep_until', '0');
+            DB::transaction(fn () => $this->endMode());
             try {
                 $this->boot->restore();
             } catch (RuntimeException $cleanup) {

@@ -2,17 +2,81 @@
 
 namespace App\Http\Livewire;
 
+use App\Models\Project;
 use App\Services\UsbPrep;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
-/* Dashboard (2.12): the tile of the USB preparation: its button, and the state of the boards it prepared lately (the last one in
-   words, the others counted). A board that starts an ordinary run stops being a prepared one (usb_prep_at is emptied) */
 class UsbPrepPanel extends Component
 {
-    /** the boards of the tile: prepared within this many minutes */
+    /** Show recent bootloader-only preparations for this many minutes. */
     const MINUTES = 120;
 
     public $error;
+    public bool $choosing = false;
+    public ?int $projectId = null;
+    #[Locked]
+    public ?array $review = null;
+
+    public function chooseProject(): void
+    {
+        $this->choosing = true;
+        $this->projectId = Project::getActive()?->id;
+        $this->review = null;
+        $this->error = null;
+        if ($this->projectId !== null) {
+            $this->reviewProject();
+        }
+    }
+
+    public function reviewProject(): void
+    {
+        abort_unless(auth()->check(), 403);
+        $this->review = null;
+        try {
+            $this->review = app(UsbPrep::class)->reviewProject((int) $this->projectId);
+            $this->error = null;
+        } catch (\RuntimeException $error) {
+            $this->error = $error->getMessage();
+        }
+    }
+
+    public function editProject(): void
+    {
+        $this->reset('review', 'error');
+    }
+
+    public function cancelProject(): void
+    {
+        $this->reset('choosing', 'projectId', 'review', 'error');
+    }
+
+    public function startProject(): void
+    {
+        abort_unless(auth()->check(), 403);
+        if (!$this->review || $this->review['project_id'] !== $this->projectId) {
+            $this->error = 'Review the project and image first.';
+            return;
+        }
+        try {
+            app(UsbPrep::class)->start($this->review);
+            $this->cancelProject();
+        } catch (\RuntimeException $error) {
+            $this->review = null;
+            $this->error = $error->getMessage();
+        }
+    }
+
+    public function flashAgain(string $batchId, string $serial, int $attempt): void
+    {
+        abort_unless(auth()->check(), 403);
+        try {
+            $allowed = app(UsbPrep::class)->allowRetry($batchId, $serial, $attempt);
+            $this->error = $allowed ? null : 'The board or USB batch has changed. Check the current status.';
+        } catch (\RuntimeException $error) {
+            $this->error = $error->getMessage();
+        }
+    }
 
     public function start()
     {
@@ -24,11 +88,12 @@ class UsbPrepPanel extends Component
         }
     }
 
-    public function stop()
+    public function stop(?string $batchId = null): void
     {
+        abort_unless(auth()->check(), 403);
         try {
-            app(UsbPrep::class)->stop();
-            $this->error = null;
+            app(UsbPrep::class)->stop($batchId);
+            $this->cancelProject();
         } catch (\RuntimeException $e) {
             $this->error = $e->getMessage();
         }
@@ -37,14 +102,20 @@ class UsbPrepPanel extends Component
     public function render()
     {
         $prep = app(UsbPrep::class);
+        $batch = $prep->batch();
+        $minutes = $batch ? 0 : max(0, (int) ceil((($prep->until() ?? 0) - now()->timestamp) / 60));
+        $active = $batch !== null || $minutes > 0;
 
         return view('livewire.usb-prep-panel', [
-            'active' => $prep->active(),
-            'minutes' => $prep->active() ? (int) ceil(($prep->until() - now()->getTimestamp()) / 60) : 0,
-            'problem' => $prep->problem(),
-            // the last prepared first (the same minute: the later row)
-            'boards' => $prep->recent(20)->filter(fn ($cm) => $cm->usb_prep_at->gt(now()->subMinutes(self::MINUTES)))
-                ->sort(fn ($a, $b) => [$b->usb_prep_at->getTimestamp(), $b->id] <=> [$a->usb_prep_at->getTimestamp(), $a->id])->values(),
+            'batch' => $batch,
+            'activeProject' => !$active && !$this->choosing ? Project::getActive() : null,
+            'batchBoards' => $batch ? $prep->boards($batch['id']) : [],
+            'projects' => $this->choosing && !$this->review ? Project::whereNotNull('image_id')->orderBy('name')->get(['id', 'name']) : [],
+            'active' => $active,
+            'minutes' => $minutes,
+            'problem' => !$active && !$this->choosing ? $prep->problem() : null,
+            'boards' => $active && !$batch ? $prep->recent(20)->filter(fn ($cm) => $cm->usb_prep_at->gt(now()->subMinutes(self::MINUTES)))
+                ->sort(fn ($a, $b) => [$b->usb_prep_at->getTimestamp(), $b->id] <=> [$a->usb_prep_at->getTimestamp(), $a->id])->values() : collect(),
         ]);
     }
 }

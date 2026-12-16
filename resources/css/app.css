@@ -290,6 +290,25 @@ body { background: var(--page); color: var(--text); }
     .cmp-tile-fail { background: var(--neg-bg); }   /* the whole background: the warm light --card is a gradient */
     .cmp-tile .num { font-size: var(--tile-num); font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
     .cmp-tile .label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+    /* USB prep shares a 320px slot with the summary on wide displays. Size to the tile. */
+    .cmp-usb-prep { container-type: inline-size; }
+    .cmp-usb-prep .cmp-btn { min-height: 44px; max-width: 100%; white-space: normal; }
+    .cmp-usb-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .cmp-usb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cmp-usb-boards td { overflow-wrap: anywhere; padding-block: 4px; }
+    @media (min-width: 1440px) {
+        .cmp-batch-summary:has(~ .contents .cmp-usb-expanded) { grid-column: 4 / -1; }
+    }
+    @container (max-width: 34rem) {
+        .cmp-usb-options { display: grid; grid-template-columns: minmax(0, 1fr); }
+        .cmp-usb-actions .cmp-btn { flex: 1 1 auto; }
+        .cmp-usb-boards, .cmp-usb-boards tbody { display: block; }
+        .cmp-usb-boards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .cmp-usb-boards tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
+            align-items: center; border-top: 1px solid var(--line); padding-block: 8px; }
+        .cmp-usb-boards td { padding: 0; border: 0; height: auto; }
+        .cmp-usb-boards td:first-child { grid-column: 1 / -1; }
+    }
     .cmp-bar { width: 112px; height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; flex-shrink: 0; }
     .cmp-bar > span { display: block; height: 100%; }
     .cmp-qr { background: #ffffff; }   /* a QR code needs its light quiet zone in every theme */

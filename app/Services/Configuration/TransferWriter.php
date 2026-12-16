@@ -13,6 +13,7 @@ use App\Models\Script;
 use App\Models\Setting;
 use App\Services\Sensor\ModuleMark;
 use App\Services\Sensor\SavedAccounts;
+use App\Services\UsbPrep;
 use App\Support\FpmsPanelSettings;
 use Illuminate\Support\Facades\Crypt;
 
@@ -126,7 +127,7 @@ class TransferWriter
                 $set('usb_prep_settings', $values['settings']);
                 // A new image must be built through the ordinary USB-prep settings flow.
                 $set('usb_prep_sha256', '');
-                $set('usb_prep_until', '');
+                app(UsbPrep::class)->endMode();
                 $followups['usb_prep'] = true;
                 break;
             case 'display':

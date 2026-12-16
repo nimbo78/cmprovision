@@ -23,6 +23,13 @@ class PackagingTest extends TestCase
             'the owners are right before artisan writes as the web user');
     }
 
+    public function test_postinst_preserves_the_ctime_of_already_owned_usb_images(): void
+    {
+        $postinst = $this->file('debian/postinst');
+        $this->assertDoesNotMatchRegularExpression('/chown -R[^\n]*public\/uploads/', $postinst);
+        $this->assertStringContainsString('find "$APP/public/uploads" \( ! -user www-data -o ! -group www-data \) -execdir chown -h www-data:www-data {} +', $postinst);
+    }
+
     public function test_configure_refreshes_a_running_display_reader_without_starting_an_inactive_one()
     {
         if (!is_executable('/bin/sh'))

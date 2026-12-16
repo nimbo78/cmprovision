@@ -1,3 +1,13 @@
+cmprovision4 (2.30.32) trixie; urgency=medium
+
+  * Boot CM4 boards over USB and write the selected project over Ethernet
+    in one batch. Verify eMMC before Done and require an explicit retry
+    for each repeated write. Keep timed bootloader preparation available.
+  * Show USB to Ethernet batches on the Dashboard, HDMI and FPMS panels.
+    Keep retry status visible and preserve unchanged uploads on upgrade.
+
+ -- cmprovision contributors <cmprovision@localhost>  Wed, 16 Dec 2026 03:50:00 +0000
+
 cmprovision4 (2.30.31) trixie; urgency=medium
 
   * Show the management uplink, station role and provisioning interface

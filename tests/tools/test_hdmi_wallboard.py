@@ -38,6 +38,17 @@ def snapshot():
                 modules=[device()], switches=[], counts=dict(done=0, running=1, failed=0, stale=0))
 
 
+class UsbPrepHeaderTest(unittest.TestCase):
+    def test_batch_and_timer_have_distinct_badges_on_both_console_widths(self):
+        for width in (80, 160):
+            with self.subTest(width=width):
+                data = dict(generated_at=100, usb_prep_until=0, usb_prep_batch_active=True)
+                self.assertIn('[USB->ETH]', w.frame(data, width, 35, now=101).plain())
+                data.update(usb_prep_batch_active=False, usb_prep_until=102)
+                self.assertIn('[USB Prep]', w.frame(data, width, 35, now=101).plain())
+                self.assertNotIn('[USB', w.frame(data, width, 35, now=102).plain())
+
+
 class RescueWifiTest(unittest.TestCase):
     def test_automatic_qr_uses_activation_deadline_without_extending_on_poll(self):
         status = dict(schema=1, active=True, state='active', ssid='Lab rescue', started_at=100, checked_at=1000)

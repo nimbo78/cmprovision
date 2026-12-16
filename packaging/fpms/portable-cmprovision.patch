@@ -10635,10 +10635,10 @@ index 0000000..8189acc
 +                COLORS.update(old)
 diff --git a/fpms/integrations/cmprovision_classic.py b/fpms/integrations/cmprovision_classic.py
 new file mode 100644
-index 0000000..276123b
+index 0000000..6a0bd5d
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,383 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10815,18 +10815,19 @@ index 0000000..276123b
 +        draw.rounded_rectangle((3, 3, 21, 19), radius=3, fill=COLORS["accent"])
 +        # the tile is 3..21 by 3..19 and the lettering is 13 px wide (x 6..18) and 5 px high (y 9..13): the same margin on both sides
 +        draw.text((6, 5), "cm", font=panel.small, fill=contrast_ink(COLORS["accent"]))
++        from .display_details import usb_prep_label
++
++        prep = usb_prep_label(panel.data, compact=True)
 +        label(
 +            27,
 +            4,
 +            "Device" if panel.detail else PAGES[panel.page],
 +            font=panel.small,
-+            width=97,
++            width=48 if prep else 97,
 +        )
-+        from .display_details import usb_prep_active
-+
-+        if usb_prep_active(panel.data):
++        if prep:
 +            draw.rounded_rectangle((77, 3, 124, 19), radius=3, fill=COLORS["panel"])
-+            draw.text((100, 11), "USB Prep", font=panel.tiny, fill=COLORS["warn"], anchor="mm")
++            draw.text((100, 11), prep, font=panel.tiny, fill=COLORS["warn"], anchor="mm")
 +        draw.line((3, 23, 124, 23), fill=COLORS["line"])
 +        if panel.problem:
 +            label(
@@ -11400,10 +11401,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..de648e4
+index 0000000..5a498bc
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1089 @@
+@@ -0,0 +1,1090 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11503,7 +11504,7 @@ index 0000000..de648e4
 +    """The cm tile, the title, and at the right the dots of the pages, or the age of old data in yellow; on Errors the
 +    red count of modules that need a look."""
 +    from .cmprovision import PAGES
-+    from .display_details import usb_prep_active
++    from .display_details import usb_prep_label
 +
 +    body, title_font = fonts.font("body"), fonts.font("title")
 +    d.rounded_rectangle((0, 0, 17, 13), radius=3, fill=P["accent"])
@@ -11511,8 +11512,9 @@ index 0000000..de648e4
 +    right = 127
 +    # Overview tells the age in its yellow band instead of the project line
 +    age = panel.age_label() if panel.page != 0 or panel.detail else ""
-+    if usb_prep_active(panel.data):
-+        right -= chip(img, d, right, 6.5, "USB Prep", "warn") + 3
++    if prep := usb_prep_label(panel.data, compact=True):
++        title_font = body
++        right -= chip(img, d, right, 6.5, prep, "warn", fonts.font("code"), padx=2) + 3
 +    elif age:
 +        right -= chip(img, d, right, 6.5, age, "warn") + 3
 +    else:
@@ -13341,10 +13343,10 @@ index 0000000..0e0ea7f
 +WantedBy=multi-user.target
 diff --git a/tests/test_cmprovision.py b/tests/test_cmprovision.py
 new file mode 100644
-index 0000000..8a75964
+index 0000000..65c8c45
 --- /dev/null
 +++ b/tests/test_cmprovision.py
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,521 @@
 +import json
 +import os
 +import signal
@@ -13442,6 +13444,22 @@ index 0000000..8a75964
 +    p = Panel(config, snapshot)
 +    p.refresh(now=101, force=True)
 +    return p
++
++
++@pytest.mark.parametrize("theme", ["classic", "new"])
++def test_usb_batch_header_survives_without_a_timer_and_disappears_on_stop(panel, theme):
++    panel.data["panel"]["theme"] = theme
++    def header():
++        return panel.frame().crop((75, 0, 128, 22)).tobytes()
++
++    idle = header()
++    panel.data.update(usb_prep_until=0, usb_prep_batch_active=True)
++    batch = header()
++    assert batch != idle
++    panel.data.update(usb_prep_batch_active=False)
++    assert header() == idle
++    panel.data.update(usb_prep_until=4102444800)
++    assert header() not in (idle, batch)
 +
 +
 +def test_pure_import_does_not_pull_in_wlanpi_or_hardware():
@@ -17520,10 +17538,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..399d89e
+index 0000000..0501d4a
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,946 @@
+@@ -0,0 +1,965 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -17642,11 +17660,11 @@ index 0000000..399d89e
 +        self.image.paste(tile, (x, y), tile)
 +
 +    @staticmethod
-+    def pill_width(caption, symbol=None):
-+        return round(font(14, "bold").getlength(caption)) + (34 if symbol else 14)
++    def pill_width(caption, symbol=None, weight="bold"):
++        return round(font(14, weight).getlength(caption)) + (34 if symbol else 14)
 +
-+    def pill(self, x, y, caption, color="muted", symbol=None):
-+        width = self.pill_width(caption, symbol)
++    def pill(self, x, y, caption, color="muted", symbol=None, *, weight="bold"):
++        width = self.pill_width(caption, symbol, weight)
 +        fill = {"accent": "tint", "muted": "raised"}.get(color, color + "_tint")
 +        self.draw.rounded_rectangle((x, y, x + width - 1, y + 23), radius=6, fill=self.c[fill])
 +        if symbol:
@@ -17655,7 +17673,7 @@ index 0000000..399d89e
 +            self.draw,
 +            (x + (21 if symbol else 0), y, x + width - 1, y + 23),
 +            caption,
-+            font(14, "bold"),
++            font(14, weight),
 +            self.c[color],
 +        )
 +        return x + width
@@ -17811,9 +17829,36 @@ index 0000000..399d89e
 +                p.key("CENTER")
 +            return
 +
-+    def frame(self, now=None):
-+        from .display_details import usb_prep_active
++    def header_action(self, title, symbol, key):
++        # Keep the whole end of the bar tappable, including the padding above and below.
++        self.draw.rounded_rectangle((679, 12, 779, 43), radius=8, fill=self.c["raised"])
++        width = 18 + 6 + round(font(16, "bold").getlength(title))
++        ink = self.c["fg"]
++        icon_caption(self.draw, 730 - width // 2, 27.5, symbol, title, ink, ink, 18, 16, 6)
++        self.targets.append(((665, 3, 793, 52), ("key", key)))
 +
++    def station_header(self, age):
++        from .display_details import usb_prep_label
++
++        host = text(self.panel.data.get("host") or "Station")
++        prep = usb_prep_label(self.panel.data)
++        # Reserve status space before sizing the hostname's scrolling window.
++        right = 653
++        if age:
++            caption = age + " old"
++            # Keep the marquee running when the number of seconds changes.
++            age_slot = 115
++            width = min(age_slot, round(font(15).getlength(caption)) + 1)
++            self.label(right - width, 21, caption, 15, "warn", width)
++            right -= age_slot + 12
++        if prep:
++            right -= self.pill_width(prep, weight="mono") + 12
++        self.label(215, 21, host, 16, "muted", right - 215, "mono", hostname=True)
++        if prep:
++            end = min(right, 215 + round(font(16, "mono").getlength(host)))
++            self.pill(end + 12, 16, prep, "warn", weight="mono")
++
++    def frame(self, now=None):
 +        p = self.panel
 +        if p.page == 1 and p.detail is None and self.history and self.history[0][0] == 1:
 +            # A poll closed the card of a switch which stopped answering.
@@ -17843,23 +17888,15 @@ index 0000000..399d89e
 +        self.draw.rectangle((0, 0, 799, 55), fill=self.c["surface"])
 +        self.draw.line((0, 55, 799, 55), fill=self.c["line"])
 +        self.logo(16, 7, 42)
-+        self.label(69, 19, "cmprovision", 20, width=132, weight="bold")
++        self.label(69, 20, "cmprovision", 20, width=132, weight="bold")
 +        self.draw.line((200, 17, 200, 38), fill=self.c["line"])
-+        self.label(215, 19, p.data.get("host") or "Station", 16, "muted", 274, "mono", hostname=True)
 +        modal = setup or power or rescue
++        self.station_header("" if modal else p.age_label())
 +        if modal or detail or self.history:
 +            if not setup or rescue:
-+                self.button((665, 7, 779, 52), "Back", ("key", "KEY2"))
++                self.header_action("Back", "back", "KEY2")
 +        elif p.power_menu:
-+            self.draw.rounded_rectangle((665, 7, 779, 52), radius=9, fill=self.c["raised"])
-+            self.mark(680, 19, "System", 20, "fg")
-+            self.label(708, 21, "System", 17, "fg", 64, "bold")
-+            self.targets.append(((665, 7, 779, 52), ("key", "KEY3")))
-+        age_x = 517
-+        if usb_prep_active(p.data):
-+            age_x = self.pill(500, 16, "USB Prep", "warn") + 10
-+        if p.age_label() and not modal:
-+            self.label(age_x, 23, p.age_label() + " old", 15, "warn", 656 - age_x)
++            self.header_action("System", "System", "KEY3")
 +        if rescue:
 +            self.rescue()
 +        elif setup:
@@ -18751,10 +18788,10 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..03522f5
+index 0000000..807d700
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
-@@ -0,0 +1,712 @@
+@@ -0,0 +1,788 @@
 +from types import SimpleNamespace
 +import pytest
 +from PIL import Image, ImageDraw
@@ -18996,6 +19033,82 @@ index 0000000..03522f5
 +                for (x0, y0, x1, y1), _ in menu.targets:
 +                    assert 0 <= x0 < x1 < 800 and 0 <= y0 < y1 < 480
 +                    assert min(x1 - x0 + 1, y1 - y0 + 1) >= 44
++
++
++def test_usb_batch_and_bootloader_labels_are_distinct_on_all_tabs(tmp_path, monkeypatch):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.enabled, panel.age = True, 1
++    panel.data = {"usb_prep_until": 0, "usb_prep_batch_active": True}
++    menu = TouchMenu(panel)
++    seen = []
++    draw = menu.pill
++
++    def pill(x, y, caption, *args, **kwargs):
++        right = draw(x, y, caption, *args, **kwargs)
++        if caption.startswith("USB"):
++            seen.append(caption)
++            assert right < 665
++        return right
++
++    monkeypatch.setattr(menu, "pill", pill)
++    for page in range(5):
++        panel.page = page
++        menu.frame()
++    assert seen == ["USB \u2192 ETH"] * 5
++    panel.data["usb_prep_batch_active"] = False
++    seen.clear()
++    menu.frame()
++    assert not seen
++    panel.data["usb_prep_until"] = 4102444800
++    menu.frame()
++    assert seen == ["USB Prep"]
++
++
++@pytest.mark.parametrize("host", ["demo", "station-demo", "station-" + "x" * 50])
++def test_header_usb_badge_follows_visible_host_and_leaves_room_for_age(tmp_path, monkeypatch, host):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", power_client=lambda _: None)
++    panel.enabled, panel.age = True, 720
++    panel.data = {"host": host, "usb_prep_batch_active": True}
++    menu = TouchMenu(panel)
++    spans = {}
++    label, pill = menu.label, menu.pill
++
++    def track_label(x, y, value, size=20, color="fg", width=730, weight="regular", **kwargs):
++        if value == host or value == "12 min old":
++            length = round(font(size, weight).getlength(value))
++            spans[value] = (x, x + min(width, length))
++            if value != host:
++                assert length <= width
++        return label(x, y, value, size, color, width, weight, **kwargs)
++
++    def track_pill(x, y, caption, *args, **kwargs):
++        right = pill(x, y, caption, *args, **kwargs)
++        if caption.startswith("USB"):
++            spans["usb"] = (x, right)
++        return right
++
++    monkeypatch.setattr(menu, "label", track_label)
++    monkeypatch.setattr(menu, "pill", track_pill)
++    menu.frame()
++    assert 10 <= spans["usb"][0] - spans[host][1] <= 16
++    assert spans["usb"][1] + 8 <= spans["12 min old"][0]
++    assert spans["12 min old"][1] < 665
++    badge = spans["usb"]
++    panel.age = 59
++    menu.frame()
++    assert badge == spans["usb"]
++
++
++def test_header_actions_are_compact_but_accept_taps_outside_the_visible_button(tmp_path):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", power_client=lambda _: None)
++    menu = TouchMenu(panel)
++    for key in ("KEY3", "KEY2", "KEY3"):
++        frame = menu.frame()
++        x0, y0, x1, y1 = next(box for box, action in menu.targets if action == ("key", key))
++        assert x1 - x0 + 1 >= 100 and y1 - y0 + 1 >= 44
++        assert frame.getpixel((730, 9)) == frame.getpixel((730, 46)) == frame.getpixel((790, 9))
++        assert frame.getpixel((730, 14)) != frame.getpixel((790, 14))
++        menu.tap(730, 9)
 +
 +
 +def test_real_cycle_and_switch_group_labels_are_readable(tmp_path, monkeypatch):
