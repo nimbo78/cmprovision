@@ -9,7 +9,7 @@ use App\Models\Setting;
 
 class ReprovisionIntent
 {
-    public static function fingerprint(Project $project): string
+    public static function fingerprint(Project $project, ?string $eepromSha = null): string
     {
         $project = $project->fresh() ?? $project;
         $data = $project->only($project->getFillable());
@@ -18,7 +18,7 @@ class ReprovisionIntent
         $data['scripts'] = $project->scripts()->orderBy('scripts.id')->get()->map(fn ($s) => $s->only(['id','name','script_type','bg','priority','script']))->all();
         $data['packages'] = $project->packages()->orderBy('packages.id')->get()->map(fn ($p) => $p->only(['id','filename_on_server','sha256']))->all();
         $data['label'] = $project->label?->getAttributes();
-        $data['eeprom'] = Setting::find('active_eeprom_sha256')?->value;
+        $data['eeprom'] = $eepromSha ?? Setting::find('active_eeprom_sha256')?->value;
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
     }
 

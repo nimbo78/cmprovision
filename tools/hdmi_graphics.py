@@ -498,12 +498,12 @@ def header(p, board, data, stale):
                 ("Failed",counts.get("failed",0),"bad"), ("Silent",counts.get("stale",0),"warn"))
     counter_start = right-6*84
     p.label(margin, 105, "Provisioning stand", 38, weight="bold")
-    if details.usb_prep_active(data, p.now):
+    if caption := details.usb_prep_label(data, p.now):
         x = margin + p.measure("Provisioning stand", 38, "bold") + 18
-        caption = "USB Prep"
-        w = p.measure(caption, 17, "bold") + 24
+        # The bundled Nunito subset has no arrow glyph. Measure with the same face we draw.
+        w = p.measure(caption, 17, "mono") + 24
         p.rect(x, 91, w, 28, "amber", radius=7)
-        p.label(x + 12, 105, caption, 17, "warn", "bold")
+        p.label(x + 12, 105, caption, 17, "warn", "mono")
     p.label(margin, 146, "Project", 17, "muted")
     project = clean(data.get("project") or "None active")
     project_width = min(p.w*.28, max(90,p.measure(project,17,"bold")))

@@ -483,11 +483,12 @@ def network_strip(c, data, y, limit=2):
 
 
 def header(c, data, now):
-    from display_details import usb_prep_active
+    from display_details import usb_prep_label
 
     counts = data.get('counts', {})
     rescue = rescue_banner(data)
-    prep = '[USB Prep]' if usb_prep_active(data, now) else ''
+    label = usb_prep_label(data, now, compact=True)
+    prep = f'[{label}]' if label else ''
     if c.cols >= 100:
         # Six columns by three rows are roughly square in a console font.
         # Keep the web mark's simple cm tile; the name is ordinary readable text.

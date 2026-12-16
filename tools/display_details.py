@@ -21,9 +21,12 @@ def faceplate_port_label(port, model):
     return str(number) if number is not None else str(interface)
 
 
-def usb_prep_active(data, now=None):
+def usb_prep_label(data, now=None, *, compact=False):
+    """A project batch runs until Stop, independently of the EEPROM-only timer."""
+    if data.get("usb_prep_batch_active") is True:
+        return "USB->ETH" if compact else "USB → ETH"
     until = data.get("usb_prep_until")
-    return type(until) is int and until > (time.time() if now is None else now)
+    return "USB Prep" if type(until) is int and until > (time.time() if now is None else now) else ""
 
 
 def record(value):

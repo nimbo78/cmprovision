@@ -1,30 +1,122 @@
-{{-- USB prep (2.12; one tile since 2.14.0): the last tile of the summary row of the Dashboard (the root is display: contents, so the tile
-     is a cell of that grid). A board connected over USB gets the bootloader (network boot first) and no image; it then goes to the
-     PoE switch. The tile does it all: the text under the title is the next step for the board prepared last (connect one, wait,
-     unplug it), so nothing opens below it while the mode is on and the layout of the page stays where it is. --}}
-@php($latest = $boards->first())
+@php
+    $latest = $boards->first();
+@endphp
 <div class="contents" @if ($active) wire:poll.5s @else wire:poll.30s @endif>
-    <section class="cmp-tile col-span-full min-[1440px]:col-span-1 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1" aria-labelledby="usb-prep-title">
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 id="usb-prep-title" class="font-bold">USB prep</h2>
-            @if ($active)<span class="cmp-chip cmp-chip-run"><span class="dot"></span>on · {{ $minutes }} min left</span>@endif
+    <section @class(['cmp-tile cmp-usb-prep col-span-full min-w-0', 'cmp-usb-expanded' => $batch || $choosing, 'min-[1440px]:col-span-1' => !$batch && !$choosing]) aria-labelledby="usb-prep-title">
+        <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h2 id="usb-prep-title" class="font-bold">USB prep</h2>
+                @if ($batch || (!$active && $choosing))
+                    <span class="cmp-chip cmp-chip-stale">USB → ETH</span>
+                @elseif ($active)
+                    <span class="cmp-chip cmp-chip-run"><span class="dot"></span>Bootloader only</span>
+                @endif
+                @if ($active)
+                    <span class="text-sm text-fg-muted">{{ $batch ? 'Accepting USB boards' : $minutes.' min left' }}</span>
+                @endif
+            </div>
+            @if ($active)
+                <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep">Stop</button>
+            @elseif ($choosing)
+                <button type="button" wire:click="cancelProject" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Cancel</button>
+            @else
+                <a href="{{ route('settings', ['tab' => 'provisioning']) }}#usb-prep" class="text-sm text-link hover:underline">Bootloader settings</a>
+            @endif
         </div>
-        {{-- the tile's title says what it is: the button says only what it does (its name for a screen reader has both) --}}
-        @if ($active)
-            <button type="button" wire:key="usb-prep-toggle" wire:click="stop" wire:loading.attr="disabled" class="cmp-btn" aria-label="Stop USB prep">Stop</button>
-        @else
-            <button type="button" wire:key="usb-prep-toggle" wire:click="start" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Start USB prep"
-                @disabled($problem !== null) @if ($problem) aria-describedby="usb-prep-note" @endif>Start</button>
-        @endif
-        <div class="col-span-2 text-sm" aria-live="polite">
+        <div class="mt-1 text-sm" aria-live="polite">
             @if ($error)
                 <p class="text-neg" role="alert">{{ $error }}</p>
+            @endif
+            @if (!$active && $choosing)
+                <p class="mb-2 text-fg-muted">Boot over USB and write the image over Ethernet in one pass. Keep both cables connected until Done.</p>
+                @if (!$review)
+                    <label for="usb-prep-project" class="block font-bold">Project</label>
+                    <select id="usb-prep-project" class="cmp-field w-full min-h-[44px]" wire:model="projectId">
+                        <option value="">Select a project</option>
+                        @foreach ($projects as $project)<option value="{{ $project->id }}">{{ $project->name }}</option>@endforeach
+                    </select>
+                    <button type="button" class="cmp-btn cmp-btn-secondary mt-2" wire:click="reviewProject" wire:loading.attr="disabled">Review write</button>
+                @else
+                    <p class="font-bold break-words">{{ $review['project'] }}</p>
+                    <dl class="mt-2 grid gap-2 lg:grid-cols-2">
+                        <div class="min-w-0">
+                            <dt class="font-bold">Image</dt>
+                            <dd class="break-all">{{ $review['image'] }}</dd>
+                            <dt class="text-fg-muted">Image SHA-256 (uncompressed)</dt>
+                            <dd class="font-mono text-xs break-all">{{ $review['image_sha'] }}</dd>
+                        </div>
+                        <div class="min-w-0">
+                            <dt class="font-bold">EEPROM firmware</dt>
+                            <dd class="break-all">{{ $review['firmware'] }}</dd>
+                            <dt class="text-fg-muted">EEPROM SHA-256</dt>
+                            <dd class="font-mono text-xs break-all">{{ $review['eeprom_sha'] }}</dd>
+                        </div>
+                    </dl>
+                    <p id="usb-prep-erase" class="mt-3 font-semibold">This will erase eMMC on each new USB-connected CM4 and write the reviewed image until you select Stop.</p>
+                    <div class="cmp-usb-actions mt-2">
+                        <button type="button" class="cmp-btn cmp-btn-secondary" wire:click="editProject" wire:loading.attr="disabled">Change project</button>
+                        <button type="button" class="cmp-btn cmp-btn-danger" wire:click="startProject" aria-describedby="usb-prep-erase" wire:loading.attr="disabled">Start batch and erase eMMC</button>
+                    </div>
+                @endif
             @elseif (!$active)
+                <div class="cmp-usb-options">
+                    <p class="min-w-0 break-words text-fg-muted">
+                        @if ($activeProject)
+                            Active project · <strong class="text-fg">{{ $activeProject->name }}</strong>
+                        @else
+                            No active project
+                        @endif
+                    </p>
+                    <div class="cmp-usb-actions">
+                        <button type="button" class="cmp-btn" wire:click="chooseProject" wire:loading.attr="disabled">{{ $activeProject ? 'Flash active project' : 'Choose project' }}</button>
+                        <button type="button" wire:key="usb-prep-toggle" wire:click="start" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Bootloader only"
+                            @disabled($problem !== null) @if ($problem) aria-describedby="usb-prep-note" @endif>Bootloader only</button>
+                    </div>
+                </div>
                 @if ($problem)
                     <p id="usb-prep-note" class="text-warn" role="status">{{ $problem }}</p>
+                @endif
+            @elseif ($batch)
+                <p class="font-bold break-words">{{ $batch['project'] }}</p>
+                <p class="break-all">Image · {{ $batch['image'] }}</p>
+                <p class="text-fg-muted">Keep USB and Ethernet connected until each board shows Done.</p>
+                @if ($batchBoards->isEmpty())
+                    <p class="mt-2">Waiting for the first USB board</p>
                 @else
-                    <p class="text-fg-muted">Set boards to boot from the network</p>
-                    <p><a href="{{ route('settings', ['tab' => 'provisioning']) }}#usb-prep" class="text-link hover:underline">Bootloader settings</a></p>
+                    <div class="mt-2">
+                        <table class="cmp-table cmp-usb-boards" aria-label="USB batch boards">
+                            <thead><tr><th scope="col">Board</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+                            <tbody>
+                                @foreach ($batchBoards as $board)
+                                    @php
+                                        [$chip, $status] = match ($board->state) {
+                                            'issued' => ['cmp-chip-idle', 'Waiting to start'],
+                                            'running' => ['cmp-chip-run', 'Writing'],
+                                            'done' => ['cmp-chip-ok', 'Done'],
+                                            'failed' => ['cmp-chip-fail', 'Failed'],
+                                            'blocked' => ['cmp-chip-fail', 'Retry blocked'],
+                                            'retry' => ['cmp-chip-stale', 'Retry requested'],
+                                        };
+                                    @endphp
+                                    <tr wire:key="usb-prep-{{ $batch['id'] }}-{{ $board->serial }}-{{ $board->attempt }}">
+                                        <td id="usb-board-{{ $board->serial }}">
+                                            <a href="{{ route('cm', $board->mac ?: $board->serial) }}" class="text-link hover:underline">{{ $board->hostname ?: $board->serial }}</a>
+                                            @if ($board->hostname)<div class="font-mono text-xs text-fg-muted">{{ $board->serial }}</div>@endif
+                                        </td>
+                                        <td>
+                                            <span class="cmp-chip {{ $chip }}"><span class="dot"></span>{{ $status }}</span>
+                                            @if ($board->error)<p class="text-neg break-words">{{ $board->error }}</p>@endif
+                                        </td>
+                                        <td class="text-right">
+                                            @if (in_array($board->state, ['done', 'failed', 'blocked'], true))
+                                                <button type="button" wire:click="flashAgain(@js($batch['id']), @js($board->serial), {{ $board->attempt }})" wire:loading.attr="disabled" aria-describedby="usb-board-{{ $board->serial }}" class="cmp-btn cmp-btn-secondary">Flash again</button>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
                 @endif
             @elseif (!$latest)
                 <p>Connect a board over USB</p>

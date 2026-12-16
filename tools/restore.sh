@@ -63,6 +63,46 @@ stop_readers()
     done
 }
 
+retire_restored_usb_prep()
+{
+    # A full restore can put back the single-board prototype and its code before this step.
+    # Match the saved digest without sending the live report token through shell arguments.
+    runuser -u www-data -- /usr/bin/php -r '
+        $db = new PDO("sqlite:".$argv[1], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $db->exec("BEGIN IMMEDIATE");
+        $table = $db->prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?");
+        $table->execute(["table", "settings"]);
+        if ($table->fetchColumn()) {
+            $read = $db->prepare("SELECT value FROM settings WHERE key = ?");
+            $read->execute(["usb_prep_project"]);
+            $saved = $read->fetchColumn();
+            if ($saved !== false) {
+                $grant = json_decode($saved, true);
+                if (in_array($grant["state"] ?? null, ["issued", "running"], true)
+                    && is_string($grant["serial"] ?? null) && is_string($grant["run"] ?? null)
+                    && in_array("report_token", $db->query("PRAGMA table_info(cms)")->fetchAll(PDO::FETCH_COLUMN, 1), true)) {
+                    $read = $db->prepare("SELECT report_token, phase, phase_detail FROM cms WHERE serial = ?");
+                    $read->execute([$grant["serial"]]);
+                    $cm = $read->fetch(PDO::FETCH_ASSOC);
+                    if ($cm && is_string($cm["report_token"]) && $cm["report_token"] !== ""
+                        && hash_equals($grant["run"], hash("sha256", $cm["report_token"]))) {
+                        $active = in_array($cm["phase"], ["preinstall", "write", "verify", "postinstall", "firstboot"], true);
+                        $db->prepare("UPDATE cms SET report_token = ?, phase = ?, phase_detail = ? WHERE serial = ?")
+                            ->execute([bin2hex(random_bytes(20)), $active ? "failed" : $cm["phase"],
+                                $active ? "USB project interrupted by backup restoration." : $cm["phase_detail"], $grant["serial"]]);
+                    }
+                }
+                $db->prepare("DELETE FROM settings WHERE key = ?")->execute(["usb_prep_project"]);
+                $db->prepare("UPDATE settings SET value = ? WHERE key = ?")->execute(["0", "usb_prep_until"]);
+            }
+        }
+        $db->exec("COMMIT");
+    ' "$APP/database/database.sqlite"
+    if runuser -u www-data -- "$APP/artisan" help backups:restore-finalize 2>/dev/null | grep -Fq -- '--usb-prep-only'; then
+        runuser -u www-data -- "$APP/artisan" backups:restore-finalize --usb-prep-only >/dev/null
+    fi
+}
+
 network_guard
 # This conffile may own the destination's HTTPS listener, certificates and ACLs.
 # Capture the choice before a snapshot package can replace the installed helper.
@@ -199,6 +239,7 @@ fi
 
 # Older snapshots can contain live grants. Invalidate those before restoring any listeners.
 if [ -f "$APP/database/database.sqlite" ]; then
+    retire_restored_usb_prep
     HAS_SETUP=$(runuser -u www-data -- sqlite3 -readonly "$APP/database/database.sqlite" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='station_setup_runs'")
     if [ "$HAS_SETUP" = 1 ]; then
         HAS_REQUIRED=$(runuser -u www-data -- sqlite3 -readonly "$APP/database/database.sqlite" "SELECT count(*) FROM pragma_table_info('cms') WHERE name='station_setup_required'")

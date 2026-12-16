@@ -100,6 +100,11 @@ class WallboardTest extends TestCase
 
         app(\App\Services\UsbPrep::class)->stop();
         $this->assertSame(0, $reader->current()['usb_prep_until']);
+        Setting::create(['key' => 'usb_prep_batch', 'value' => json_encode(['id' => (string) \Illuminate\Support\Str::uuid()])]);
+        $this->travel(2)->hours();
+        $this->assertTrue($reader->current()['usb_prep_batch_active']);
+        app(\App\Services\UsbPrep::class)->stop(app(\App\Services\UsbPrep::class)->batch()['id']);
+        $this->assertFalse($reader->current()['usb_prep_batch_active']);
     }
 
     public function test_switch_inventory_stays_cached_while_link_changes_and_refreshes_after_outage(): void

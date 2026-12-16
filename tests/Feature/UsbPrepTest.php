@@ -31,6 +31,8 @@ class UsbPrepTest extends TestCase
     const NET = '/scriptexecute?serial=' . self::SERIAL . '&model=CM4&storagesize=62500000&mac=' . self::MAC . '&bootmode=2';
 
     protected $dir;
+    private ?string $projectImageFile = null;
+    private ?string $projectEepromFile = null;
 
     protected function setUp(): void
     {
@@ -46,6 +48,9 @@ class UsbPrepTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach ([$this->projectImageFile, $this->projectEepromFile] as $file) {
+            if ($file !== null) File::delete($file);
+        }
         File::deleteDirectory($this->dir);
         @unlink(public_path('uploads/pieeprom-usbprep.bin'));
         parent::tearDown();
@@ -82,6 +87,179 @@ class UsbPrepTest extends TestCase
         $this->assertStringContainsString('Enrolled boot cannot replace the station boot key', $script);
         $this->assertStringNotContainsString('pieeprom-usbprep.bin', $script);
         $this->assertDatabaseMissing('cms', ['serial' => self::SERIAL]);
+    }
+
+    private const BOOT = '00000000-0000-4000-8000-000000000001';
+
+    private function startUsbBatch(): Project
+    {
+        $project = $this->activeProject();
+        $image = $project->image;
+        $image->filename_on_server = basename($this->dir).'.img.gz';
+        $image->save();
+        $this->projectImageFile = $image->imagepath();
+        file_put_contents($this->projectImageFile, gzencode(str_repeat('x', 512)));
+        $this->prep()->start($this->prep()->reviewProject($project->id));
+        $this->projectEepromFile = public_path($this->prep()->batch()['eeprom_path']);
+        return $project;
+    }
+
+    private function secondUsbUrl(string $url): string
+    {
+        return str_replace([self::SERIAL, self::MAC, str_repeat('7', 32)],
+            ['0000000000000002', '02:00:00:00:00:02', str_repeat('8', 32)], $url);
+    }
+
+    private function finishUsbWrite(string $serial): void
+    {
+        $url = '/scriptexecute?serial='.$serial;
+        $run = \App\Models\UsbPrepBoard::findOrFail($serial)->run;
+        $this->moduleGet($url.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk()->assertContent('USB-BEGIN '.$run.' '.self::BOOT."\n");
+        $finish = $url.'&alldone=1&verify=1&boot_id='.self::BOOT;
+        $this->moduleGet($finish)->assertStatus(409);
+        $this->modulePost($url.'&retcode=0&phase=preinstall',
+            ['log' => UploadedFile::fake()->createWithContent('prep.log', "EEPROM_RESULT=identical\n")])->assertOk();
+        $this->modulePost($url.'&retcode=0&phase=postinstall',
+            ['log' => UploadedFile::fake()->createWithContent('verify.log', 'Computed SHA256: '.str_repeat('b', 64)."\nVerification successful!\n")])->assertOk();
+        $this->moduleGet(str_replace('000000000001', '000000000002', $finish))->assertStatus(409);
+        $this->moduleGet($finish)->assertOk();
+    }
+
+    public function test_two_boards_receive_the_selected_usb_project_and_only_an_explicit_retry_repeats_a_completed_write(): void
+    {
+        $project = $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $other = $project->replicate();
+        $other->name = 'Another project';
+        $other->save();
+        Setting::where('key', 'active_project')->update(['value' => $other->id]);
+        $standBatch = \App\Models\NotificationBatch::current($other);
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $second = $this->secondUsbUrl($url);
+        Cm::create(['serial' => self::SERIAL, 'mac' => self::MAC, 'cid' => str_repeat('7', 32), 'hostname' => 'sensor-example', 'phase' => 'done']);
+        $this->travel(65)->minutes();
+        $script = $this->get($url)->assertOk()->getContent();
+        $this->assertStringContainsString('# cmprovision-usb-batch '.$batch, $script);
+        $this->assertStringContainsString('/uploads/'.$project->image->filename_on_server, $script);
+        $this->assertStringContainsString('Verifying written image', $script);
+        $this->assertSame($script, $this->get($url)->assertOk()->getContent());
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'hostname' => 'sensor-example']);
+        $this->get($second)->assertOk()->assertSee('Verifying written image');
+        $network = str_replace([self::SERIAL, self::MAC], ['0000000000000003', '02:00:00:00:00:03'], self::NET);
+        $this->get($network)->assertOk()->assertSee('blkdiscard')->assertDontSee('# cmprovision-usb-batch ');
+        $this->assertDatabaseHas('cms', ['serial' => '0000000000000003', 'project_id' => $other->id]);
+        $this->assertDatabaseCount('usb_prep_boards', 2);
+        $this->assertFalse($project->fresh()->verify);
+        $this->assertNull($standBatch->fresh()->closed_at);
+        $this->assertEquals($other->id, Project::getActiveId());
+        $this->finishUsbWrite(self::SERIAL);
+        $this->finishUsbWrite('0000000000000002');
+
+        $poll = $url.'&usb_batch='.$batch.'&usb_after=1';
+        $this->get($poll)->assertNoContent();
+        $this->get($url)->assertOk()->assertDontSee('blkdiscard');
+        $this->get(self::NET)->assertDontSee('blkdiscard');
+        $before = Cm::where('serial', self::SERIAL)->value('report_token');
+        $this->prep()->allowRetry($batch, self::SERIAL, 1);
+        $next = $this->get($poll)->assertOk()->getContent();
+        $this->assertStringContainsString('# cmprovision-usb-batch '.$batch, $next);
+        $this->assertSame($next, $this->get($poll)->assertOk()->getContent());
+        $this->assertNotSame($before, Cm::where('serial', self::SERIAL)->value('report_token'));
+        $this->get($second.'&usb_batch='.$batch.'&usb_after=1')->assertNoContent();
+        $this->finishUsbWrite(self::SERIAL);
+        $this->get($poll)->assertStatus(410);
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'batch_id' => $batch, 'attempt' => 2, 'state' => 'done']);
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => '0000000000000002', 'attempt' => 1, 'state' => 'done']);
+        $this->prep()->stop($batch);
+        $this->get($url.'&usb_batch='.$batch.'&usb_after=2')->assertStatus(410);
+        $this->get(self::NET)->assertOk()->assertSee('blkdiscard')->assertDontSee('# cmprovision-usb-batch ');
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'project_id' => $other->id]);
+    }
+
+    public function test_an_image_change_between_retry_and_poll_parks_the_board_without_another_write(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk();
+        $this->finishUsbWrite(self::SERIAL);
+        $this->assertTrue($this->prep()->allowRetry($batch, self::SERIAL, 1));
+        file_put_contents($this->projectImageFile, 'changed length');
+
+        $poll = $url.'&usb_batch='.$batch.'&usb_after=1';
+        $this->get($poll)->assertNoContent();
+        $this->get($poll)->assertNoContent();
+        $this->get($url)->assertOk()->assertSee('usb_batch_poll')->assertDontSee('blkdiscard');
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'blocked', 'attempt' => 1]);
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'phase' => 'done']);
+    }
+
+    public function test_stop_lets_the_running_board_finish_and_cancels_the_unstarted_board(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertSee('Verifying written image');
+        $this->get($this->secondUsbUrl($url))->assertSee('Verifying written image');
+        $old = Cm::where('serial', '0000000000000002')->value('report_token');
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk();
+        $this->prep()->stop($batch);
+        $this->get('/scriptexecute?serial=0000000000000002&usb_project_begin=1&boot_id='.self::BOOT,
+            ['X-Cmprovision-Run'=>$old])->assertStatus(409);
+        $this->get($url)->assertDontSee('blkdiscard');
+        $this->travel(Cm::ACTIVE_HOURS + 1)->hours();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&progress=write&sectors=10')->assertOk();
+        $this->prep()->reconcileRpiboot();
+        $this->get(self::NET)->assertSee('USB batch write is still running')->assertDontSee('blkdiscard');
+        $this->finishUsbWrite(self::SERIAL);
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'phase' => 'done']);
+        $this->get($url.'&usb_batch='.$batch.'&usb_after=1')->assertStatus(410);
+    }
+
+    public function test_a_batch_refuses_a_mismatched_known_cm4_unreadable_source_and_enrolled_boot(): void
+    {
+        Cm::create(['serial' => self::SERIAL, 'mac' => self::MAC, 'cid' => str_repeat('6', 32)]);
+        $this->startUsbBatch();
+        $url = self::USB.'&cid='.str_repeat('6', 32);
+        $this->get(str_replace(str_repeat('6', 32), str_repeat('8', 32), $url))->assertDontSee('blkdiscard');
+        $this->get(str_replace('/scriptexecute?', 'https://stand.test/scriptexecute/secure?', $url))
+            ->assertSee('Enrolled boot cannot replace')->assertDontSee('blkdiscard');
+        unlink($this->projectImageFile);
+        $this->get('http://stand.test'.$url)->assertSee('image file is missing')->assertDontSee('blkdiscard');
+        $this->assertDatabaseCount('usb_prep_boards', 0);
+    }
+
+    public function test_an_interrupted_download_cannot_fall_through_to_the_stand_project_after_stop(): void
+    {
+        $this->rpibootActive = 'active';
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk()->assertSee('Verifying written image');
+        $this->prep()->stop($batch);
+        $receipt = $this->get($url)->assertOk()->assertDontSee('blkdiscard')->getContent();
+        $this->assertSame($receipt, $this->get($url)->getContent());
+        $this->assertSame(1, preg_match('/X-Cmprovision-Stop: ([a-f0-9]{64})/', $receipt, $matches));
+        $ack = '/scriptexecute?serial='.self::SERIAL.'&usb_stop_receipt='.$batch;
+        $this->post($ack)->assertStatus(409);
+        $this->post($ack, [], ['X-Cmprovision-Stop' => $matches[1]])->assertNoContent();
+        $this->post($ack, [], ['X-Cmprovision-Stop' => $matches[1]])->assertStatus(410);
+        $this->get($url)->assertOk()->assertSee('blkdiscard')->assertDontSee('# cmprovision-usb-batch ');
+    }
+
+    public function test_a_lost_refusal_never_turns_into_permission_to_start_the_usb_write(): void
+    {
+        $project = $this->startUsbBatch();
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $script = $this->get('http://stand.test'.$url)->assertOk()->getContent();
+        $this->assertStringContainsString('# cmprovision-usb-batch ', $script);
+        $this->get('http://other.test'.$url)->assertDontSee('blkdiscard');
+        file_put_contents($this->projectImageFile, 'changed length');
+        $begin = 'http://stand.test/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT;
+        $this->moduleGet($begin)->assertStatus(409)->assertSee('approved USB project changed');
+        $this->moduleGet($begin)->assertStatus(409);
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'failed']);
+        $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'phase' => 'failed', 'project_id' => $project->id]);
     }
 
     public function test_enrolled_projects_can_write_images_after_usb_boot_and_must_preserve_the_boot_key(): void

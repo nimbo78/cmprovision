@@ -122,6 +122,7 @@ class WallboardSnapshot
             'hdmi_slide_timings' => Wallboard::slideTimings(),
             'hdmi_auto_slide_types' => Wallboard::autoSlideTypes(),
             'usb_prep_until' => app(UsbPrep::class)->until(),
+            'usb_prep_batch_active' => app(UsbPrep::class)->batch() !== null,
             // Independent of FPMS enablement: HDMI and either panel layout consume the same secret-free status.
             'rescue_wifi' => app(\App\Services\RescueWifi::class)->status(),
             // Both displays share the bounded, secret-free 30-second network snapshot, independently of FPMS enablement.

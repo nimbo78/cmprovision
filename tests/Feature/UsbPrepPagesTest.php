@@ -5,6 +5,10 @@ namespace Tests\Feature;
 use App\Http\Livewire\UsbPrepPanel;
 use App\Http\Livewire\UsbPrepSettings;
 use App\Models\Cm;
+use App\Models\Image;
+use App\Models\Project;
+use App\Models\Setting;
+use App\Models\UsbPrepBoard;
 use App\Models\User;
 use App\Services\UsbPrep;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,6 +23,7 @@ class UsbPrepPagesTest extends TestCase
     use \Tests\Support\FakesUsbPrepBootService;
 
     protected $dir;
+    private array $uploads = [];
 
     protected function setUp(): void
     {
@@ -34,6 +39,7 @@ class UsbPrepPagesTest extends TestCase
     protected function tearDown(): void
     {
         File::deleteDirectory($this->dir);
+        File::delete($this->uploads);
         @unlink(public_path('uploads/pieeprom-usbprep.bin'));
         parent::tearDown();
     }
@@ -53,20 +59,21 @@ class UsbPrepPagesTest extends TestCase
     public function test_the_dashboard_has_the_button_and_it_starts_and_stops_the_mode()
     {
         $this->actingAs(User::factory()->create());
-        $page = $this->get('/dashboard')->assertOk()->assertSeeLivewire(UsbPrepPanel::class)->assertSee('Set boards to boot from the network')
+        $page = $this->get('/dashboard')->assertOk()->assertSeeLivewire(UsbPrepPanel::class)->assertSee('No active project')
             ->assertSeeHtml('href="'.route('settings', ['tab' => 'provisioning']).'#usb-prep"');
-        $this->assertButton('Start', 'Start USB prep', $page->getContent());
+        $this->assertButton('Bootloader only', 'Bootloader only', $page->getContent());
+        $page->assertSee('Choose project')->assertDontSee('Flash active project');
 
         $panel = Livewire::test(UsbPrepPanel::class)->call('start');
         $this->assertTrue(app(UsbPrep::class)->active());
         $this->assertButton('Stop', 'Stop USB prep', $panel->html());
-        $panel->assertSee('on · 60 min left')->assertDontSeeHtml('aria-label="Start USB prep"')
+        $panel->assertSee('Bootloader only')->assertSee('60 min left')->assertDontSee('USB → ETH')
             ->assertSee('Connect a board over USB')->assertSee('Waiting for a board');
 
         $panel->call('stop');
         $this->assertFalse(app(UsbPrep::class)->active());
         $this->assertSame(['start', 'stop'], $this->rpibootActions);
-        $this->assertButton('Start', 'Start USB prep', $panel->html());
+        $this->assertButton('Bootloader only', 'Bootloader only', $panel->html());
         $panel->assertDontSee('Connect a board over USB');
     }
 
@@ -80,6 +87,165 @@ class UsbPrepPagesTest extends TestCase
 
         $this->assertFalse(app(UsbPrep::class)->active());
         $panel->assertSee('There is no EEPROM firmware in the store');
+    }
+
+    private function project(): Project
+    {
+        $bytes = str_repeat('x', 512);
+        $compressed = gzencode($bytes);
+        $image = new Image;
+        $image->forceFill(['filename' => 'sensor-test.img.gz', 'filename_on_server' => basename($this->dir).'.img.gz',
+            'filename_extension' => 'gz', 'sha256' => hash('sha256', $compressed),
+            'uncompressed_sha256' => hash('sha256', $bytes), 'uncompressed_size' => strlen($bytes)])->save();
+        $this->uploads[] = $image->imagepath();
+        file_put_contents($image->imagepath(), $compressed);
+        return Project::create(['name' => 'Sensor test', 'device' => 'cm4', 'storage' => '/dev/mmcblk0',
+            'image_id' => $image->id, 'label_moment' => 'never']);
+    }
+
+    private function currentBatch(): array
+    {
+        $batch = app(UsbPrep::class)->batch();
+        $this->assertNotNull($batch);
+        $this->uploads[] = public_path($batch['eeprom_path']);
+        return $batch;
+    }
+
+    private function batchBoard(array $batch, int $number, string $state, ?string $hostname = null): UsbPrepBoard
+    {
+        $serial = sprintf('%016x', $number);
+        $mac = sprintf('02:00:00:00:00:%02x', $number);
+        $cid = sprintf('%032x', $number);
+        Cm::create(['serial' => $serial, 'mac' => $mac, 'cid' => $cid, 'hostname' => $hostname, 'phase' => $state]);
+        return UsbPrepBoard::create(['batch_id' => $batch['id'], 'project_id' => $batch['project_id'],
+            'serial' => $serial, 'mac' => $mac, 'cid' => $cid, 'hostname' => $hostname, 'state' => $state, 'attempt' => 1,
+            'image_sha' => $batch['image_sha'], 'origin' => 'https://provisioner.example.test', 'run' => hash('sha256', $serial)]);
+    }
+
+    public function test_active_project_opens_review_and_can_be_changed_before_any_write(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => (string) $project->id]);
+        $panel = Livewire::test(UsbPrepPanel::class)
+            ->assertSee($project->name)->assertSee('Flash active project')->assertSee('Bootloader only')
+            ->call('chooseProject')->assertSee('USB → ETH')->assertSee('sensor-test.img.gz')
+            ->assertSee('Start batch and erase eMMC')->assertSee('Change project');
+        $this->assertFalse(app(UsbPrep::class)->active());
+        $this->assertSame([], $this->rpibootActions);
+        $panel->call('editProject')->assertSet('projectId', $project->id)->assertSee('Review write')
+            ->call('cancelProject')->assertSee('Flash active project');
+        $this->assertFalse(app(UsbPrep::class)->active());
+    }
+
+    public function test_unavailable_active_image_leaves_the_picker_open_without_starting_prep(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => (string) $project->id]);
+        File::delete($this->uploads[0]);
+
+        Livewire::test(UsbPrepPanel::class)->call('chooseProject')
+            ->assertSet('review', null)->assertSeeHtml('role="alert"')
+            ->assertSeeHtml('for="usb-prep-project"')->assertDontSee('Start batch and erase eMMC');
+        $this->assertSame([], $this->rpibootActions);
+        $this->assertFalse(app(UsbPrep::class)->active());
+    }
+
+    public function test_the_operator_reviews_the_image_and_eeprom_once_before_starting_a_usb_batch(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        $prep = app(UsbPrep::class);
+        $review = $prep->reviewProject($project->id);
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('Choose project')
+            ->call('chooseProject')->assertSeeHtml('for="usb-prep-project"')->assertDontSeeHtml('wire:model="serial"')
+            ->call('startProject')->assertSee('Review the project and image first')
+            ->set('projectId', $project->id)->call('reviewProject')
+            ->assertSee('Sensor test')->assertSee('sensor-test.img.gz')->assertSee($review['image_sha'])
+            ->assertSee($review['firmware'])->assertSee($review['eeprom_sha'])
+            ->assertSee('This will erase eMMC on each new USB-connected CM4 and write the reviewed image until you select Stop.')
+            ->assertSee('Start batch and erase eMMC')->call('cancelProject')->call('startProject');
+        $this->assertNull($prep->batch());
+        $this->assertSame([], $this->rpibootActions);
+
+        $panel->call('chooseProject')->set('projectId', $project->id)->call('reviewProject')
+            ->call('editProject')->assertSee('Select a project')->call('reviewProject')->call('startProject')
+            ->assertSee('USB → ETH')->assertSee('Accepting USB boards')->assertSee('Waiting for the first USB board')->assertDontSee('min left');
+        $batch = $this->currentBatch();
+        $this->assertSame($project->id, $batch['project_id']);
+        $panel->call('stop', $batch['id'])->assertDontSee('Release board')->assertSee('Choose project');
+        $this->assertNull($prep->batch());
+    }
+
+    public function test_each_board_shows_its_reported_identity_status_and_own_retry_action(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $done = $this->batchBoard($batch, 1, 'done', 'sensor-one');
+        $failed = $this->batchBoard($batch, 2, 'failed');
+        $failed->update(['error' => 'Image verification failed.']);
+
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('sensor-one')->assertSee($done->serial)->assertSee($failed->serial)
+            ->assertSeeHtml('href="'.route('cm', $done->mac).'"')->assertSee('Done')->assertSee('Failed')
+            ->assertSee('Image verification failed.')->assertSee('Flash again');
+        foreach ([$done, $failed] as $board) {
+            $action = "flashAgain('".$batch['id']."', '".$board->serial."', 1)";
+            $this->assertStringContainsString($action, html_entity_decode($panel->html(), ENT_QUOTES));
+        }
+
+        $panel->call('flashAgain', $batch['id'], $failed->serial, 1)->assertSee('Retry requested');
+        $this->assertSame('retry', $failed->refresh()->state);
+        $this->assertSame('done', $done->refresh()->state);
+        $failed->update(['state' => 'issued', 'attempt' => 2]);
+        $panel->call('$refresh')->assertSee('Waiting to start');
+        $failed->update(['state' => 'running']);
+        $panel->call('$refresh')->assertSee('Writing');
+        $failed->update(['state' => 'done']);
+        $panel->call('flashAgain', $batch['id'], $failed->serial, 1)->assertSee('Check the current status');
+        $this->assertSame('done', $failed->refresh()->state, 'A delayed click cannot authorize a later attempt.');
+    }
+
+    public function test_flash_again_rejects_a_changed_image_before_queueing_a_retry(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($project->id));
+        $batch = $this->currentBatch();
+        $board = $this->batchBoard($batch, 1, 'done');
+        $pending = $this->batchBoard($batch, 2, 'done');
+        $this->assertTrue($prep->allowRetry($batch['id'], $pending->serial, 1));
+        file_put_contents($project->image->imagepath(), 'replacement');
+        $prep->reconcileRpiboot();
+
+        Livewire::test(UsbPrepPanel::class)->assertSee('Retry blocked')->assertSee('Stop the batch and review it again')
+            ->call('flashAgain', $batch['id'], $board->serial, 1)
+            ->assertSet('error', 'The approved USB project changed. Stop the batch and review it again.')
+            ->assertDontSee('Retry requested');
+        $this->assertSame('done', $board->fresh()->state);
+    }
+
+    public function test_a_button_from_a_previous_batch_cannot_retry_a_board_or_stop_its_new_batch(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $review = $prep->reviewProject($this->project()->id);
+        $prep->start($review);
+        $old = $this->currentBatch();
+        $board = $this->batchBoard($old, 1, 'done');
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('Flash again');
+        $prep->stop($old['id']);
+        $prep->start($review);
+        $new = $this->currentBatch();
+        $board->update(['batch_id' => $new['id']]);
+
+        $panel->call('flashAgain', $old['id'], $board->serial, 1)->assertSee('Check the current status');
+        $this->assertSame('done', $board->refresh()->state);
+        $panel->call('stop', $old['id'])->assertSee('Accepting USB boards');
+        $this->assertSame($new['id'], $prep->batch()['id']);
     }
 
     public function test_the_tile_says_what_to_do_next_for_the_board_prepared_last()

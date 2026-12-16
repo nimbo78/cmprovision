@@ -14,7 +14,7 @@
             <div class="cmp-tile"><div class="num text-info">{{ $summary->running }}</div><div class="label">running</div></div>
             <div class="cmp-tile"><div class="num text-pos">{{ $summary->counts['done'] }}</div><div class="label">done</div></div>
             <div @class(['cmp-tile', 'cmp-tile-fail' => $summary->counts['failed']])><div class="num text-neg">{{ $summary->counts['failed'] }}</div><div class="label">failed</div></div>
-            <div class="cmp-tile col-span-3 lg:col-span-1 flex items-center gap-4">
+            <div class="cmp-tile cmp-batch-summary col-span-3 lg:col-span-1 flex items-center gap-4">
                 <div class="min-w-0">
                     <div class="font-bold">
                         @if ($summary->open)

@@ -134,6 +134,18 @@ class GraphicsTest(unittest.TestCase):
                 self.assertIn("USB Prep", [label for label, _ in active])
                 self.assertNotIn("USB Prep", [label for label, _ in expired])
 
+    def test_usb_project_batch_badge_has_no_idle_deadline(self):
+        data = dict(example(), usb_prep_until=0, usb_prep_batch_active=True)
+        for view in ("desk", "map", "flow", "engineer", "tour"):
+            _, active = self.draw(data, view=view, now=10000)
+            labels = [label for label, _ in active]
+            self.assertIn("USB → ETH", labels)
+            self.assertNotIn("USB Prep", labels)
+        data["usb_prep_batch_active"] = False
+        _, stopped = self.draw(data, view="desk", now=10000)
+        self.assertNotIn("USB → ETH", [label for label, _ in stopped])
+        self.assertNotIn("USB Prep", [label for label, _ in stopped])
+
     def test_map_only_uses_the_full_width_and_keeps_port_labels_without_a_device_card(self):
         _, items = self.draw(view="tour", tick=2, show_device_card=False)
         labels = [label for label, _ in items]

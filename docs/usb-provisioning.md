@@ -9,6 +9,9 @@ system or EEPROM boot order prevents network boot. You do not need to log in to
 the installed system or erase its boot partition first. The CM4 loads the utility
 OS into RAM through `rpiboot`, then writes the active project's image to its storage.
 
+To select one project for a series of USB-connected CM4s while other boards
+use the stand's active project, start a [USB prep batch](usb-prep.md#write-one-project-to-a-batch-of-cm4s).
+
 **Ethernet is still required.** USB carries the boot files; the utility OS obtains
 its DHCP lease, provisioning script and image through the target's Ethernet port.
 This workflow does not expose the target as a USB drive and does not use Raspberry
@@ -110,7 +113,7 @@ This ordinary boot does not turn a completed USB run's **OS check: skipped** int
 
 To change the boot order without writing an OS image, use the separate [illustrated USB prep guide](usb-prep.md). It covers the stages, M4+ jumpers, Dashboard states and expected results.
 
-USB prep changes only EEPROM. The image is written later over Ethernet on the PoE stand; Ethernet is needed during both stages.
+**Bootloader only** prepares EEPROM. **Flash active project** opens the image and EEPROM review for a batch. Use **Change project** to choose a different project for this batch. After confirmation, each newly connected CM4 downloads the image over Ethernet, writes eMMC and verifies it in the same USB boot. **Stop** closes intake. Boards already writing finish their runs.
 
 ## Troubleshooting
 

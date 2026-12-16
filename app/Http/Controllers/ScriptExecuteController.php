@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use App\Events\CmProvisioningComplete;
 use App\Events\CmProvisioningFailed;
@@ -19,6 +21,7 @@ use App\Models\Project;
 use App\Models\Script;
 use App\Models\Setting;
 use App\Models\StationSetupRun;
+use App\Models\UsbPrepBoard;
 use App\Services\EepromFlashScript;
 use App\Services\EepromImage;
 use App\Services\UsbPrep;
@@ -38,6 +41,7 @@ use App\Models\ReprovisionOperation;
 class ScriptExecuteController extends Controller
 {
     public $serial, $cm;
+    private ?array $usbProject = null;
     const MAX_LOG_SIZE = 1*1024*1024;
     const DECOMPRESSORS = ['gz' => 'gzip -dc', 'xz' => 'xz -dc', 'bz2' => 'bunzip2 -dc'];
     /* Phases a module may report with ?progress= (see progress_mark in scriptexecute.blade.php) */
@@ -75,6 +79,8 @@ class ScriptExecuteController extends Controller
      */
     public function __invoke(Request $req)
     {
+        $this->usbProject = null;
+        $this->cm = null;
         if ($req->routeIs('module.enrolled') && !$req->isSecure())
             return response('', 403)->header('Cache-Control', 'no-store');
         $this->serial = $req->query('serial');
@@ -84,6 +90,8 @@ class ScriptExecuteController extends Controller
         // Bad or stale diagnostic uploads must never fail or restart a provisioning run.
         if ($req->query('diagnostics') === '1')
             return $this->registerModuleDiagnostics($req);
+        if ($req->query('usb_project_begin') === '1')
+            return app(NetworkChangeGate::class)->start(fn () => $this->registerRunReport($req, 'beginUsbProject'));
 
         // Report rejections and temporary server errors must not enter the start-script failure handler.
         $report = match (true) {
@@ -162,6 +170,11 @@ exit 1
                 $token = $req->header('X-Cmprovision-Run');
                 if ($cm->report_token !== null && (!is_string($token) || !hash_equals($cm->report_token, $token)))
                     return response('This report belongs to another provisioning run.', 409);
+                if (is_string($token) && $token !== '' && in_array($cm->phase, ['done', 'failed'], true)) {
+                    if ($this->usbBoardForToken($token)) {
+                        return $method === 'beginUsbProject' ? response('', 409) : '';
+                    }
+                }
                 // Also reject an explicitly stale diagnostics token from earlier clients.
                 if ($req->has('diagnostics_token') && (!is_string($req->input('diagnostics_token'))
                     || !$cm->diagnostics_token || !hash_equals($cm->diagnostics_token, $req->input('diagnostics_token'))))
@@ -285,6 +298,109 @@ exit 1
         });
     }
 
+    /** Polls from the parked script must never fall back to the stand project after Stop. */
+    private function usbBatchPollUrl(Request $req, string $batch, int $attempt): string
+    {
+        $hardware = $req->only(['serial', 'model', 'storagesize', 'mac', 'inversejumper', 'memorysize', 'temp', 'cid', 'csd', 'bootmode', 'uos']);
+        return \App\Support\ModuleTransport::endpoint($this->moduleServer($req)).'?'.http_build_query(
+            array_filter($hardware, 'is_string') + ['usb_batch' => $batch, 'usb_after' => $attempt], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    private function usbBoardForToken(?string $token): ?UsbPrepBoard
+    {
+        return $token ? UsbPrepBoard::whereKey($this->serial)->where('run', hash('sha256', $token))->first() : null;
+    }
+
+    private function usbProjectForStart(Request $req, ?Cm $previous, UsbPrep $usb)
+    {
+        $batch = $usb->batch();
+        $poll = $req->has('usb_batch');
+        if ($poll && (!$batch || $req->query('usb_batch') !== $batch['id'] || $req->query('bootmode') !== '3')) {
+            return response('', 410)->header('Cache-Control', 'no-store');
+        }
+        // Keep a write already in progress intact even if the operator stops or replaces its batch.
+        $record = UsbPrepBoard::find($previous?->serial ?? $this->serial);
+        if ($req->has('usb_stop_receipt') || (!$batch && $req->query('bootmode') === '3' && $record?->state === 'cancelled' && !$usb->active())) {
+            return $this->usbStopReceipt($req, $record);
+        }
+        $board = $record && $batch && $record->batch_id === $batch['id'] ? $record : null;
+        if ($record && !$board && $record->state === 'running') {
+            return $this->failureScript($req, 'A USB batch write is still running on this board.');
+        }
+        if (!$batch || $req->query('bootmode') !== '3') {
+            return $board ? $this->failureScript($req, 'This board is in the current USB batch. Use USB boot or stop the batch.') : null;
+        }
+        if ($req->routeIs('module.enrolled') || $previous?->pinned_transport) {
+            return $this->failureScript($req, 'Enrolled boot cannot replace the station boot key with a generic EEPROM update.');
+        }
+        $mac = Cm::normalizeMac($req->query('mac'));
+        $cid = $req->query('cid');
+        if (!is_string($this->serial) || !preg_match('/\A[0-9a-f]{16}\z/', $this->serial)
+            || !preg_match('/\b(CM4|Compute Module 4)\b/i', (string) $req->query('model')) || !Cm::isMac($mac)
+            || !is_string($cid) || !preg_match('/\A[0-9a-f]{32}\z/i', $cid)
+            || ($previous && ($previous->serial !== $this->serial || ($previous->mac && $previous->mac !== $mac)
+                || ($previous->cid && strcasecmp($previous->cid, $cid) !== 0)))
+            || ($board && ($board->mac !== $mac || strcasecmp($board->cid, $cid) !== 0 || $board->origin !== $this->moduleServer($req)))) {
+            return $this->failureScript($req, 'The USB target serial, MAC, eMMC or station address does not match.');
+        }
+        if ($poll) {
+            $after = $req->query('usb_after');
+            if (!$board || !is_string($after) || ($after !== (string) $board->attempt
+                && !($board->state === 'issued' && $after === (string) ($board->attempt - 1)))) {
+                return response('', 410)->header('Cache-Control', 'no-store');
+            }
+            if ($after === (string) $board->attempt && $board->state !== 'retry') {
+                return response()->noContent()->header('Cache-Control', 'no-store');
+            }
+        }
+        $reissue = $board?->state === 'issued' && $previous?->report_token
+            && hash_equals($board->run, hash('sha256', $previous->report_token));
+        if ($reissue && ($script = Cache::get('usb-project-script:'.$board->run))) {
+            return response(Crypt::decryptString($script))->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
+        }
+        if ((!$board || $reissue || $board->state === 'retry') && ($reason = $usb->batchProblem($batch))) {
+            if ($board?->state !== 'retry') return $this->failureScript($req, $reason);
+            // Keep the finished run intact and the utility OS listening for a fresh operator request.
+            $board->update(['state' => 'blocked', 'error' => $reason]);
+            if ($poll) return response()->noContent()->header('Cache-Control', 'no-store');
+        }
+        if ($board && !$reissue && $board->state !== 'retry') {
+            return response()->view('scriptexecute.usb-batch-wait', [
+                'server' => $this->moduleServer($req), 'serial' => $this->serial,
+                'usbBatchId' => $batch['id'], 'usbBatchAttempt' => $board->run,
+                'usbBatchPollUrl' => $this->usbBatchPollUrl($req, $batch['id'], $board->attempt),
+                'usbBatchFailed' => in_array($board->state, ['failed', 'blocked'], true), 'usbBatchRunning' => $board->state === 'running',
+                'diagnosticsToken' => $previous?->diagnostics_token,
+            ])->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
+        }
+        if (!$reissue && $previous?->isRunning()) return $this->failureScript($req, 'This board already has a running project.');
+        $selected = Project::findOrFail($batch['project_id']);
+        $selected->verify = true;
+        $this->usbProject = $batch + ['mac' => $mac, 'cid' => strtolower($cid), 'origin' => $this->moduleServer($req),
+            'hostname' => $previous?->hostname ?: $record?->hostname,
+            'attempt' => $reissue ? $board->attempt : (($board?->attempt ?? 0) + 1)];
+        return $selected;
+    }
+
+    /** Older utility images retry the original unscoped URL if the first script download was interrupted. */
+    private function usbStopReceipt(Request $req, ?UsbPrepBoard $board)
+    {
+        if (!$board || $board->serial !== $this->serial || $board->origin !== $this->moduleServer($req) || $board->state !== 'cancelled')
+            return response('', 410)->header('Cache-Control', 'no-store');
+        $receipt = hash_hmac('sha256', 'usb-stop:'.$board->run, config('app.key'));
+        if ($req->has('usb_stop_receipt')) {
+            if (!$req->isMethod('post') || $req->query('usb_stop_receipt') !== $board->batch_id
+                || !hash_equals($receipt, (string) $req->header('X-Cmprovision-Stop')))
+                return response('', 409);
+            $board->update(['state' => 'closed']);
+            return response()->noContent();
+        }
+        $url = \App\Support\ModuleTransport::endpoint($board->origin).'?'.http_build_query(['serial' => $this->serial, 'usb_stop_receipt' => $board->batch_id]);
+        $script = "#!/bin/sh\necho 'USB Prep stopped before the write began.'\n"
+            ."curl --silent --fail --max-time 10 --retry 2 -X POST -H 'X-Cmprovision-Stop: ".$receipt."' -o /dev/null ".escapeshellarg($url)."\n";
+        return response($script)->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
+    }
+
     /** Select the image and record its run before another writer can retire its files. */
     protected function claimProvisioning(Request $req)
     {
@@ -293,11 +409,15 @@ exit 1
         if ($previous?->pinned_transport && !$enrolled
             && ($previous->isActive() || $previous->stoppedInTheWrite()))
             return response('', 403)->header('Cache-Control', 'no-store');
-        if ($reason = ReprovisionIntent::guard($this->serial, Project::getActive(), $req->query('mac')))
-            return $this->failureScript($req, $reason);
         $usbBoot = $req->query('bootmode') == 3;
-        $prep = $usbBoot && app(UsbPrep::class)->active();
-        $selected = Project::getActive();
+        $usb = app(UsbPrep::class);
+        $prep = $usbBoot && $usb->active();
+        $selected = $this->usbProjectForStart($req, $previous, $usb);
+        if ($selected !== null && !($selected instanceof Project)) return $selected;
+        if ($selected) $prep = false;
+        else $selected = Project::getActive();
+        if ($reason = ReprovisionIntent::guard($this->serial, $selected, $req->query('mac')))
+            return $this->failureScript($req, $reason);
         if ($previous && (($previous->station_setup_required && $previous->isRunning())
             || (!$prep && $selected?->getRawOriginal('station_setup') !== null))) {
             $mac = Cm::normalizeMac($req->query('mac'));
@@ -319,12 +439,12 @@ exit 1
         $project = $prep ? null : $selected;
         if ($enrolled && ($prep || $project?->eeprom_firmware))
             return $this->refuse('Enrolled boot cannot replace the station boot key with a generic EEPROM update. Stop USB Prep and select a project without EEPROM firmware.');
-        if ($usbBoot && !$prep && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot($enrolled))
+        if ($usbBoot && !$prep && !$this->usbProject && !app(\App\Services\UsbPrepBootService::class)->permitsProjectBoot($enrolled))
             return $this->failureScript($req, $enrolled
                 ? 'Finish USB Prep and enable USB boot in the station role before starting the enrolled USB profile.'
                 : 'USB Prep ended. Start USB Prep again or enable the USB boot service for full provisioning.');
         $known = $previous?->serial ?? $this->serial;
-        if (!$prep && ($reason = ReprovisionIntent::guard($known, Project::getActive(), $req->query('mac'))))
+        if (!$prep && ($reason = ReprovisionIntent::guard($known, $selected, $req->query('mac'))))
             return $this->failureScript($req, $reason);
         if (ReprovisionOperation::pending($known))
             Cm::where('serial', $known)->update(['durable_bytes' => null, 'durable_at' => null, 'durable_image_id' => null]);
@@ -352,7 +472,7 @@ exit 1
         /* The image resume (2.6.1): a module that stopped in its write goes on from its last durable piece, on the storage
            that write was on */
         // Enrolled starts fetch all the pieces, including after a change from the legacy transport.
-        if ($previous && $project && !$enrolled && $this->sameStorage($previous, $req)
+        if (!$this->usbProject && $previous && $project && !$enrolled && $this->sameStorage($previous, $req)
             && $previous->station_setup_required === ($project->getRawOriginal('station_setup') !== null)
             && (!$previous->station_setup_required || (StationSetupRun::forTarget($previous)->where('state', 'pending')
                 ->whereNotNull('settings')->where('expires_at', '>', now())->exists() && $previous->cid === $req->query('cid')))
@@ -379,7 +499,7 @@ exit 1
         }
 
         $this->cm = $this->placeModule($previous, array_merge($this->moduleFields($req, $lookUp), [
-            'firmware' => $project ? $project->eeprom_firmware : null,
+            'firmware' => $this->usbProject['firmware'] ?? $project?->eeprom_firmware,
             'diagnostics_token' => Str::random(40),
             'report_token' => Str::random(40),
             'pinned_transport' => $enrolled,
@@ -412,7 +532,8 @@ exit 1
             /* the module reports its bootloader once the script runs; the settings are flashed as stored in the image */
             'eeprom_before' => null,
             'eeprom_config_before' => null,
-            'eeprom_config_after' => $project && $project->eeprom_firmware ? EepromImage::normalizeConfig($project->eeprom_settings) : null,
+            'eeprom_config_after' => $project?->eeprom_firmware ? EepromImage::normalizeConfig($project->eeprom_settings)
+                : ($this->usbProject ? EepromImage::normalizeConfig($usb->settings()) : null),
             'eeprom_result' => null,
             /* the OS check (2.6.0): pending until the image is written; a module booted over USB would only boot over
                USB again, it is not checked */
@@ -430,6 +551,16 @@ exit 1
         ]));
 
 
+        if ($this->usbProject) {
+            $this->usbProject['run'] = hash('sha256', $this->cm->report_token);
+            UsbPrepBoard::updateOrCreate(['serial' => $this->serial], [
+                'batch_id' => $this->usbProject['id'], 'project_id' => $project->id, 'image_sha' => $this->usbProject['image_sha'],
+                'mac' => $this->usbProject['mac'], 'cid' => $this->usbProject['cid'], 'origin' => $this->usbProject['origin'],
+                'hostname' => $this->usbProject['hostname'],
+                'state' => 'issued', 'attempt' => $this->usbProject['attempt'], 'run' => $this->usbProject['run'],
+                'boot_id' => null, 'error' => null,
+            ]);
+        }
         return [$prep, $project, $image, $split];
     }
 
@@ -457,10 +588,13 @@ exit 1
             return $this->refuse($reason);
         }
 
-        $batch = NotificationBatch::current($project);
-        $batch->touchEvent();
-        $this->cm->notification_batch_id = $batch->id;
-        $this->cm->save();
+        // A USB batch can run a different project alongside the stand's notification batch.
+        if (!$this->usbProject || $project->isActive()) {
+            $batch = NotificationBatch::current($project);
+            $batch->touchEvent();
+            $this->cm->notification_batch_id = $batch->id;
+            $this->cm->save();
+        }
         if ($project->verify && $image)
         {
             if (!$image->uncompressed_sha256)
@@ -488,14 +622,13 @@ exit 1
         $preinstall_scripts = $project->orderedScripts('preinstall')->get();
         $server = $this->moduleServer($req);
 
-        if ($project->eeprom_firmware)
+        if ($project->eeprom_firmware || $this->usbProject)
         {
-            $setting = Setting::findOrFail('active_eeprom_sha256');
-            $eeprom_url = \App\Support\ModuleTransport::origin($server).'/uploads/pieeprom.bin';
-            $eeprom_sha256 = $setting->value;
+            $eeprom_url = \App\Support\ModuleTransport::origin($server).'/'.($this->usbProject['eeprom_path'] ?? 'uploads/pieeprom.bin');
+            $eeprom_sha256 = $this->usbProject['eeprom_sha'] ?? Setting::findOrFail('active_eeprom_sha256')->value;
             $fscript = new Script;
             $fscript->id = 0;
-            $fscript->name = 'Flash EEPROM firmware ('.$project->eeprom_firmware.')';
+            $fscript->name = 'Flash EEPROM firmware ('.$this->cm->firmware.')';
             $fscript->bg = false;
             /* flashrom leaves the chip alone when it holds the image already; the last line says which it
                was (EEPROM_RESULT_LINE). The script runs under sh -v, which copies every script line into
@@ -510,7 +643,7 @@ exit 1
         $this->cm->setPhase(count($preinstall_scripts) ? 'preinstall' : ($image ? 'write' : 'postinstall'))->save();
         CmProvisioningStarted::dispatch($this->cm);
 
-        $msg = "Provisioning started. Utility OS: ".$this->cm->utilityOsLabel().".";
+        $msg = ($this->usbProject ? 'USB Prep project started. ' : 'Provisioning started. ')."Utility OS: ".$this->cm->utilityOsLabel().".";
         if ($this->cm->os_check === 'skipped')
             $msg .= " OS check skipped: the module booted over USB.";
         if (!$this->cm->station_setup_required && $project->label_moment == 'preinstall' && $project->label)
@@ -800,6 +933,10 @@ exit 1
             'server' => $server,
             'bootmode' => $req->query('bootmode'),
             'resumed' => $resumed,
+            'usbProject' => $this->usbProject !== null,
+            'usbBatchId' => $this->usbProject['id'] ?? null,
+            'usbBatchAttempt' => $this->usbProject['run'] ?? null,
+            'usbBatchPollUrl' => $this->usbProject ? $this->usbBatchPollUrl($req, $this->usbProject['id'], $this->usbProject['attempt']) : null,
             'preinstall_scripts' => $preinstall_scripts,
             'postinstall_scripts' => $postinstall_scripts,
             'os_check' => $osCheck,
@@ -811,7 +948,33 @@ exit 1
             'oscheck_install' => $osCheck ? view('scriptexecute.oscheck-install', ['server' => $server])->render() : null,
         ]))->header('Content-Type', 'text/plain');
         ReprovisionIntent::started($this->cm);
+        if ($this->usbProject) {
+            Cache::put('usb-project-script:'.$this->usbProject['run'], Crypt::encryptString($response->getContent()), now()->addMinutes(UsbPrep::IDLE_MINUTES));
+            $response->header('Cache-Control', 'no-store');
+        }
         return $response;
+    }
+
+    protected function beginUsbProject(Request $req)
+    {
+        $board = $this->usbBoardForToken($req->header('X-Cmprovision-Run'));
+        $boot = $req->query('boot_id');
+        if (!$board || $board->origin !== $this->moduleServer($req) || !is_string($boot) || !Str::isUuid($boot)) return response('', 409);
+        $ack = response("USB-BEGIN ".$board->run." ".$boot."\n")->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
+        if ($board->state === 'running' && $board->boot_id === $boot) return $ack;
+        if ($board->state !== 'issued') return response('', 409);
+        $prep = app(UsbPrep::class);
+        $batch = $prep->batch();
+        if (!$batch || $batch['id'] !== $board->batch_id || $batch['project_id'] !== $board->project_id) return response('', 409);
+        if ($reason = $prep->batchProblem($batch)) {
+            $this->cm = Cm::where('serial', $this->serial)->firstOrFail();
+            $this->cm->markFailed($reason)->save();
+            $this->failed();
+            return response($reason, 409);
+        }
+        $board->update(['state' => 'running', 'boot_id' => $boot]);
+        Cache::forget('usb-project-script:'.$board->run);
+        return $ack;
     }
 
     public function provisioningComplete(Request $req)
@@ -821,6 +984,18 @@ exit 1
             return ''; // report() may retry after the response was lost; emit completion and labels once.
         if ($this->cm->usb_prep_at !== null)
             return $this->prepComplete($req);
+        $board = $this->usbBoardForToken($this->cm->report_token);
+        if ($board) {
+            $digest = preg_quote($board->image_sha, '/');
+            if ($board->state !== 'running' || $req->query('boot_id') !== $board->boot_id || $req->query('verify') !== '1'
+                || !in_array($this->cm->eeprom_result, ['written', 'identical'], true)
+                || !preg_match('/^Computed SHA256: '.$digest.'\s*$/m', (string) $this->cm->post_script_output)) {
+                return response('USB project completion requires the original boot and the verified eMMC digest.', 409);
+            }
+            $board->update(['state' => 'done']);
+            app(UsbPrep::class)->cleanupEeprom($board->batch_id);
+            $this->logInfo('USB Prep project verified in boot '.$board->boot_id.'. eMMC SHA256: '.$board->image_sha.'.');
+        }
         $project = $this->cm->project;
         if ($this->cm->os_check === 'pending')
             return $this->rebootIntoTheNewSystem($req, $project);
@@ -1219,6 +1394,7 @@ exit 1
     /* The module's provisioning stopped: keep its batch alive and tell the notification channels */
     protected function failed()
     {
+        if ($this->cm) app(UsbPrep::class)->failedProject($this->cm);
         $this->touchBatch();
         if ($this->cm && $this->cm->usb_prep_at !== null)
             return;   // a board in its USB preparation is not a run of the stand: the log and the LEDs tell, no channel does

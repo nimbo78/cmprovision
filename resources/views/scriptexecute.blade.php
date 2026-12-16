@@ -1,9 +1,23 @@
 {{ '#!/bin/sh' }}
+@if (!empty($usbBatchId))
+# cmprovision-usb-batch {{ $usbBatchId }}
+# cmprovision-usb-attempt {{ $cm->serial }} {{ $usbBatchAttempt }}
+@else
 {{ $server === \App\Support\ModuleTransport::ENROLLED ? '# cmprovision-transport spki-v1' : '' }}
+@endif
 @php($endpoint = \App\Support\ModuleTransport::endpoint($server))
 @php($requestCommand = \App\Support\ModuleTransport::command($endpoint))
 set -o pipefail
 
+@if (!empty($usbBatchId))
+# The legacy USB init invokes sh even when its initial curl transfer ends early.
+if [ "$(tail -n 1 "$0")" != '# cmprovision-usb-batch-end {{ $usbBatchId }}' ]; then
+    echo 'Incomplete USB batch script.'
+    exit 1
+fi
+# A repeated download cannot start this attempt twice in the same boot.
+mkdir /run/cmprovision-usb-project-{{ $usbBatchAttempt }} || exit 1
+@endif
 export SERIAL="{{ $cm->serial }}"
 export REPORT_TOKEN={!! escapeshellarg($cm->report_token ?? '') !!}
 @if ($server === \App\Support\ModuleTransport::ENROLLED)
@@ -23,11 +37,23 @@ cmp_diag_report startup
 # 10 minutes: the server or the network may be unavailable for a moment, and a lost report leaves
 # the operator with a silent module.
 report() {
+    report_output=/dev/null
+@if (!empty($usbBatchId))
+    if [ "$1" = --save-reply ]; then report_output=$2; shift 2; fi
+@endif
     for attempt in $(seq 1 60); do
         status=$({{ $requestCommand }} --fail --silent --show-error -g --connect-timeout 10 --max-time 120 --retry 2 --retry-connrefused \
-            --header "X-Cmprovision-Run: $REPORT_TOKEN" --output /dev/null --write-out '%{http_code}' "$@")
+            --header "X-Cmprovision-Run: $REPORT_TOKEN" --output "$report_output" --write-out '%{http_code}' "$@")
         rc=$?
+@if (!empty($usbBatchId))
+        # Starting a write requires the server's exact HTTP 200 acknowledgement.
+        if [ "$rc" -eq 0 ]; then
+            [ "$status" = 200 ]
+            return
+        fi
+@else
         [ "$rc" -eq 0 ] && return 0
+@endif
         # A rejected/stale run will never become current by retrying. 408/429 remain transient.
         case "$status" in 408|429) ;; 4??) return 1 ;; esac
         echo "Report to server failed (attempt $attempt of 60), retrying in 10 seconds"
@@ -36,6 +62,17 @@ report() {
     return 1
 }
 
+@if (!empty($usbBatchId))
+usb_batch_fail() {
+    echo "$2" >/tmp/usb-batch-failure.log
+    report -F 'log=@/tmp/usb-batch-failure.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=1&phase=$1"
+    finish fail
+}
+usb_batch_confirm_step() {
+    report -F "log=@$2" "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=0&phase=$1" ||
+        usb_batch_fail "$1" "The station did not acknowledge the $1 log."
+}
+@endif
 # Live status for the web interface: the phase (and script) the module is in and, while the image is
 # written or verified, how many sectors went to or came from the storage device. Best effort: short
 # timeouts and no retries, so a slow or missing answer never holds up provisioning.
@@ -70,8 +107,46 @@ progress_stop() {
     if [ -n "$PROGRESS_PID" ]; then kill "$PROGRESS_PID" 2>/dev/null; PROGRESS_PID=""; fi
 }
 
+@if (!empty($usbBatchId))
+@include('scriptexecute.usb-batch-wait', ['usbBatchInclude' => true, 'serial' => $cm->serial])
+@endif
 @include('scriptexecute.leds', ['serial' => $cm->serial])
+@if (!empty($usbBatchId))
+# Project scripts, including background jobs, inherit the lock until they finish.
+exec 8>> "$USB_BATCH_LOCK" || exit 1
+flock -x 8 || finish fail
+@endif
 led_init
+
+@if (!empty($usbProject))
+# USB Prep project: check the physical module and distinguish eMMC from a CM4 Lite microSD.
+@if (!empty($usbBatchId))
+LOCAL_BOOT_MODE=$(od -An -tu1 -j3 -N1 /proc/device-tree/chosen/bootloader/boot-mode 2>/dev/null | tr -d ' \n')
+[ "$LOCAL_BOOT_MODE" = 3 ] || usb_batch_fail storage 'This CM4 did not boot in USB device mode.'
+@endif
+LOCAL_SERIAL=$(sed -n 's/^Serial[[:space:]]*: *//p' /proc/cpuinfo | head -n 1)
+[ -n "$LOCAL_SERIAL" ] || LOCAL_SERIAL=$(tr -d '\000' </proc/device-tree/serial-number)
+if ! tr -d '\000' </proc/device-tree/model | grep -q 'Compute Module 4' || [ "$(cat /sys/class/block/mmcblk0/device/type)" != MMC ] \
+    || [ "$LOCAL_SERIAL" != "$SERIAL" ] || [ "$(cat /sys/class/block/mmcblk0/device/cid)" != {!! escapeshellarg(strtolower($cm->cid)) !!} ]; then
+    echo 'The physical CM4 serial or eMMC does not match this USB project.' >/tmp/storage-preflight.log
+    report -F 'log=@/tmp/storage-preflight.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=1&phase=storage"
+    finish fail
+fi
+IFS= read -r USB_PROJECT_BOOT < /proc/sys/kernel/random/boot_id || finish fail
+@if (!empty($usbBatchId))
+USB_BEGIN_REPLY=/run/cmprovision-usb-project-{{ $usbBatchAttempt }}/begin
+if ! report --save-reply "$USB_BEGIN_REPLY" "{{ $endpoint }}?serial={{ $cm->serial }}&usb_project_begin=1&boot_id=$USB_PROJECT_BOOT" ||
+   ! printf 'USB-BEGIN %s %s\n' '{{ $usbBatchAttempt }}' "$USB_PROJECT_BOOT" | cmp -s - "$USB_BEGIN_REPLY"; then
+    usb_batch_fail preinstall 'The station did not authorize this USB write attempt and boot.'
+fi
+led_restore_spi || usb_batch_fail preinstall 'Could not return the EEPROM SPI bus to flashrom.'
+# These logs and the durable-write mark belong to the previous attempt when repeating in place.
+rm -f /tmp/pre.log /tmp/post.log /tmp/pieeprom.bin /tmp/durable
+@else
+mkdir /run/cmprovision-usb-project || exit 1
+report "{{ $endpoint }}?serial={{ $cm->serial }}&usb_project_begin=1&boot_id=$USB_PROJECT_BOOT" || finish fail
+@endif
+@endif
 
 # Make sure we have random entropy
 echo "{{Str::random(64)}}" >/dev/urandom
@@ -152,7 +227,11 @@ if [ $RETCODE -ne 0 ]; then
     finish fail
 fi
 @endforeach
+@if (!empty($usbBatchId))
+usb_batch_confirm_step preinstall /tmp/pre.log
+@else
 report -F 'log=@/tmp/pre.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=0&phase=preinstall"
+@endif
 @endif
 
 # flashrom is done with the SPI bus (the EEPROM flash is a pre-install script): ACT can show progress
@@ -219,11 +298,19 @@ if [ $RETCODE -ne 0 ]; then
     finish fail
 fi
 @endif
+@if (!empty($usbBatchId))
+usb_batch_confirm_step postinstall /tmp/post.log
+@else
 report -F 'log=@/tmp/post.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=0&phase=postinstall"
+@endif
 @endif
 
 TEMP=`vcgencmd measure_temp`
+@if (!empty($usbProject))
+report "{{ $endpoint }}?serial={{ $cm->serial }}&alldone=1&temp=${TEMP:5}&verify=1&boot_id=$USB_PROJECT_BOOT" || finish fail
+@else
 report "{{ $endpoint }}?serial={{ $cm->serial }}&alldone=1&temp=${TEMP:5}&verify={{ $project->verify }}"
+@endif
 
 @if ($os_check)
 echo ""
@@ -240,9 +327,14 @@ echo "====="
 echo "Provisioning completed successfully!"
 
 sleep 0.1
+@empty($usbBatchId)
 if [ -f /sys/kernel/config/usb_gadget/g1/UDC ]; then
     echo "" > /sys/kernel/config/usb_gadget/g1/UDC
 fi
+@endempty
 
 finish done
+@endif
+@if (!empty($usbBatchId))
+# cmprovision-usb-batch-end {{ $usbBatchId }}
 @endif

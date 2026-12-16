@@ -63,6 +63,21 @@ led_take_act() {
     : > "$LED_TMP/led-act-taken"
 }
 
+@if (!empty($usbBatchId))
+# A repeat in the same boot gives GPIO 42 back to the EEPROM before flashrom runs again.
+led_restore_spi() {
+    rm -f "$LED_TMP/led-act-taken" || return 1
+    if [ ! -e "$LED_SPI_DRIVER/fe204000.spi" ]; then
+        [ -e "$LED_SPI_DRIVER/bind" ] || return 1
+        if [ -e "$LEDS_DRIVER/leds" ]; then
+            echo leds > "$LEDS_DRIVER/unbind" || return 1
+        fi
+        echo fe204000.spi > "$LED_SPI_DRIVER/bind" || return 1
+    fi
+    [ -c /dev/spidev0.0 ] || sleep 1
+    [ -c /dev/spidev0.0 ]
+}
+@endif
 led_mode() {   # led_mode progress|done|fail|identify
     if [ -n "$LED_PID" ]; then
         kill "$LED_PID" 2>/dev/null
@@ -112,12 +127,19 @@ led_poll_once() {   # led_poll_once done|fail
 # Every run ends here, successful or not: the module shows its result and keeps asking the server
 # whether to identify itself, until it is switched off. Never returns.
 finish() {   # finish done|fail
+@if (!empty($usbBatchId))
+    # Keep identification available while any background project scripts finish using the board.
+    exec 8>&-
+@endif
     led_mode "$1"
     if command -v cmp_diag_report >/dev/null 2>&1; then
         case "$1" in fail) cmp_diag_report failure;; done) cmp_diag_report complete;; esac
     fi
     while true; do
         sleep "$LED_POLL_SECONDS"
+@if (!empty($usbBatchId))
+        usb_batch_poll
+@endif
         led_poll_once "$1"
     done
 }
