@@ -152,6 +152,19 @@ class FpmsTest extends TestCase
             $uplink['signal'], $uplink['quality']]);
     }
 
+    public function test_station_names_only_a_present_wifi_radio_in_cold_standby(): void
+    {
+        foreach (['standby', 'waiting', 'active', 'ap', 'off'] as $state) {
+            Cache::forget(DisplayStation::CACHE_KEY);
+            $this->network(['wireless' => ['wlan1', 'wlan2'], 'spare' => ['state' => $state, 'device' => 'wlan2']]);
+            $this->assertSame($state === 'standby' ? 'wlan2' : null, DisplayStation::current()['standby_wifi']);
+        }
+
+        Cache::forget(DisplayStation::CACHE_KEY);
+        $this->network(['wireless' => ['wlan1'], 'spare' => ['state' => 'standby', 'device' => 'wlan2']]);
+        $this->assertNull(DisplayStation::current()['standby_wifi']);
+    }
+
     public function test_station_counts_services_and_names_the_stopped_ones()
     {
         $units = array_values(array_filter(array_column(Settings::SERVICES, 1), fn ($u) => $u && $u !== 'cmprovision-dnsmasq'));

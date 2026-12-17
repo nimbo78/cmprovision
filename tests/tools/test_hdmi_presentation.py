@@ -51,6 +51,29 @@ class AccessAndNetworkTest(unittest.TestCase):
             setup['code'] = 'not a code'
             self.assertEqual(wallboard.display_cards(data, 1021), (None, None))
 
+    def test_cold_spare_has_one_standby_label_with_or_without_carrier(self):
+        radio = dict(name='wlan2', kind='wifi', role='other', up=True)
+        station = dict(standby_wifi='wlan2', uplink=dict(state='wired', device='eth1', speed=1000, address='192.0.2.4'))
+        for links in ([], [radio], [dict(radio, up=False)]):
+            data = dict(station=dict(station, links=links), generated_at=1000)
+            self.assertEqual(wallboard.network_segments(data), ([
+                'UPLINK eth1 / UP 1 Gb/s / 192.0.2.4', 'BACKUP wlan2 / Wi-Fi / Standby'], True))
+            self.assertIn('BACKUP wlan2 / Wi-Fi / Standby', wallboard.frame(data, 137, 38, now=1001).plain())
+
+    def test_standby_does_not_override_a_live_connection_or_rescue_ap(self):
+        radio = dict(name='wlan2', kind='wifi', role='other', up=True)
+        station = dict(standby_wifi='wlan2', links=[radio])
+        for readings in (dict(ssid='Lab'), dict(signal=-60), dict(address='192.0.2.5'), dict(role='backup')):
+            segments, _ = wallboard.network_segments(dict(station=dict(station, links=[dict(radio, **readings)])))
+            self.assertNotIn('Standby', segments[-1])
+            self.assertIn('wlan2', segments[-1])
+        active = dict(station, uplink=dict(state='wifi', device='wlan2', address='192.0.2.5'))
+        self.assertEqual(wallboard.network_segments(dict(station=active)),
+                         (['UPLINK wlan2 / Wi-Fi / signal ? / 192.0.2.5'], True))
+        ap = dict(active=True, device='wlan2')
+        self.assertEqual(wallboard.network_segments(dict(station=station, rescue_wifi=ap)),
+                         (['UPLINK / no default route'], False))
+
     def test_shared_network_summary_excludes_rescue_interface_and_credentials(self):
         data = {'station': {'uplink': {'state': 'wired', 'device': 'eth1', 'speed': 1000, 'password': 'private'},
                             'links': [{'name': 'wlan1', 'up': True, 'role': 'backup'}]},

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Cache;
    of its Wi-Fi, its services and its free space. Names of NetworkManager profiles and keys never get here. */
 class DisplayStation
 {
-    const CACHE_KEY = 'display-station-v3';
+    const CACHE_KEY = 'display-station-v4';
     /* less free space than this is told in yellow: an image download or two more and it runs out */
     const LOW_STORAGE = 2 * 1073741824;
 
@@ -21,6 +21,7 @@ class DisplayStation
             $network = app(NetworkStatus::class)->current(30) ?? [];
             $management = $network['uplink']['addresses'][0] ?? null;
             $link = $network['modules'] ?? null;
+            $spare = $network['spare']['device'] ?? null;
             $free = @disk_free_space(storage_path());
             return [
                 'management' => $management ? explode('/', $management)[0] : null,
@@ -28,6 +29,9 @@ class DisplayStation
                 'storage' => $free === false ? null : round($free / 1073741824, 1).' GiB free',
                 'storage_low' => $free !== false && $free < self::LOW_STORAGE,
                 'uplink' => self::uplink($network),
+                // A disconnected cold spare may be absent from the carrier-based links list.
+                'standby_wifi' => ($network['spare']['state'] ?? null) === 'standby'
+                    && in_array($spare, $network['wireless'] ?? [], true) ? $spare : null,
                 'links' => array_map(fn ($l) => ['name' => $l['name'], 'kind' => $l['kind'] ?? 'other', 'role' => $l['role'] ?? 'other',
                     'up' => (bool) ($l['up'] ?? false), 'speed' => $l['speed'] ?? null,
                     'address' => isset($l['addresses'][0]) ? explode('/', $l['addresses'][0])[0] : null,
