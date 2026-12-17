@@ -20,8 +20,10 @@ This is separate from the target module's [tty2 troubleshooting console](local-c
 When [rescue Wi-Fi](rescue-wifi.md) is enabled, the header also shows its countdown or active SSID, gateway and associated-client count. It does not display the AP password.
 
 The connection strip is visible in every normal screen. **UPLINK** identifies the default-route interface: Wi-Fi shows
-its SSID, signal in dBm and IPv4 address; Ethernet shows link speed and IPv4 address. **STAND** identifies the flashing
-network, **BACKUP** another default-route interface, and **LINK** other connected interfaces.
+its SSID, signal in dBm and IPv4 address. Ethernet shows link speed and IPv4 address. **STAND** identifies the flashing
+network, **BACKUP** a backup route or the cold spare, and **LINK** other connected interfaces.
+When the built-in Wi-Fi is on standby, the strip shows `BACKUP wlan0 / Wi-Fi / Standby` without signal or IP readings.
+If it takes over the default route, it moves to **UPLINK**.
 
 ```text
 UPLINK wlan1 / Wi-Fi "Lab 78" / -53 dBm / 192.0.2.4

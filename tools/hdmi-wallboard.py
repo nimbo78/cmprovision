@@ -448,6 +448,7 @@ def network_segments(data):
     links = [link for link in (station.get('links') or [])[:32] if isinstance(link, dict) and isinstance(link.get('name'), str)]
     rescue = data.get('rescue_wifi')
     ap = rescue.get('device') if isinstance(rescue, dict) and rescue.get('active') is True else None
+    standby = station.get('standby_wifi')
     device = uplink.get('device')
     connected = uplink.get('state') in ('wifi', 'wired') and device and device != ap
     seen, segments = set(), []
@@ -463,9 +464,15 @@ def network_segments(data):
     for link in sorted(links, key=lambda link: ({'stand':0, 'backup':1}.get(link.get('role'), 2), link['name'])):
         if link['name'] in seen or link['name'] == ap or not link.get('up') and link.get('role') != 'stand':
             continue
+        # A disconnected radio can still report carrier. Real routes and readings take precedence.
+        if (link['name'] == standby and link.get('role') == 'other' and link.get('kind') == 'wifi'
+                and not link.get('ssid') and not link.get('address') and link.get('signal') is None):
+            continue
         label = {'stand':'STAND', 'backup':'BACKUP'}.get(link.get('role'), 'LINK')
         segments.append(link_summary(label, link))
         seen.add(link['name'])
+    if isinstance(standby, str) and standby and standby != ap and standby not in seen:
+        segments.append('BACKUP ' + safe(standby) + ' / Wi-Fi / Standby')
     return segments, bool(connected)
 
 

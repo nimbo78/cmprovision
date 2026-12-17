@@ -915,6 +915,17 @@ class GraphicsTest(unittest.TestCase):
         self.assertIn("Cycle time",labels)
         self.assertNotIn("Cycle time · running",labels)
 
+    def test_idle_cold_spare_shows_standby_instead_of_missing_measurements(self):
+        data = example()
+        data["station"]["standby_wifi"] = "wlan0"
+        data["station"]["links"].append(dict(name="wlan0", kind="wifi", role="other", up=True))
+        _, items = self.draw(data)
+        labels = [text for text, _ in items]
+        for text in ("BACKUP", "wlan0", "Standby", "-51 dBm"):
+            self.assertEqual(labels.count(text), 1)
+        for text in ("signal ?", "no IP"):
+            self.assertNotIn(text, labels)
+
     def test_only_measured_management_wifi_uses_signal_quality_colors(self):
         data = example()
         data["station"]["links"].append(dict(name="wlan0",kind="wifi",role="other",up=True,ssid="Standby"))
