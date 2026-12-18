@@ -1,3 +1,16 @@
+cmprovision4 (2.31.2) trixie; urgency=medium
+
+  * Map two 48-port Huawei models separately, trace switch links on
+    Ports and allow operators to suspend polling without losing settings.
+  * Allow a confirmed retry of interrupted USB-to-Ethernet writes.
+    Warn about network boot recovery before a Re-provision disk reset.
+  * Report eMMC wear and slow writes. Distinguish verification from
+    writing and indicate powered ports on the compact panel.
+  * Estimate progress and time to Done through the selected stages and
+    keep the OS check visible while the switch relearns the module.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sat, 19 Dec 2026 02:12:00 +0300
+
 cmprovision4 (2.31.1) trixie; urgency=medium
 
   * Show the built-in Wi-Fi cold spare as Standby on graphical and text
