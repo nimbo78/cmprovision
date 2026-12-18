@@ -235,7 +235,8 @@ class StandMap
     private function disabledPeer(array $p): ?int
     {
         $port = $p['port'];
-        if (!$this->disabled || (!$port['up'] && ($port['poe']['state'] ?? null) !== 'delivering'))
+        if (!$this->disabled || (($port['link_up'] ?? null) === false
+            && (self::powerOff($port['poe'] ?? null) || (($port['media'] ?? null) === 'sfp' && empty($port['poe'])))))
             return null;
         // A reused site or switch name alone is not evidence.
         foreach ($this->disabled as $id => $other) {
@@ -411,8 +412,13 @@ class StandMap
             return false;
         if ($tile['sfp'] && ($tile['reported_media'] === 'sfp' || isset($tile['panel_number'])))
             return true;
-        return in_array($tile['poe']['state'] ?? null, ['disabled', 'searching'], true)
-            && ($tile['poe']['watts'] ?? 0) <= 0;
+        return self::powerOff($tile['poe'] ?? null);
+    }
+
+    /** A missing power reading is not evidence that a downstream switch was disconnected. */
+    private static function powerOff(?array $poe): bool
+    {
+        return in_array($poe['state'] ?? null, ['disabled', 'searching'], true) && ($poe['watts'] ?? 0) <= 0;
     }
 
     /* 1000 -> "1G", 2500 -> "2.5G", 100 -> "100M" */

@@ -54,9 +54,13 @@
             </div>
             {{-- one-line php directives only: Blade would read a php block here, or even its closing word in a comment, as running from the first one-line directive above --}}
             @php($unknown = $s['counts']['unknown'] ? ', '.$s['counts']['unknown'].' without data' : '')
-            @php($verdict = ['running' => $s['busy'].' still in progress, '.$s['counts']['fail'].' failed: keep the batch on the stand', 'failed' => 'All finished, '.$s['counts']['fail'].' failed'.$unknown.': restart or replace them', 'done' => 'All done: the batch can be replaced', 'empty' => $s['counts']['recognized'] ? 'No local modules on the stand' : 'No modules on the stand', 'incomplete' => $s['answering'].' of '.$s['switches'].' switches reporting. Batch status is incomplete.'][$s['verdict']])
+            @php($failures = $s['counts']['fail'] + $unmappedFailed)
+            @php($verdict = ['running' => $s['busy'].' still in progress, '.$failures.' failed: keep the batch on the stand', 'failed' => 'All finished, '.$failures.' failed'.$unknown.($unmappedFailed ? '.' : ': restart or replace them'), 'done' => 'All done: the batch can be replaced', 'empty' => $s['counts']['recognized'] ? 'No local modules on the stand' : 'No modules on the stand', 'incomplete' => $s['answering'].' of '.$s['switches'].' switches reporting. Batch status is incomplete.'][$s['verdict']])
             <div class="ports-verdict text-sm font-bold rounded px-3 py-2 {{ $verdictColor }}">
                 {{ $verdict }}
+                @if ($unmappedFailed)
+                    <span>OS check failed on {{ $unmappedFailed }} {{ $unmappedFailed === 1 ? 'module' : 'modules' }} without a known port. Check the log.</span>
+                @endif
                 @if ($pending)
                     <span>· Waiting for OS check on {{ $pending }} {{ $pending === 1 ? 'module' : 'modules' }} without a known port</span>
                 @endif

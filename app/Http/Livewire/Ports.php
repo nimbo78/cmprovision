@@ -106,17 +106,20 @@ class Ports extends Component
             usort($switches, fn ($a, $b) => ($order[$a['id']] ?? 2) <=> ($order[$b['id']] ?? 2));
         }
         $writable = (bool) array_filter($stand['switches'], function ($state) { return PoeControl::writable($state['config']); });
-        // The verdict covers waiting modules, while the filter chips count only selectable ports.
-        $pending = $stand['map'] ? Stand::unmappedChecks($stand)->count() : 0;
-        if ($pending) {
+        // The verdict covers unassigned OS checks, while the filter chips count only selectable ports.
+        $unmapped = $stand['map'] ? Stand::unmappedChecks($stand) : collect();
+        $pending = $unmapped->where('phase', 'firstboot')->count();
+        $unmappedFailed = $unmapped->where('phase', 'failed')->count();
+        if ($pending || $unmappedFailed) {
             $stand['map']['summary']['busy'] += $pending;
-            $stand['map']['summary']['modules'] += $pending;
+            $stand['map']['summary']['modules'] += $pending + $unmappedFailed;
             if ($stand['map']['summary']['verdict'] !== 'incomplete')
-                $stand['map']['summary']['verdict'] = 'running';
+                $stand['map']['summary']['verdict'] = $stand['map']['summary']['busy'] ? 'running' : 'failed';
         }
         return view('livewire.ports', [
             'configured' => true,
             'pending' => $pending,
+            'unmappedFailed' => $unmappedFailed,
             'disabled' => $disabled,
             'switches' => $switches,
             'peers' => $peers,

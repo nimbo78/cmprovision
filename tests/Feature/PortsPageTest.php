@@ -93,6 +93,22 @@ class PortsPageTest extends TestCase
         $page->call('$refresh')->assertSee('All done');
     }
 
+    public function test_a_recent_unmapped_os_failure_or_timeout_is_reported_without_offering_a_power_cycle(): void
+    {
+        $this->switchWithModule();
+        $cm = Cm::create(['serial' => '1000000000000003', 'mac' => '02:00:00:00:00:03', 'phase' => 'firstboot',
+            'os_check' => 'waiting', 'phase_started_at' => now(), 'provisioning_started_at' => now()->subMinutes(4)]);
+        $page = Livewire::test(Ports::class)->assertSee('Waiting for OS check');
+        $cm->os_check = 'failed';
+        $cm->markFailed(Cm::OS_NO_REPORT)->save();
+        $page->call('$refresh')->assertDontSee('All done')->assertSee('1 failed')->assertSee('OS check failed')->assertDontSee('Restart failed (')
+            ->assertViewHas('map', fn ($map) => $map['summary']['counts']['fail'] === 0);
+        $cm->update(['os_checked_at' => now(), 'phase_detail' => 'A service failed']);
+        $page->call('$refresh')->assertDontSee('All done')->assertSee('OS check failed');
+        $this->travel(Cm::ON_BENCH_SECONDS + 1)->seconds();
+        $page->call('$refresh')->assertSee('All done')->assertDontSee('OS check failed');
+    }
+
     public function test_the_verified_panel_keeps_sfp_selection_on_its_logical_interface()
     {
         $switch = SwitchRow::put(['ip' => '192.0.2.10', 'snmp_community' => 'public']);

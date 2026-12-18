@@ -8,6 +8,7 @@ use App\Models\EthernetSwitch;
 use App\Models\PoeOutage;
 use App\Services\DeviceVault;
 use App\Services\Switch\MacTable;
+use App\Services\Switch\Poe;
 use App\Services\Switch\PoeRestart;
 use App\Services\Switch\PortLookup;
 use App\Services\Switch\Stand;
@@ -102,6 +103,11 @@ class DisabledSwitchTest extends TestCase
         // Even a restart submitted from the original tab must re-check the endpoint.
         $this->assertSame([], PoeRestart::ports(['s1p8'], null)['restarted']);
         $this->fake->tables[''][SwitchSnapshot::OID_IFOPERSTATUS.'.8'] = 2;
+        unset($this->fake->tables[''][Poe::OID_HW_POWER_STATUS.'.8'], $this->fake->tables[''][Poe::OID_HW_CONSUMING.'.8']);
+        $this->travel(70)->seconds();
+        $this->assertNull(Stand::current()['map']['tiles']['s1p8']['poe']);
+        $this->fake->tables[''][Poe::OID_HW_POWER_STATUS.'.8'] = 'Powered';
+        $this->fake->tables[''][Poe::OID_HW_CONSUMING.'.8'] = 6900;
         for ($i = 0; $i < 2; $i++) {
             $this->travel(70)->seconds();
             $tile = Stand::current()['map']['tiles']['s1p8'];
@@ -111,6 +117,12 @@ class DisabledSwitchTest extends TestCase
         $this->assertSame([], PoeRestart::ports(['s1p8'], null)['restarted']);
         $this->assertSame([], $this->fake->sets);
         $this->assertSame([], $this->fake2->sets);
+
+        $this->fake->tables[''][Poe::OID_HW_POWER_STATUS.'.8'] = 'Detecting';
+        $this->fake->tables[''][Poe::OID_HW_CONSUMING.'.8'] = 0;
+        $this->travel(70)->seconds();
+        Stand::current();
+        $this->assertArrayNotHasKey(8, EthernetSwitch::findOrFail(1)->links ?? []);
     }
 
     public function test_disable_cannot_interrupt_a_power_cycle_or_hide_a_port_left_off(): void

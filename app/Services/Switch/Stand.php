@@ -80,7 +80,7 @@ class Stand
     }
 
     /** A reboot can flush the MAC table. Never assign the last known port to a rebooting board. */
-    public static function unmappedChecks(array $stand, int $recentSeconds = 0): \Illuminate\Support\Collection
+    public static function unmappedChecks(array $stand, int $passedSeconds = 0): \Illuminate\Support\Collection
     {
         $mapped = [];
         foreach ($stand['map']['tiles'] as $tile)
@@ -88,12 +88,15 @@ class Stand
                 $mapped[] = $cm->id;
         return Cm::whereNotIn('id', $mapped)
             ->where(fn ($q) => $q->whereNull('switch_id')->orWhereIn('switch_id', array_keys($stand['switches'])))
-            ->where(function ($q) use ($recentSeconds) {
+            ->where(function ($q) use ($passedSeconds) {
                 $q->where('phase', 'firstboot')->where('os_check', 'waiting')
                     ->where('phase_started_at', '>', now()->subSeconds(Cm::FIRSTBOOT_SECONDS));
-                if ($recentSeconds > 0)
-                    $q->orWhere(fn ($q) => $q->whereIn('phase', ['done', 'failed'])->whereIn('os_check', ['passed', 'failed'])
-                        ->where('os_checked_at', '>', now()->subSeconds($recentSeconds)));
+                if ($passedSeconds > 0)
+                    $q->orWhere(fn ($q) => $q->where('phase', 'done')->where('os_check', 'passed')
+                        ->where('os_checked_at', '>', now()->subSeconds($passedSeconds)));
+                // A first-boot timeout records the failed phase without receiving an OS report.
+                $q->orWhere(fn ($q) => $q->where('phase', 'failed')->where('os_check', 'failed')
+                    ->whereRaw('COALESCE(os_checked_at, phase_started_at) > ?', [now()->subSeconds(Cm::ON_BENCH_SECONDS)]));
             })->orderBy('serial')->limit(96)->get();
     }
 
