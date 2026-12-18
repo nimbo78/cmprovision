@@ -150,7 +150,7 @@ class SwitchSnapshot
 
         $poe = $this->poe ? $this->poe->read(array_map(function ($port) { return $port['name']; }, $ports)) : [];
         foreach ($poe as $ifIndex => $entry)
-            if (isset($ports[$ifIndex]) && empty($ports[$ifIndex]['stack']))
+            if (isset($ports[$ifIndex]) && !in_array($sockets[$ifIndex], ['stack', 'sfp', 'management'], true))
                 $ports[$ifIndex]['poe'] = $entry;
 
         $seen = $this->neighbors ? $this->neighbors->read($ports) : ['ports' => [], 'discovery' => ['lldp' => false, 'cdp' => null]];
@@ -198,7 +198,7 @@ class SwitchSnapshot
             'taken_at' => Carbon::now()->getTimestamp(),
             'duration' => round(microtime(true) - $started, 3),
             'mac_method' => $table['method'],
-            'poe' => (bool) $poe,
+            'poe' => (bool) array_filter(array_column($ports, 'poe')),
             'discovery' => $seen['discovery'],
             'ports' => $ports,
         ] + ($facts ? ['facts' => $facts] : []);

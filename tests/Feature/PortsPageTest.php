@@ -78,6 +78,21 @@ class PortsPageTest extends TestCase
             'phase_started_at' => now()->subMinute(), 'polled_at' => now()]);
     }
 
+    public function test_a_pending_os_check_without_a_learned_mac_prevents_an_early_all_done_verdict(): void
+    {
+        $this->switchWithModule();
+        $cm = Cm::create(['serial' => '1000000000000002', 'mac' => '02:00:00:00:00:02', 'phase' => 'firstboot',
+            'os_check' => 'waiting', 'phase_started_at' => now(), 'provisioning_started_at' => now()->subMinutes(4)]);
+        $page = Livewire::test(Ports::class)->assertDontSee('All done')->assertSee('1 still in progress')
+            ->assertSee('Waiting for OS check')->assertViewHas('map', fn ($map) => !isset($map['owners'][$cm->mac]));
+        $this->fake->tables[''][MacTable::OID_HUAWEI_FDB_PORT.'.2.0.0.0.0.2.10.0'] = 7;
+        $this->fake->tables[''][SwitchSnapshot::OID_IFOPERSTATUS.'.7'] = 1;
+        $this->travel(70)->seconds();
+        $page->call('$refresh')->assertSee('1 still in progress')->assertDontSee('Waiting for OS check');
+        $cm->update(['os_check' => 'passed', 'phase' => 'done', 'os_checked_at' => now(), 'provisioning_complete_at' => now()]);
+        $page->call('$refresh')->assertSee('All done');
+    }
+
     public function test_the_verified_panel_keeps_sfp_selection_on_its_logical_interface()
     {
         $switch = SwitchRow::put(['ip' => '192.0.2.10', 'snmp_community' => 'public']);
@@ -134,17 +149,22 @@ class PortsPageTest extends TestCase
                                SwitchSnapshot::OID_IFCONNECTOR.'.'.$index => $index === 500 ? 2 : 1,
                                SwitchSnapshot::OID_IFOPERSTATUS.'.'.$index => $index === 410 ? 1 : 2];
             }
+            // Stale telemetry attached to a management port, optical uplink or stack cage.
+            foreach ([4, 201, 410] as $idx)
+                $table[Poe::OID_HW_CONSUMING.'.'.$idx] = 6900;
             $agents[$ip] = new FakeSnmp(['' => $table]);
             $ids[$i] = $switch->id;
         }
         $this->bindSwitches($agents);
         $page = Livewire::test(Ports::class)->assertSee('S5731-S48P4X')->assertSee('S5735-S48P4XE-V2')
             ->assertSee('MGMT')->assertSeeHtml('aria-label="PWR3: Unknown"')
-            ->call('select', 's'.$ids[0].'p4')->assertViewHas('tile', fn ($t) => $t['name'] === 'MEth0/0/1' && $t['aside'])
+            ->call('select', 's'.$ids[0].'p4')->assertViewHas('tile', fn ($t) => $t['name'] === 'MEth0/0/1' && $t['aside'] && !$t['poe'])
             ->assertDontSee('MEth0/0/0')
             ->assertDontSeeHtml('wire:key="s'.$ids[1].'p4"')
             ->call('select', 's'.$ids[0].'p101')->assertViewHas('tile', fn ($t) => $t['name'] === 'GigabitEthernet0/0/1' && !$t['sfp'])
-            ->call('select', 's'.$ids[1].'p201')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/1' && $t['sfp']);
+            ->call('select', 's'.$ids[1].'p101')->assertSee('no reading')
+            ->call('select', 's'.$ids[1].'p201')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/1' && $t['sfp'] && !$t['poe'])
+            ->assertDontSee('no reading');
         $page->assertSee('STACK')->assertDontSee('Stack-Port1/2')
             ->call('select', 's'.$ids[1].'p410')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/5'
                 && $t['state'] === 'uplink' && !$t['poe'] && $t['aside'] && $t['sfp'])

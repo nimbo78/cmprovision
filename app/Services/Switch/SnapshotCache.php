@@ -95,6 +95,7 @@ class SnapshotCache
     public static function forget(string $host): void
     {
         Cache::forget('switch-snapshot:'.$host);
+        Neighbors::forget($host);
     }
 
     /** The last poll's state without asking the switch (the settings page's list) */

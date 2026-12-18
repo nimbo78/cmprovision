@@ -75,8 +75,26 @@ class Stand
         if ($map)
             foreach ($states as $id => $state)
                 if (self::answering($state) && isset($map['switches'][$id]))
-                    self::rememberLinks($state, $map['switches'][$id]['links']);
+                    self::rememberLinks($state, $map['switches'][$id]['links'] + $map['switches'][$id]['protected_links']);
         return ['switches' => $states, 'map' => $map];
+    }
+
+    /** A reboot can flush the MAC table. Never assign the last known port to a rebooting board. */
+    public static function unmappedChecks(array $stand, int $recentSeconds = 0): \Illuminate\Support\Collection
+    {
+        $mapped = [];
+        foreach ($stand['map']['tiles'] as $tile)
+            foreach ($tile['modules'] as $cm)
+                $mapped[] = $cm->id;
+        return Cm::whereNotIn('id', $mapped)
+            ->where(fn ($q) => $q->whereNull('switch_id')->orWhereIn('switch_id', array_keys($stand['switches'])))
+            ->where(function ($q) use ($recentSeconds) {
+                $q->where('phase', 'firstboot')->where('os_check', 'waiting')
+                    ->where('phase_started_at', '>', now()->subSeconds(Cm::FIRSTBOOT_SECONDS));
+                if ($recentSeconds > 0)
+                    $q->orWhere(fn ($q) => $q->whereIn('phase', ['done', 'failed'])->whereIn('os_check', ['passed', 'failed'])
+                        ->where('os_checked_at', '>', now()->subSeconds($recentSeconds)));
+            })->orderBy('serial')->limit(96)->get();
     }
 
     public static function refreshSnapshots(int $maxAge): void

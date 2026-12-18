@@ -80,10 +80,14 @@ class StandMap
                 $ports['s'.$id.'p'.$port['ifIndex']] = ['switch' => $id, 'port' => $port, 'macs' => array_map('strtolower', $port['macs'])];
 
         $links = $this->links($ports);
-        $uplinks = [];
-        foreach ($ports as $key => $p)
+        $uplinks = $protected = [];
+        foreach ($ports as $key => $p) {
+            $peer = $this->disabledPeer($p);
+            if ($peer !== null)
+                $protected[$p['switch']][$p['port']['ifIndex']] = $peer;
             $uplinks[$key] = !empty($p['port']['stack']) || isset($links[$key]) || $this->hasServer($p) || $this->station($p) !== null
-                || $this->foreign($p) > self::UPLINK_MACS || $this->disabledUplink($p);
+                || $this->foreign($p) > self::UPLINK_MACS || $peer !== null;
+        }
         $owners = $this->owners($ports, $uplinks);
 
         $switches = $tiles = [];
@@ -99,7 +103,8 @@ class StandMap
                     $found[$p['port']['ifIndex']] = $links[$key];
             $sfpLabel = HuaweiModel::supported($panel['model'] ?? null) ? '10GE SFP+' : 'SFP';
             $switches[$id] = ['id' => $id, 'name' => $part['name'], 'blocks' => $blocks, 'panel' => $panel,
-                              'composition' => $this->composition($main, $aside, $withPoe, $sfpLabel), 'links' => $found];
+                              'composition' => $this->composition($main, $aside, $withPoe, $sfpLabel), 'links' => $found,
+                              'protected_links' => $protected[$id] ?? []];
         }
         $first = reset($switches);
         return ['switches' => $switches, 'tiles' => $tiles, 'summary' => $this->summary($tiles),
@@ -227,24 +232,32 @@ class StandMap
         return $links;
     }
 
-    private function disabledUplink(array $p): bool
+    private function disabledPeer(array $p): ?int
     {
-        // A physically connected but paused switch can still carry other boards' traffic.
-        // Only matching MACs count here. A reused site or switch name alone is not evidence.
-        foreach ($this->disabled as $other) {
+        $port = $p['port'];
+        if (!$this->disabled || (!$port['up'] && ($port['poe']['state'] ?? null) !== 'delivering'))
+            return null;
+        // A reused site or switch name alone is not evidence.
+        foreach ($this->disabled as $id => $other) {
             if (array_intersect($p['macs'], $other['own_macs']))
-                return true;
-            foreach ($p['port']['neighbors'] ?? [] as $n)
-                if (array_intersect([$n['mac'] ?? '', $n['port_mac'] ?? ''], $other['own_macs']))
-                    return true;
+                return $id;
+            foreach ($port['neighbors'] ?? [] as $n)
+                if (array_intersect([strtolower($n['mac'] ?? ''), strtolower($n['port_mac'] ?? '')], $other['own_macs']))
+                    return $id;
         }
-        return false;
+        // A paused switch no longer refreshes its MAC by answering polls. Keep the port protected
+        // until a snapshot shows both Ethernet and power gone, even if a module behind it is visible.
+        $part = $this->parts[$p['switch']];
+        $id = $part['links'][$port['ifIndex']] ?? $part['powered_links'][$port['ifIndex']] ?? null;
+        return isset($this->disabled[$id]) ? (int) $id : null;
     }
 
     /* A disconnected powered port may still feed a known switch. Keep this safety evidence separate from live
        topology: it must not make the disconnected port own modules or appear as an active inter-switch link. */
     protected function restartLink(array $p): ?string
     {
+        if (($id = $this->disabledPeer($p)) !== null)
+            return $this->disabled[$id]['name'];
         $part = $this->parts[$p['switch']];
         $remembered = $part['powered_links'][$p['port']['ifIndex']] ?? ($part['links'][$p['port']['ifIndex']] ?? null);
         if (isset($this->disabled[$remembered]))

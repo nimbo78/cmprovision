@@ -63,15 +63,18 @@ class ModuleIdentityTest extends TestCase
         $this->assertStringContainsString('MAC, host name or serial', $html);
     }
 
-    public function test_the_dashboard_names_a_module_by_its_mac_with_the_host_name_under_it_and_has_no_serial_column()
+    public function test_the_dashboard_links_the_host_name_to_the_mac_card_and_shows_the_mac_below()
     {
-        $this->cm(['hostname' => 'wlanpi-sensor1']);
+        $cm = $this->cm(['hostname' => 'wlanpi-sensor1']);
 
         $html = Livewire::test(ProvisioningStatus::class)->html();
         $this->assertStringNotContainsString('<th>Serial</th>', $html);
-        $this->assertMatchesRegularExpression('~<a href="[^"]*/cms/'.self::MAC.'"[^>]*>'.self::MAC.'</a>~', $html);
-        $this->assertStringContainsString('wlanpi-sensor1', $html);
+        $this->assertMatchesRegularExpression('~<a href="[^"]*/cms/'.self::MAC.'"[^>]*>wlanpi-sensor1</a>(?:(?!</td>).)*>'.self::MAC.'<~s', $html);
         $this->assertStringNotContainsString('>'.self::SERIAL.'<', $html);
+
+        $cm->update(['hostname' => null]);
+        $html = Livewire::test(ProvisioningStatus::class)->html();
+        $this->assertMatchesRegularExpression('~<a href="[^"]*/cms/'.self::MAC.'"[^>]*>'.self::MAC.'</a>~', $html);
     }
 
     public function test_the_card_is_titled_by_the_name_of_the_module_and_shows_the_serial_as_a_row()

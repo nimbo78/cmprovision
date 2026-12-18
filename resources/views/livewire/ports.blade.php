@@ -57,6 +57,9 @@
             @php($verdict = ['running' => $s['busy'].' still in progress, '.$s['counts']['fail'].' failed: keep the batch on the stand', 'failed' => 'All finished, '.$s['counts']['fail'].' failed'.$unknown.': restart or replace them', 'done' => 'All done: the batch can be replaced', 'empty' => $s['counts']['recognized'] ? 'No local modules on the stand' : 'No modules on the stand', 'incomplete' => $s['answering'].' of '.$s['switches'].' switches reporting. Batch status is incomplete.'][$s['verdict']])
             <div class="ports-verdict text-sm font-bold rounded px-3 py-2 {{ $verdictColor }}">
                 {{ $verdict }}
+                @if ($pending)
+                    <span>· Waiting for OS check on {{ $pending }} {{ $pending === 1 ? 'module' : 'modules' }} without a known port</span>
+                @endif
             </div>
             @if ($writable && $failed)
                 <button type="button" wire:click="restartFailed" wire:confirm="{{ \App\Services\Switch\PoeRestart::confirmFailed($failed) }}" wire:loading.attr="disabled"
@@ -227,7 +230,7 @@
                         @endif
                         <dt class="text-fg-muted">PoE</dt>
                         <dd>
-                            @if (!$tile['poe']) none
+                            @if (!$tile['poe']) {{ $tile['sfp'] || !empty($tile['management']) ? 'none' : 'no reading' }}
                             @elseif ($tile['poe']['state'] === 'delivering') delivering{{ $tile['poe']['watts'] !== null ? ' '.number_format($tile['poe']['watts'], 1).' W' : '' }}{{ $tile['poe']['class'] !== null ? ', class '.$tile['poe']['class'] : '' }}
                             @elseif ($tile['poe']['state'] === 'searching') looking for a device
                             @elseif ($tile['poe']['state'] === 'fault') fault

@@ -84,19 +84,9 @@ class WallboardSnapshot
                 ->orderBy('serial')->limit(96)->get() as $cm)
                 $modules[$cm->serial] = $this->module($cm, 'Port unknown', $batch?->slow[$cm->id] ?? null);
         else
-        {
-            // A reboot can flush the switch's MAC table. Keep the pending check visible
-            // through the next poll after the OS report. Never guess a possibly reused port.
-            $unmapped = Cm::where('phase', 'firstboot')->where('os_check', 'waiting')
-                ->where('phase_started_at', '>', now()->subSeconds(Cm::FIRSTBOOT_SECONDS))
-                ->orWhere(function ($q) {
-                    $q->whereIn('phase', ['done', 'failed'])->whereIn('os_check', ['passed', 'failed'])
-                        ->where('os_checked_at', '>', now()->subSeconds(self::WALLBOARD_SECONDS));
-                })->orderBy('serial')->limit(96)->get();
-            foreach ($unmapped as $cm)
-                if (!isset($modules[$cm->serial]))
-                    $modules[$cm->serial] = $this->module($cm, $cm->phase === 'firstboot' ? 'Reboot' : 'Port ?', $batch?->slow[$cm->id] ?? null);
-        }
+            // Keep the result visible through the next poll after the OS report.
+            foreach (Stand::unmappedChecks($stand, self::WALLBOARD_SECONDS) as $cm)
+                $modules[$cm->serial] = $this->module($cm, $cm->phase === 'firstboot' ? 'Reboot' : 'Port ?', $batch?->slow[$cm->id] ?? null);
 
         // USB observations are separate from provisioning runs and never increase batch success/failure counts.
         foreach (UsbDiagnosticReport::where('received_at', '>', now()->subSeconds(Cm::ON_BENCH_SECONDS))

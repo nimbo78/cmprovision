@@ -51,7 +51,7 @@ class TransferCatalog
         'image' => ['filename', 'filename_extension', 'uncompressed_sha256', 'uncompressed_size'],
         'package' => ['filename', 'deb_package', 'deb_version', 'deb_architecture'],
         'firmware' => ['name', 'channel'], 'settings' => ['group', 'values'],
-        'switch' => ['host', 'version', 'community', 'user', 'auth_protocol', 'auth_password', 'priv_protocol', 'priv_password', 'method', 'write'],
+        'switch' => ['host', 'version', 'community', 'user', 'auth_protocol', 'auth_password', 'priv_protocol', 'priv_password', 'method', 'write', 'enabled'],
         'host' => ['mac', 'ip', 'hostname'], 'notification' => ['name', 'type', 'enabled', 'events', 'settings'],
         'network' => ['name', 'device', 'type', 'vlan_id', 'parent', 'draft', 'ipv4', 'ipv6'],
     ];
@@ -66,6 +66,14 @@ class TransferCatalog
         return ['projects' => Project::orderBy('name')->get(['id', 'name'])->toArray(),
             'scripts' => Script::orderBy('name')->get(['id', 'name'])->toArray(),
             'labels' => Label::orderBy('name')->get(['id', 'name'])->toArray(), 'groups' => self::GROUPS];
+    }
+
+    public static function switchData(EthernetSwitch $switch): array
+    {
+        $data = Arr::only($switch->config(), self::FIELDS['switch']);
+        // Enabled is the original archive default. Older readers cannot safely import a pause.
+        if (!$switch->enabled) $data['enabled'] = false;
+        return $data;
     }
 
     public function export(array $selection, bool $includeSecrets): array
@@ -265,7 +273,7 @@ class TransferCatalog
         if ($group === 'switches') {
             $refs = [];
             foreach (EthernetSwitch::orderBy('id')->get() as $switch) {
-                $refs[] = $this->put('switch', $switch->id, Arr::only($switch->config(), self::FIELDS['switch']), $secrets);
+                $refs[] = $this->put('switch', $switch->id, self::switchData($switch), $secrets);
             }
             return $refs;
         }
@@ -353,7 +361,8 @@ class TransferCatalog
             'firmware' => ['name' => 'required|string|max:255|regex:/^pieeprom-[A-Za-z0-9._-]+\.bin$/D', 'channel' => ['required', Rule::in(Firmware::CHANNELS)]],
             'settings' => ['group' => 'required|string', 'values' => 'present|array'],
             'host' => ['mac' => 'required|string|regex:/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/D', 'ip' => 'required|ipv4', 'hostname' => 'nullable|string|max:63'],
-            'switch' => ['host' => $name, 'version' => 'required|in:2c,3', 'write' => 'present|array:community,user,auth_protocol,auth_password,priv_protocol,priv_password'],
+            'switch' => ['host' => $name, 'version' => 'required|in:2c,3', 'enabled' => 'sometimes|boolean',
+                'write' => 'present|array:community,user,auth_protocol,auth_password,priv_protocol,priv_password'],
             'notification' => ['name' => $name, 'type' => ['required', Rule::in(array_keys(NotificationChannel::TYPES))],
                 'enabled' => 'required|boolean', 'events' => 'required|array|min:1', 'events.*' => [Rule::in(array_keys(NotificationChannel::EVENTS))],
                 'settings' => 'present|array:'.implode(',', self::NOTIFICATION_FIELDS)],

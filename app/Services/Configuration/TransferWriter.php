@@ -77,6 +77,8 @@ class TransferWriter
                     $model->scripts()->sync($scripts);
                     $model->packages()->sync(array_map(fn ($ref) => $objects[$ref]['id'], $data['packages']));
                 } elseif ($type === 'switch') {
+                    // Copy the pause for new switches. Only the local switch settings may change an existing pause.
+                    if (!$model->exists) $model->enabled = $data['enabled'] ?? true;
                     $model->fillConfig($data)->save();
                 } else {
                     if (in_array($type, ['image', 'package'], true)) {

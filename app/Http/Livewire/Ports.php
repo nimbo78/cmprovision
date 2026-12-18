@@ -106,8 +106,17 @@ class Ports extends Component
             usort($switches, fn ($a, $b) => ($order[$a['id']] ?? 2) <=> ($order[$b['id']] ?? 2));
         }
         $writable = (bool) array_filter($stand['switches'], function ($state) { return PoeControl::writable($state['config']); });
+        // The verdict covers waiting modules, while the filter chips count only selectable ports.
+        $pending = $stand['map'] ? Stand::unmappedChecks($stand)->count() : 0;
+        if ($pending) {
+            $stand['map']['summary']['busy'] += $pending;
+            $stand['map']['summary']['modules'] += $pending;
+            if ($stand['map']['summary']['verdict'] !== 'incomplete')
+                $stand['map']['summary']['verdict'] = 'running';
+        }
         return view('livewire.ports', [
             'configured' => true,
+            'pending' => $pending,
             'disabled' => $disabled,
             'switches' => $switches,
             'peers' => $peers,

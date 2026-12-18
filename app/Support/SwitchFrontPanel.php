@@ -163,6 +163,9 @@ class SwitchFrontPanel
         {
             $tile = $ports[$number];
             $tile['panel_number'] = $printed[$i] ?? $number;
+            $tile['management'] = $label === 'MGMT';
+            if ($tile['management'] || $media === 'sfp')
+                $tile['poe'] = null;
             $tile['connector'] = $media === 'sfp' ? ($label === 'STACK' ? 'SFP+' : $label) : 'RJ45';
             if ($panelY !== null) {
                 $tile['panel_y'] = $panelY[$i]; // Half-pitches for compact displays.
