@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Setting;
 use App\Models\UsbPrepBoard;
 use App\Services\Configuration\TransferWriter;
+use App\Services\UsbDiagnostics;
 use App\Services\UsbPrep;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -189,9 +190,17 @@ class UsbPrepBatchStateTest extends TestCase
         $cm->update(['report_token' => $token, 'cid' => str_repeat('c', 32)]);
         $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
         $cm->update(['cid' => $board->cid]);
+        $diagnostics = Str::random(40);
+        $cm->update(['diagnostics_token' => $diagnostics, 'diagnostics_requested_at' => now()]);
         $this->assertTrue($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
         $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
         $this->assertSame(4096, $cm->refresh()->progress_bytes);
+        $this->assertNull($cm->diagnostics_requested_at);
+        $this->post('/scriptexecute?serial='.$cm->serial.'&diagnostics=1', ['diagnostics_token' => $diagnostics])->assertForbidden();
+        $this->assertSame(['action' => 'ignored'], app(UsbDiagnostics::class)->accept(['status' => [
+            'serial' => $cm->serial, 'descriptor_serial' => $cm->serial, 'boot_id' => $board->boot_id,
+            'event_id' => (string) Str::uuid(), 'context' => 'failure', 'age' => 90, 'collected' => 0, 'token' => $diagnostics,
+        ]]));
         $this->assertSame('running', $other->refresh()->state);
         $this->assertFileExists(public_path($batch['eeprom_path']));
         $this->assertDatabaseHas('cmlogs', ['cm' => $cm->mac, 'loglevel' => 'warning']);

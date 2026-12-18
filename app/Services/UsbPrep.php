@@ -173,6 +173,8 @@ class UsbPrep
         if ($cm?->report_token && hash_equals($board->run, hash('sha256', $cm->report_token))) {
             if ($cm->isActive()) $cm->markFailed($reason);
             $cm->report_token = Str::random(40);
+            $cm->diagnostics_token = null;
+            $cm->diagnostics_requested_at = null;
             $cm->save();
         }
         $board->update(['state' => $state, 'error' => $reason]);

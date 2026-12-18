@@ -743,6 +743,8 @@ exit 1
         $this->adoptMac($previous, $this->macOf($req));
         $this->cm->fill(array_merge($this->moduleFields($req, $lookUp), [
             'report_token' => Str::random(40),
+            'diagnostics_token' => Str::random(40),
+            'diagnostics_requested_at' => null,
             'temp2' => null,
             'script_return_code' => null,
             'post_script_output' => null,
@@ -756,7 +758,6 @@ exit 1
             'os_check' => $project->os_check ? ($req->query('bootmode') == 3 ? 'skipped' : 'pending') : null,
         ]));
         $this->cm->resumeWrite(ImagePieces::resumedDetail($from, $total), $from);
-        if ($settings !== null) $this->cm->diagnostics_token = Str::random(40);
         $batch = NotificationBatch::current($project);
         $batch->touchEvent();
         $this->cm->notification_batch_id = $batch->id;
