@@ -176,6 +176,54 @@ class UsbPrepTest extends TestCase
         $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'project_id' => $other->id]);
     }
 
+    public function test_an_interrupted_usb_write_needs_an_explicit_retry_in_the_same_batch(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk()->assertSee('blkdiscard');
+        $begin = '/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT;
+        $headers = $this->moduleReportHeaders($begin);
+        $this->get($begin, $headers)->assertOk();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&progress=write&sectors=10')->assertOk();
+        $cm = Cm::where('serial', self::SERIAL)->firstOrFail();
+        $report = $cm->progress_updated_at->timestamp;
+        $this->travel(Cm::STALE_AFTER_STREAMING + 1)->seconds();
+
+        $this->get($url)->assertOk()->assertSee('usb_batch_poll')->assertDontSee('blkdiscard');
+        $this->assertTrue($this->prep()->markInterrupted($batch, self::SERIAL, 1, $report));
+        $this->get($begin, $headers)->assertStatus(409);
+        $this->assertSame('failed', $cm->refresh()->phase);
+        $this->assertNotSame($headers['X-Cmprovision-Run'], $cm->report_token);
+        $poll = $url.'&usb_batch='.$batch.'&usb_after=1';
+        $this->get($poll)->assertNoContent();
+        $this->get($url)->assertDontSee('blkdiscard');
+        $this->assertTrue($this->prep()->allowRetry($batch, self::SERIAL, 1));
+        $this->get($poll)->assertOk()->assertSee('blkdiscard')->assertSee('Verifying written image');
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'issued', 'attempt' => 2]);
+    }
+
+    public function test_a_stopped_batch_can_be_retired_for_bootloader_only_without_an_image_write(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&progress=write&sectors=10')->assertOk();
+        $cm = Cm::where('serial', self::SERIAL)->firstOrFail();
+        $report = $cm->progress_updated_at->timestamp;
+        $this->prep()->stop($batch);
+        $this->prep()->start();
+        $this->travel(2)->minutes();
+        $this->get($url)->assertSee('USB batch write is still running')->assertDontSee('blkdiscard');
+        $this->assertTrue($this->prep()->markInterrupted($batch, self::SERIAL, 1, $report));
+        $this->assertTrue($this->prep()->active());
+        $this->assertNull($this->prep()->batch());
+        $this->get($url)->assertOk()->assertSee(UsbPrep::IMAGE)->assertDontSee('blkdiscard');
+        $this->assertNotNull($cm->refresh()->usb_prep_at);
+    }
+
     public function test_an_image_change_between_retry_and_poll_parks_the_board_without_another_write(): void
     {
         $this->startUsbBatch();

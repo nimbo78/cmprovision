@@ -90,15 +90,28 @@ class SwitchSnapshot
         $c['speed'] = $this->lacks($ethernet, $c['high'], true) ? $this->column(self::OID_IFSPEED) : [];
         // some agents say "no connector" for every interface: then the flag tells nothing
         $connectors = in_array(1, array_map('intval', $c['connector']), true);
+        if ($refresh)
+        {
+            $classes = $this->column(self::OID_ENT_CLASS);
+            $identity = $this->identity($classes);
+        }
+        else
+            $identity = $inventory['identity'];
 
-        $ports = [];
+        $ports = $sockets = [];
         foreach ($c['type'] as $ifIndex => $type)
         {
-            if (!in_array((int) $type, self::ETHERNET_TYPES, true))
-                continue;
-            if ($connectors && (int) ($c['connector'][$ifIndex] ?? 2) !== 1)
+            $present = (int) ($c['connector'][$ifIndex] ?? 2) === 1;
+            if ($connectors && !$present)
                 continue;   // no connector: a virtual interface
             $name = $this->text($c['name'][$ifIndex] ?? null);
+            $name = $name !== '' ? $name : ($this->text($c['descr'][$ifIndex] ?? null) ?: 'port '.$ifIndex);
+            $socket = HuaweiModel::socket($identity['model'], $name);
+            // YunShan reports physical stack cages as other(1), as well as logical Stack-Port interfaces.
+            $stack = ($socket[0] ?? null) === 'stack';
+            if (!in_array((int) $type, self::ETHERNET_TYPES, true) && !($stack && (int) $type === 1 && $present))
+                continue;
+            $sockets[$ifIndex] = $socket[0] ?? null;
             $linkUp = match ((int) ($c['oper'][$ifIndex] ?? 0)) {
                 1 => true,
                 2, 6, 7 => false, // Down, absent or lower layer down.
@@ -106,7 +119,7 @@ class SwitchSnapshot
             };
             $ports[$ifIndex] = [
                 'ifIndex' => $ifIndex,
-                'name' => $name !== '' ? $name : ($this->text($c['descr'][$ifIndex] ?? null) ?: 'port '.$ifIndex),
+                'name' => $name,
                 'alias' => $this->text($c['alias'][$ifIndex] ?? null),
                 'up' => $linkUp === true,
                 'link_up' => $linkUp,
@@ -117,6 +130,8 @@ class SwitchSnapshot
                 'poe' => null,
                 'neighbors' => [],
             ];
+            if ($stack)
+                $ports[$ifIndex]['stack'] = true;
         }
         if (!$ports)
             throw new SnmpError('The switch lists no Ethernet ports (IF-MIB ifType 6, 62, 69 or 117)');
@@ -135,7 +150,7 @@ class SwitchSnapshot
 
         $poe = $this->poe ? $this->poe->read(array_map(function ($port) { return $port['name']; }, $ports)) : [];
         foreach ($poe as $ifIndex => $entry)
-            if (isset($ports[$ifIndex]))
+            if (isset($ports[$ifIndex]) && empty($ports[$ifIndex]['stack']))
                 $ports[$ifIndex]['poe'] = $entry;
 
         $seen = $this->neighbors ? $this->neighbors->read($ports) : ['ports' => [], 'discovery' => ['lldp' => false, 'cdp' => null]];
@@ -148,39 +163,32 @@ class SwitchSnapshot
         $parents = null;
         if ($refresh)
         {
-            $classes = $this->column(self::OID_ENT_CLASS);
-            $identity = $this->identity($classes);
             $inventory = ['at' => $now, 'columns' => $columns, 'identity' => $identity,
                 'own_macs' => $this->ownMacs($identity['mac']), 'media' => $this->media($ports, $classes, $parents),
-                'software' => $identity['model'] === HuaweiSwitchTelemetry::MODEL
+                'software' => HuaweiModel::supported($identity['model'])
                     ? (new HuaweiSwitchTelemetry($this->snmp))->software($identity['main_board']) : []];
         }
         $inventory['uptime'] = $uptime;
         $inventory['oper_indexes'] = array_fill_keys(array_keys($oper), true);
-        $identity = $inventory['identity'];
         $media = $inventory['media'];
         // A pluggable optic can appear or disappear without changing the connector inventory.
         if ($parents === null && array_filter(array_column($media, 'cage')))
             $parents = array_map('intval', $this->column(self::OID_ENT_CONTAINED_IN));
         foreach (array_keys($ports) as $ifIndex)
         {
-            $connector = null;
-            if ($identity['model'] === HuaweiSwitchTelemetry::MODEL)
-            {
-                $name = $ports[$ifIndex]['name'];
-                if (preg_match('/^GE1\/0\/[1-8]$/iD', $name))
-                    $connector = 'copper';
-                elseif (preg_match('/^10GE1\/0\/[1-4]$/iD', $name))
-                    $connector = 'sfp';
-            }
+            $connector = match ($sockets[$ifIndex]) {
+                'management' => 'copper',
+                'stack' => 'sfp',
+                default => $sockets[$ifIndex],
+            };
             $cage = $media[$ifIndex]['cage'] ?? null;
             $ports[$ifIndex] += ['media' => isset($media[$ifIndex]) ? $media[$ifIndex]['media'] : $connector,
                 'transceiver' => $cage === null ? null : in_array($cage, $parents ?? [], true)];
         }
 
         $facts = $inventory['software'];
-        if ($identity['model'] === HuaweiSwitchTelemetry::MODEL)
-            $facts += (new HuaweiSwitchTelemetry($this->snmp))->read($identity['main_board']);
+        if (HuaweiModel::supported($identity['model']))
+            $facts += (new HuaweiSwitchTelemetry($this->snmp))->read($identity['main_board'], $identity['model']);
 
         return [
             'id' => $this->id,
@@ -301,10 +309,11 @@ class SwitchSnapshot
             $model = $this->value(self::OID_ENT_MODEL.'.'.$chassis);
             $revision = $this->value(self::OID_ENT_HW_REV.'.'.$chassis);
             $serial = $this->value(self::OID_ENT_SERIAL.'.'.$chassis);
-            if ($model === null && $this->value(self::OID_ENT_NAME.'.'.$chassis) === 'CloudEngine S5735I-S-V2')
+            $family = $model ?? $this->value(self::OID_ENT_NAME.'.'.$chassis);
+            if (in_array($family, ['CloudEngine S5735I-S-V2', 'CloudEngine S5735-S-V2'], true))
             {
-                $model = 'CloudEngine S5735I-S-V2';
-                $board = $this->yunshanFixedBoard($classes, $serial);
+                $model = $family;
+                $board = $this->fixedBoard($classes, $serial, $family);
                 if ($board !== null)
                 {
                     $model = $board['model'];
@@ -321,8 +330,9 @@ class SwitchSnapshot
                         break;
                     }
             }
-            if ($model === HuaweiSwitchTelemetry::MODEL && $board === null)
-                $board = $this->yunshanFixedBoard($classes, $serial);
+            $model ??= $this->model();
+            if ($board === null && HuaweiModel::supported($model))
+                $board = $this->fixedBoard($classes, $serial, $model);
         }
         $mac = $this->value(self::OID_BRIDGE_ADDRESS.'.0', false);   // six octets as they are (SNMP_VALUE_PLAIN)
         return [
@@ -335,9 +345,9 @@ class SwitchSnapshot
         ];
     }
 
-    /* On this fixed YunShan chassis, entPhysicalName gives the family. Its main board reports the
-       product name followed by the member number and repeats the chassis serial. */
-    protected function yunshanFixedBoard(array $classes, ?string $serial): ?array
+    /* YunShan reports the family on the chassis and the exact product on its board. VRP reports
+       the product in sysDescr and the sensors on MPU Board 0. Require a unique serial match. */
+    protected function fixedBoard(array $classes, ?string $serial, string $model): ?array
     {
         if ($serial === null || count(array_keys(array_map('intval', $classes), 3, true)) !== 1)
             return null;
@@ -349,9 +359,19 @@ class SwitchSnapshot
             if ((int) $class !== 9 || $this->text($serials[$index] ?? '') !== $serial)
                 continue;
             $name = $this->value(self::OID_ENT_NAME.'.'.$index);
-            if ($board !== null || !preg_match('/^(S5735I-S[A-Z0-9-]+-V2) \d+$/D', $name ?? '', $match))
+            if ($board !== null)
                 return null;
-            $board = ['index' => $index, 'model' => $match[1]];
+            if ($model === HuaweiModel::S5731_S48P4X && $name === 'MPU Board 0')
+                $product = $model;
+            elseif ($model === 'CloudEngine S5735I-S-V2' && preg_match('/^(S5735I-S[A-Z0-9-]+-V2) \d+$/D', $name ?? '', $match))
+                $product = $match[1];
+            elseif ($model === 'CloudEngine S5735-S-V2' && $name === HuaweiModel::S5735_S48P4XE_V2.' 1')
+                $product = HuaweiModel::S5735_S48P4XE_V2;
+            elseif ($model !== HuaweiModel::S5731_S48P4X && $name === $model.' 1')
+                $product = $model;
+            else
+                return null;
+            $board = ['index' => $index, 'model' => $product];
         }
         return $board;
     }
@@ -454,7 +474,7 @@ class SwitchSnapshot
             {
                 $lines = preg_split('/[\r\n]+/', trim((string) $value));
                 if ($lines[0] !== '')
-                    return mb_substr($lines[0], 0, 80);
+                    return mb_substr(trim($lines[0]), 0, 80);
             }
         return $this->id;
     }

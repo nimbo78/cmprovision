@@ -51,8 +51,8 @@ class BatchSummary
         $this->typicalSeconds = SlowRuns::typical($this->modules);
         $this->slow = SlowRuns::among($reporting, $this->typicalSeconds);
         // a silent module's estimate is frozen at its last report: only the reporting ones count
-        $left = $reporting->map(function ($cm) { return $cm->secondsLeft(); })->filter(function ($s) { return $s !== null; });
-        $this->leftSeconds = $left->isEmpty() ? null : (int) $left->max();
+        $left = $reporting->map(fn (Cm $cm) => $cm->runProgress()->eta);
+        $this->leftSeconds = $left->isEmpty() || $left->containsStrict(null) ? null : (int) $left->max();
 
         $this->state = $this->counts['failed'] ? 'fail' : ($this->silent ? 'stale' : ($this->running ? 'run' : ($this->counts['done'] ? 'done' : 'idle')));
     }

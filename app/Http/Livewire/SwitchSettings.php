@@ -45,7 +45,10 @@ class SwitchSettings extends Component
             $last = (new SnapshotCache($switch->host, function () { return null; }))->last();
             $switches[$switch->id] = ['id' => $switch->id, 'name' => $switch->hostname(), 'host' => $switch->host,
                                       'version' => 'v'.$config['version'], 'writable' => PoeControl::writable($config),
-                                      'state' => self::lastAnswer($last), 'same' => false];
+                                      'enabled' => $switch->enabled, 'same' => false,
+                                      'state' => $switch->enabled ? self::lastAnswer($last) : 'Disabled'];
+            if (!$switch->enabled)
+                continue;
             // one switch under two addresses: the base MAC each address answered with (Stand draws only the first)
             $mac = $last['snapshot']['identity']['mac'] ?? $switch->base_mac;
             if ($mac !== null)
@@ -62,11 +65,40 @@ class SwitchSettings extends Component
             }
         return view('livewire.switch-settings', [
             'switches' => array_values($switches),
+            'editingDisabled' => isset($switches[$this->editingId]) && !$switches[$this->editingId]['enabled'],
             'same' => $same,
             // two switches with one name give boards nobody can tell apart
-            'duplicates' => array_keys(array_filter(array_count_values(array_column(array_filter($switches, function ($s) { return !$s['same']; }), 'name')),
+            'duplicates' => array_keys(array_filter(array_count_values(array_column(array_filter($switches, function ($s) { return $s['enabled'] && !$s['same']; }), 'name')),
                 function ($n) { return $n > 1; })),
         ]);
+    }
+
+    /** Change this station's participation only. Never send a power or configuration command to the switch. */
+    public function setEnabled(int $id, bool $enabled): void
+    {
+        $lock = Cache::lock(PoeRestart::LOCK.':'.$id, 30);
+        if (!$lock->get()) {
+            $this->flash('A PoE operation is running. Try again when it finishes.', true);
+            return;
+        }
+        try {
+            $switch = EthernetSwitch::find($id);
+            if (!$switch || $switch->enabled === $enabled)
+                return;
+            if (!$enabled && PoeOutage::whereNull('on_at')->forSwitch($switch)->exists()) {
+                $this->flash('A port is still off after a PoE restart. Restore power or resolve the outage first.', true);
+                return;
+            }
+            if ($enabled)
+                SnapshotCache::forget($switch->host);
+            $switch->enabled = $enabled;
+            $switch->save();
+            if ($this->editingId === $id)
+                $this->cancel();
+            $this->flash(($enabled ? 'Enabled ' : 'Disabled ').'polling for '.$switch->hostname().'.');
+        } finally {
+            $lock->release();
+        }
     }
 
     public function add()
@@ -107,7 +139,7 @@ class SwitchSettings extends Component
     {
         $this->result = null;
         $this->notice = null;
-        if (!$this->form)
+        if (!$this->form || !$this->canProbe())
             return;
         if (trim($this->host) === '')
         {
@@ -188,7 +220,7 @@ class SwitchSettings extends Component
         // what the switch calls itself: the same switch under a second address would show its modules twice
         try
         {
-            $who = SwitchSnapshot::forConfig($config)->nameAndMac();
+            $who = $switch->enabled ? SwitchSnapshot::forConfig($config)->nameAndMac() : null;
         }
         catch (\Throwable $e)
         {
@@ -212,6 +244,10 @@ class SwitchSettings extends Component
         $switch->save();
 
         $this->cancel();
+        if (!$switch->enabled) {
+            $this->flash('Saved '.$switch->hostname().'. Polling remains disabled.');
+            return;
+        }
         $this->flash('Saved '.$switch->hostname().($who ? '' : ' (it did not answer: its name comes with its first answer)')
             .'. Modules get their switch and port as board from now on.');
     }
@@ -221,7 +257,7 @@ class SwitchSettings extends Component
     {
         $this->result = null;
         $this->notice = null;
-        if (!$this->form)
+        if (!$this->form || !$this->canProbe())
             return;
         $config = $this->formConfig();
         if (!PoeControl::writable($config))
@@ -240,6 +276,8 @@ class SwitchSettings extends Component
         }
         try
         {
+            if (!$this->canProbe())
+                return;
             $ports = array_map(function ($port) { return $port['name']; }, SwitchSnapshot::forConfig($config)->take()['ports']);
             $admin = (new Poe(app(SnmpClient::class, ['config' => $config])))->admin($ports);
             $ifIndex = PoeControl::forConfig($config)->check($admin);
@@ -257,6 +295,16 @@ class SwitchSettings extends Component
             $this->flash('The switch reports no PoE ports.', true);
         else
             $this->flash('Write access works ('.$ports[$ifIndex].').');
+    }
+
+    /* A second tab may have disabled the switch after this form was opened. */
+    private function canProbe(): bool
+    {
+        if ((!$this->editingId || EthernetSwitch::enabled()->whereKey($this->editingId)->exists())
+            && !EthernetSwitch::where('host', trim($this->host))->where('enabled', false)->exists())
+            return true;
+        $this->flash('Enable polling for this switch before testing it.', true);
+        return false;
     }
 
     /* No more PoE restarts on the switch in the form: its write credentials go, the read ones stay */
@@ -286,7 +334,7 @@ class SwitchSettings extends Component
         $switch->delete();
         if ((int) $this->editingId === (int) $id)
             $this->cancel();
-        $this->flash('Removed '.$name.'.'.(EthernetSwitch::exists() ? '' : ' Boards come from the jumpers again.'));
+        $this->flash('Removed '.$name.'.'.(EthernetSwitch::enabled()->exists() ? '' : ' Boards come from the jumpers again.'));
     }
 
     /* The form for this switch, or empty for a new one; secrets stay empty, $stored tells which ones it has */

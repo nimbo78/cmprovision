@@ -37,8 +37,8 @@ Wi-Fi** and **Inferred SKU**. FPMS details scroll with the joystick; status and
 failure advice remain ahead of the hardware facts. USB-only observations expose
 the same summary in their diagnostic details and local-display cards.
 
-FPMS uses a compact five-line block, with the existing Silkscreen details font
-in New and the existing Classic font in Classic:
+The first five lines on FPMS identify the module. Scroll down for wear, spare-block
+warnings and flash type when available.
 
 ```text
 CM4 rev 1.1
@@ -74,6 +74,41 @@ includes the updated collector.
 
 The decoding follows the [official revision-code and OTP reference](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html)
 and the [CM4 catalogue](https://pip-assets.raspberrypi.com/categories/634-raspberry-pi-compute-module-4/documents/RP-008168-DS/cm4-datasheet).
+
+## eMMC wear and write speed
+
+Hover over **eMMC**, focus it with Tab or tap it to see the estimated wear, spare
+block status and flash type. Press Escape or tap outside to close the details.
+
+On HDMI, look for the **eMMC** badge in the device table. On HyperPixel, check
+**Overview** or **Devices**. On a 1.44-inch Waveshare, open **Devices** and press
+the joystick to open a card, then scroll to **Life used**. The badge is separate
+from the provisioning phase. Older reports without health data have no badge.
+
+**eMMC life used** is an estimate of write endurance consumed. For example, 50–60%
+alone does not predict when a module will fail. Green covers ranges below 80%,
+amber means 80–90%, red starts at 90%. Grey means no usable estimate.
+If the spare block status is Warning or Urgent, the badge uses the more severe
+of the two indicators. Check any I/O errors separately even if the badge is green.
+The higher valid EXT_CSD A/B
+[range](https://www.congatec.com/fileadmin/user_upload/Documents/Application_Notes/AN50_eMMC_Lifetime.pdf#page=12)
+wins. For example, `0x05` means 40–50%, `0x0b` means over 100% and `0x00`
+means unknown. Warnings begin at 80–90% or when the independent spare-block
+indicator reports Warning or Urgent. If the device disappears during a write,
+**Last eMMC life used** identifies a reading from the same boot, module and target.
+
+The inventory marks NAND technology as inferred (`~` on local displays). The
+32 GB Samsung match uses the manufacturer, exact capacity and
+[BJTD4R part name](https://pure.uva.nl/ws/files/198074767/Thesis.pdf#page=92)
+to infer [two-bit MLC](https://static6.arrow.com/aropdfconversion/272f66f710a1481d0103242107f0c0cca8f57bfa/pgurl_klmbg2jetd-b041ia2324.pdf#page=1).
+Unmatched parts stay unknown.
+
+**Slow write** appears while progress reports are fresh after at least 60 seconds
+of writing below 8 MiB/s on average. A resumed write counts only new bytes.
+The warning clears when the rate recovers or writing ends. It never interrupts
+flashing. Compare Verify on the same image and check the kernel log before
+attributing low throughput to flash wear. If `dd` reports a storage I/O error,
+a subsequent `curl 23` can be a consequence of the closed pipe.
 
 ## Findings and next checks
 

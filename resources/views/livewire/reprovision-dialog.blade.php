@@ -35,9 +35,6 @@
                     @else
                         <p class="mt-3 text-sm" role="status">{{ $operation->message }}</p>
                         <p class="text-sm text-fg-muted">Address: {{ $operation->address }}</p>
-                        @if ($operation->state === 'failed' && str_contains((string) $operation->message,'USB prep'))
-                            <p class="text-sm mt-2"><a href="{{ route('settings',['tab'=>'provisioning']) }}#usb-prep" class="text-link underline">USB prep instructions</a></p>
-                        @endif
                         @if ($operation->state === 'account')
                             <label class="block text-sm mt-4" for="{{ $dialogId }}-login">Sensor login</label>
                             <input id="{{ $dialogId }}-login" wire:model="username" autocomplete="username" class="cmp-field w-full mt-1">
@@ -52,11 +49,43 @@
                             <button @click="const a=next,b=repeat; next=''; repeat=''; $wire.changePassword(a,b)" wire:loading.attr="disabled" class="cmp-btn mt-4">Change password and check</button>
                         @elseif ($operation->state === 'checked' && !$operation->expires_at->isPast())
                             <p class="text-sm mt-4">{{ ($operation->context['cm_id'] ?? null) ? 'Serial matches our records.' : 'Identity read from device.' }} Access over {{ $operation->method === 'key' ? "the provisioner's key" : 'account '.$operation->username }}.</p>
-                            @if (($operation->identity['agent'] ?? '') === '2')<p class="text-sm mt-2">{{ $operation->identity['model'] }} · revision {{ $operation->identity['revision'] }}<br>{{ \App\Services\Sensor\TargetInspection::bootReady($operation->identity['boot_order']) ? 'Network boot ready' : 'Network boot not confirmed' }} · {{ $operation->identity['boot_order'] }}</p>@endif
+                            @php($challenge = $operation->context['boot_challenge'] ?? null)
+                            @if (($operation->identity['agent'] ?? '') === '2')
+                                <p class="text-sm mt-2">{{ $operation->identity['model'] }} · revision {{ $operation->identity['revision'] }}
+                                    @unless ($challenge)
+                                        <br>{{ \App\Services\Sensor\TargetInspection::bootReady($operation->identity['boot_order']) ? 'Network boot ready' : 'Network boot not confirmed' }} · {{ $operation->identity['boot_order'] }}
+                                    @endunless
+                                </p>
+                            @endif
                             <p class="text-sm mt-2">{{ $operation->identity['host'] }} · {{ $operation->identity['storage'] }} · {{ \App\Models\Image::size((int) $operation->identity['sectors'] * 512) }}</p>
                             <p class="text-xs font-mono text-fg-muted mt-2 break-all">Serial {{ $operation->serial }}<br>CID {{ $operation->identity['cid'] }}</p>
-                            <p class="text-sm mt-3">Erases the first MiB of this disk and reboots the module for a new provisioning run.</p>
-                            <button wire:click="wipe" wire:confirm="Wipe {{ $operation->identity['host'] }} ({{ $operation->mac }}) on {{ $operation->identity['storage'] }} and re-provision it with {{ $project?->name }}?" wire:loading.attr="disabled" class="cmp-btn cmp-btn-danger mt-4">Wipe and re-provision</button>
+                            @if ($challenge)
+                                <div wire:key="boot-risk-{{ $challenge }}" class="mt-4 rounded bg-warn-bg text-warn p-3 text-sm">
+                                    <p class="font-semibold">Network boot could not be confirmed</p>
+                                    <p class="mt-1">
+                                        @if ($operation->identity['boot_order'] === 'unknown')
+                                            Could not read BOOT_ORDER.
+                                        @elseif (!str_contains($operation->identity['boot_order'], '2'))
+                                            <code>BOOT_ORDER={{ $operation->identity['boot_order'] }}</code> has no network boot entry.
+                                        @else
+                                            <code>BOOT_ORDER={{ $operation->identity['boot_order'] }}</code> may prevent Ethernet boot.
+                                        @endif
+                                        Erasing the first MiB makes the installed OS unbootable. This step leaves the bootloader unchanged.
+                                    </p>
+                                    <p class="mt-2"><a href="{{ route('settings',['tab'=>'provisioning']) }}#usb-prep" class="text-link underline">USB Prep instructions</a></p>
+                                    <label class="mt-3 flex items-start gap-2">
+                                        <input type="checkbox" class="form-checkbox mt-1"
+                                            x-bind:checked="$wire.bootConfirmation === '{{ $challenge }}'"
+                                            x-on:change="$wire.bootConfirmation = $event.target.checked ? '{{ $challenge }}' : ''">
+                                        <span>I can recover this module if it fails to boot over Ethernet.</span>
+                                    </label>
+                                </div>
+                            @else
+                                <p class="text-sm mt-3">Erases the first MiB of this disk and reboots the module for a new provisioning run.</p>
+                            @endif
+                            <fieldset @if ($challenge) disabled x-bind:disabled="$wire.bootConfirmation !== '{{ $challenge }}'" @endif>
+                                <button wire:click="wipe" wire:confirm="Wipe {{ $operation->identity['host'] }} ({{ $operation->mac }}) on {{ $operation->identity['storage'] }} and re-provision it with {{ $project?->name }}?{{ $challenge ? ' Network boot is unconfirmed. Physical recovery may be required.' : '' }}" wire:loading.attr="disabled" class="cmp-btn cmp-btn-danger mt-4">Wipe and re-provision</button>
+                            </fieldset>
                         @elseif ($operation->state !== 'booted')
                             @if ($operation->state === 'checked')<p class="text-sm text-warn mt-3">The access check expired. Check again before confirming.</p>@endif
                             <button wire:click="check" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary mt-4">Check access again</button>

@@ -208,6 +208,37 @@ class UsbPrepPagesTest extends TestCase
         $this->assertSame('done', $failed->refresh()->state, 'A delayed click cannot authorize a later attempt.');
     }
 
+    public function test_only_silent_writes_show_recovery_even_after_switching_to_bootloader_only(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $board = $this->batchBoard($batch, 1, 'running');
+        $cm = Cm::where('serial', $board->serial)->firstOrFail();
+        $cm->update(['report_token' => $board->serial, 'project_id' => $board->project_id,
+            'phase' => 'write', 'progress_updated_at' => now()]);
+        $report = $cm->progress_updated_at->timestamp;
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('Writing')->assertDontSee('Mark interrupted');
+        $cm->update(['phase' => 'verify']);
+        $panel->call('$refresh')->assertSee('Verifying')->assertSeeHtml('cmp-chip-verify')->assertDontSee('Writing');
+        $this->travel(2)->minutes();
+        $cm->update(['polled_at' => now()]);
+        $panel->call('$refresh')->assertSee('No report')->assertSee('Mark interrupted')->assertDontSee('Flash again');
+        $panel->call('stop', $batch['id'])->assertSee('Mark interrupted');
+        $panel->call('start')->assertSee('Bootloader only')->assertSee($board->mac)->assertSee('Mark interrupted');
+
+        $cm->update(['progress_updated_at' => now()]);
+        $panel->call('markInterrupted', $batch['id'], $board->serial, 1, $report)
+            ->assertSee('Check the current status')->assertDontSee('Mark interrupted');
+        $this->assertSame('running', $board->refresh()->state);
+        $this->travel(2)->minutes();
+        $panel->call('markInterrupted', $batch['id'], $board->serial, 1, $cm->progress_updated_at->timestamp)
+            ->assertDontSee('Mark interrupted')->assertSee('Bootloader only')->assertSee('Reconnect');
+        $this->assertSame('failed', $board->refresh()->state);
+        $this->assertSame('failed', $cm->refresh()->phase);
+    }
+
     public function test_flash_again_rejects_a_changed_image_before_queueing_a_retry(): void
     {
         $this->actingAs(User::factory()->create());

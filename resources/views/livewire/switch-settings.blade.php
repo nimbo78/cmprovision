@@ -9,7 +9,8 @@
     <x-slot name="help">
         With managed switches, each module gets the switch and port it is plugged into as its board ("sw01 Gi0/3"): the
         server reads the switches' MAC address tables over SNMP when the module starts. A port that leads to another
-        switch of the list is never a module's port. Without a switch, the board comes from the jumpers.
+        switch of the list is never a module's port. Without an enabled switch, the board comes from the jumpers.
+        Disable pauses SNMP and SSH polling and removes the switch from the active stand. Settings and port power stay unchanged.
     </x-slot>
 
     @if ($notice)
@@ -25,29 +26,41 @@
     @endforeach
 
     @if ($switches)
-        <div class="cmp-card-scroll mb-4">
-            <table class="cmp-table">
-                <thead><tr><th>Name</th><th>Address</th><th>SNMP</th><th>Write access</th><th>Last answer</th><th></th></tr></thead>
-                <tbody>
-                @foreach ($switches as $s)
-                    <tr wire:key="switch-{{ $s['id'] }}" @class(['bg-head' => $form && (int) $editingId === $s['id']])>
-                        <td class="font-semibold">{{ $s['name'] }}</td>
-                        <td class="font-mono">{{ $s['host'] }}</td>
-                        <td>{{ $s['version'] }}</td>
-                        <td>{{ $s['writable'] ? 'PoE restart' : 'none' }}</td>
-                        <td class="text-fg-muted">{{ $s['state'] }}</td>
-                        <td class="whitespace-nowrap text-right">
+        <ul class="switch-list">
+            @foreach ($switches as $s)
+                <li wire:key="switch-{{ $s['id'] }}" @class(['bg-head' => $form && (int) $editingId === $s['id'], 'text-fg-muted' => !$s['enabled']])>
+                    <div class="switch-identity">
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <strong>{{ $s['name'] }}</strong>
+                            @if (!$s['enabled'])<span class="switch-disabled">Disabled</span>@endif
+                        </div>
+                        <div class="text-sm text-fg-muted">
+                            @if ($s['host'] !== $s['name'])<span class="font-mono">{{ $s['host'] }}</span> · @endif
+                            SNMP {{ $s['version'] }} · {{ $s['writable'] ? 'PoE restart' : 'Read only' }}
+                        </div>
+                        @if ($s['enabled'])<div class="text-sm text-fg-muted">{{ $s['state'] }}</div>@endif
+                    </div>
+                    <div class="switch-actions" role="group" aria-label="Actions for {{ $s['name'] }}">
+                        @if ($s['enabled'])
                             <button type="button" wire:click="testSwitch({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Test</button>
-                            <button type="button" wire:click="checkSwitch({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small ml-1">Check write access</button>
-                            <button type="button" wire:click="edit({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small ml-1">Edit</button>
-                            <button type="button" wire:click="delete({{ $s['id'] }})" wire:confirm="Remove {{ $s['name'] }} ({{ $s['host'] }}) from the stand? Its modules keep their boards."
-                                    class="cmp-btn cmp-btn-secondary cmp-btn-small ml-1">Delete</button>
-                        </td>
-                    </tr>
-                @endforeach
-                </tbody>
-            </table>
-        </div>
+                            <button type="button" wire:click="checkSwitch({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Check write access</button>
+                        @endif
+                        <button type="button" wire:click="edit({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Edit</button>
+                        <button type="button" wire:click="delete({{ $s['id'] }})" wire:confirm="Remove {{ $s['name'] }} ({{ $s['host'] }}) from the stand? Its modules keep their boards."
+                                class="cmp-btn cmp-btn-secondary cmp-btn-small">Delete</button>
+                    </div>
+                    <button type="button" class="switch-polling cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled"
+                            wire:click="setEnabled({{ $s['id'] }}, {{ $s['enabled'] ? 'false' : 'true' }})"
+                            aria-label="{{ $s['enabled'] ? 'Disable' : 'Enable' }} polling for {{ $s['name'] }}"
+                            title="{{ $s['enabled'] ? 'Pause polling and keep settings and port power unchanged' : 'Resume polling on this station' }}">
+                        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                            @if ($s['enabled'])<path d="M3 2h3v12H3zm7 0h3v12h-3z"/>@else<path d="M4 2v12l10-6z"/>@endif
+                        </svg>
+                        {{ $s['enabled'] ? 'Disable' : 'Enable' }}
+                    </button>
+                </li>
+            @endforeach
+        </ul>
     @else
         <p class="text-sm text-fg-muted mb-4">No switch yet: boards come from the jumpers.</p>
     @endif
@@ -58,7 +71,7 @@
     <div class="flex mb-4">
         <div class="w-full" style="margin-right: 1rem">
             <label class="{{ $label }}">Switch address</label>
-            <input type="text" wire:model="host" class="{{ $input }}" placeholder="192.168.25.2">
+            <input type="text" wire:model="host" class="{{ $input }}" placeholder="192.0.2.10">
             @error('host') <span class="text-neg text-sm">{{ $message }}</span> @enderror
         </div>
         <div style="min-width: 9rem">
@@ -174,11 +187,15 @@
         @endif
     </div>
 
-    <button wire:click="test()" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Test</button>
-    <button wire:click="checkWrite()" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary ml-2">Check write access</button>
+    @if ($editingDisabled)
+        <p class="text-sm text-fg-muted mb-3">Polling is disabled. Save changes without contacting this switch.</p>
+    @else
+        <button wire:click="test()" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Test</button>
+        <button wire:click="checkWrite()" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary ml-2">Check write access</button>
+    @endif
     <button wire:click="save()" wire:loading.attr="disabled" class="cmp-btn ml-2">Save</button>
     <button type="button" wire:click="cancel" class="cmp-btn cmp-btn-secondary ml-2">Cancel</button>
-    <span wire:loading wire:target="test,checkWrite,save" class="text-sm text-fg-muted ml-2">asking the switch...</span>
+    <span wire:loading wire:target="test,checkWrite,save" class="text-sm text-fg-muted ml-2">{{ $editingDisabled ? 'Saving…' : 'Asking the switch…' }}</span>
     </div>
     @endif
 

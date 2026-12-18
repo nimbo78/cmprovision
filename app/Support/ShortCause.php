@@ -64,7 +64,7 @@ class ShortCause
             return $silent === null ? null : ['cause' => 'No report for '.intdiv($silent, 60).' min', 'reason' => null, 'code' => null];
         }
 
-        $detail = (string) $cm->phase_detail;
+        $detail = ModuleDiagnostics::failureDetail($cm);
         $exit = preg_match('/Return code (\d+)/', $detail, $m) ? (int) $m[1] : null;
         $reason = $codes = null;
 

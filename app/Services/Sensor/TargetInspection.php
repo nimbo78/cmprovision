@@ -8,7 +8,23 @@ use RuntimeException;
 /** Compatibility is evidence from the installed system, never inferred from OURS or an OUI. */
 class TargetInspection
 {
-    public function validate(array $identity, string $mac, ?Cm $cm): void
+    public const BOOT_WARNING = 'Network boot could not be confirmed. Confirm the recovery risk for this check or use USB Prep first.';
+
+    public function validate(array $identity, string $mac, ?Cm $cm, bool $bootRiskAccepted = false): void
+    {
+        $this->validateHardware($identity, $mac, $cm);
+        if (!$bootRiskAccepted && self::requiresBootConfirmation($identity, $cm))
+            throw new RuntimeException(self::BOOT_WARNING);
+    }
+
+    public static function requiresBootConfirmation(array $identity, ?Cm $cm): bool
+    {
+        // Keep the existing path for registered v1 agents and unavailable boot data on known disks.
+        return $identity['agent'] === '2' && (!$cm || $identity['boot_order'] !== 'unknown')
+            && !self::bootReady($identity['boot_order']);
+    }
+
+    public function validateHardware(array $identity, string $mac, ?Cm $cm): void
     {
         if ($cm) {
             if (strtolower($cm->serial) !== $identity['serial'])
@@ -28,8 +44,6 @@ class TargetInspection
             throw new RuntimeException('Unsupported model: '.$identity['model'].'. Only CM4 and Raspberry Pi 4 are supported.');
         if ($identity['mac'] !== $mac)
             throw new RuntimeException('The inspected Ethernet MAC does not match the selected network device.');
-        if (!self::bootReady($identity['boot_order']) && (!$cm || $identity['boot_order'] !== 'unknown'))
-            throw new RuntimeException('Network boot could not be confirmed. Use USB prep to configure network boot before erasing the installed system.');
     }
 
     public static function bootReady(string $order): bool

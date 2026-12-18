@@ -31,7 +31,7 @@ class DeviceVaultController extends Controller
         $form = ($status['ok'] ?? false) ? $vault->request(['op' => 'form', 'owner' => $proof]) : [];
         return response()->view('console-device-accounts', [
             'confirmed' => $confirmed, 'vault' => $status, 'form' => $form,
-            'switches' => $confirmed ? EthernetSwitch::orderBy('sys_name')->get(['id', 'host', 'sys_name']) : collect(),
+            'switches' => $confirmed ? EthernetSwitch::orderBy('sys_name')->get(['id', 'host', 'sys_name', 'enabled']) : collect(),
         ])->header('Cache-Control', 'no-store, private')->header('X-Frame-Options', 'DENY')
             ->header('Referrer-Policy', 'same-origin');
     }

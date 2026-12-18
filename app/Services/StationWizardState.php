@@ -42,8 +42,8 @@ class StationWizardState
         $networkStatus = app(NetworkStatus::class)->read();
         $links = $networkStatus['links'] ?? [];
         $uplink = $networkStatus['uplink'] ?? null;
-        $switches = EthernetSwitch::count();
-        if (!$switches) $warnings[] = 'No managed switch configured. Port mapping and PoE controls will be unavailable.';
+        $switches = EthernetSwitch::enabled()->count();
+        if (!$switches && !EthernetSwitch::exists()) $warnings[] = 'No managed switch configured. Port mapping and PoE controls will be unavailable.';
         if (!$uplink) $warnings[] = 'No management uplink information was reported. Keep the working browser/SSH connection.';
         return ['role' => $role, 'pending' => $pending, 'uplink' => $uplink, 'stand' => $stand ? array_intersect_key($stand, array_flip(['device', 'address', 'type', 'vlan_id'])) : null,
             'services' => ['dhcp' => $dhcp, 'usb' => $usb], 'links' => $links, 'switches' => $switches, 'project' => $project,

@@ -78,6 +78,20 @@ class UsbPrepPanel extends Component
         }
     }
 
+    public function markInterrupted(string $batchId, string $serial, int $attempt, int $lastReport): void
+    {
+        abort_unless(auth()->check(), 403);
+        $prep = app(UsbPrep::class);
+        if (!$prep->markInterrupted($batchId, $serial, $attempt, $lastReport)) {
+            $this->error = 'The board or USB batch has changed. Check the current status.';
+            return;
+        }
+        $this->error = null;
+        if (($prep->batch()['id'] ?? null) !== $batchId) {
+            session()->flash('usbInterrupted', 'Previous write closed. Reconnect the board with power off after selecting the USB mode.');
+        }
+    }
+
     public function start()
     {
         try {
@@ -105,11 +119,14 @@ class UsbPrepPanel extends Component
         $batch = $prep->batch();
         $minutes = $batch ? 0 : max(0, (int) ceil((($prep->until() ?? 0) - now()->timestamp) / 60));
         $active = $batch !== null || $minutes > 0;
+        $writes = $prep->runningWrites();
 
         return view('livewire.usb-prep-panel', [
             'batch' => $batch,
             'activeProject' => !$active && !$this->choosing ? Project::getActive() : null,
             'batchBoards' => $batch ? $prep->boards($batch['id']) : [],
+            'silentWrites' => $prep->silentWrites($writes),
+            'verifying' => $writes->filter(fn ($board) => $board->module->phase === 'verify'),
             'projects' => $this->choosing && !$this->review ? Project::whereNotNull('image_id')->orderBy('name')->get(['id', 'name']) : [],
             'active' => $active,
             'minutes' => $minutes,

@@ -33,6 +33,14 @@ def record(value):
     return value if isinstance(value, dict) else {}
 
 
+def display_state(module):
+    """Split the colour of an active verification without splitting the running count."""
+    state = module.get("state")
+    if state == "run" and module.get("phase") == "verify":
+        return "verify"
+    return state if isinstance(state, str) else ""
+
+
 def port_connector(port, bank=None):
     """Use a verified faceplate or reported media. Link speed cannot identify a cage."""
     info = record(port.get("info"))
@@ -84,9 +92,42 @@ def elapsed(value):
     return None
 
 
+def emmc_ink(hw):
+    """A shared single-line indicator also shows the more urgent spare-block warning."""
+    hw = record(hw)
+    if hw.get("wear_level") == "critical" or hw.get("reserve") == "Urgent":
+        return "bad"
+    if hw.get("wear_warning") or hw.get("wear_level") == "warning" or hw.get("reserve") == "Warning":
+        return "warn"
+    return {"normal": "good", "unknown": "muted"}.get(hw.get("wear_level"), "fg")
+
+
+def emmc_badge(device):
+    """Omit the badge for snapshots without health data, even if capacity is known."""
+    ink = emmc_ink(record(device).get("hardware"))
+    return None if ink == "fg" else ink
+
+
+def emmc_label(hw):
+    """Keep the original six hardware rows on compact displays."""
+    capacity = str(hw.get("emmc") or "")
+    if not (hw.get("wear_level") or hw.get("wear") or hw.get("flash") or hw.get("reserve") in ("Warning", "Urgent")):
+        return capacity
+    fields = [capacity.removesuffix(" (detected)")]
+    if hw.get("wear"):
+        fields.append(("last life used " if hw.get("wear_saved") else "life used ") + str(hw["wear"]))
+    elif hw.get("wear_level") == "unknown":
+        fields.append("wear unknown")
+    if hw.get("flash"):
+        fields.append(str(hw["flash"]).replace("MLC (inferred)", "~MLC"))
+    if hw.get("reserve") in ("Warning", "Urgent"):
+        fields.append("reserve " + hw["reserve"].lower())
+    return " / ".join(filter(None, fields))
+
+
 def hardware_rows(device):
     hw = record(device.get("hardware"))
-    return rows(*[(label, hw.get(key)) for key, label in (
+    return rows(*[(label, emmc_label(hw) if key == "emmc" else hw.get(key)) for key, label in (
         ("model", "Model"), ("revision", "Revision"), ("ram", "RAM"), ("emmc", "eMMC"),
         ("wifi", "Wi-Fi"), ("sku", "SKU"))])
 
@@ -113,7 +154,7 @@ def switch_supplies(switch):
         return list(switch["power_inputs"].items())
     # Snapshots from older stations carry the reported inputs only in facts.
     facts = record(switch.get("facts"))
-    return [(key, facts[key]) for key in ("PWR1", "PWR2", "PSU1", "PSU2") if isinstance(facts.get(key), str)]
+    return [(key, facts[key]) for key in ("PWR1", "PWR2", "PWR3", "PSU1", "PSU2") if isinstance(facts.get(key), str)]
 
 
 def draw_indicator(draw, x, y, radius, state, colors):
@@ -141,6 +182,15 @@ def has_run(device):
         "recognized", "unrecognized", "quiet") and bool(device.get("registered") or device.get("phase") or device.get("serial"))
 
 
+def run_summary(device):
+    if device.get("state") != "run":
+        return ""
+    percent = device.get("percent")
+    eta = elapsed(device.get("eta"))
+    return " · ".join(item for item in (f"{int(percent)}%" if numeric(percent) and percent <= 100 else "",
+                                         "ETA "+eta if eta else "") if item)
+
+
 def run_rows(device):
     if not has_run(device):
         return []
@@ -148,7 +198,7 @@ def run_rows(device):
     progress = device.get("percent")
     active = device.get("state") == "run" or (not device.get("state") and device.get("phase") in ("write", "verify"))
     return rows(("Project", device.get("project")), ("Image", device.get("image")),
-                ("Phase", device.get("step") or device.get("phase")),
+                ("Phase", "Slow write" if device.get("slow_write") else device.get("step") or device.get("phase")),
                 ("Progress", f"{progress}%" if numeric(progress) else None),
                 ("Rate", f"{speed/1048576:.1f} MiB/s" if active and numeric(speed) and speed > 0 else None),
                 ("ETA", elapsed(device.get("eta")) if active else None), ("Cycle", elapsed(device.get("cycle"))),

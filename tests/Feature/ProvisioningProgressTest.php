@@ -72,12 +72,83 @@ class ProvisioningProgressTest extends TestCase
         $this->assertNotNull($cm->phase_started_at);
     }
 
+    public function test_run_plan_uses_the_previous_success_but_only_schedules_the_selected_steps(): void
+    {
+        $project = $this->activeProject(true, true);
+        $project->update(['os_check' => true]);
+        $this->get(self::START)->assertOk();
+        $cm = $this->cm();
+        $timeline = [];
+        foreach (['preinstall', 'write', 'write', 'verify', 'postinstall', 'firstboot', 'done'] as $i => $phase)
+            $timeline[] = ['phase' => $phase, 'at' => [10, 14, 16, 54, 84, 89, 200][$i], 'detail' => null];
+        $cm->update(['timeline' => $timeline, 'phase' => 'done', 'os_check' => 'passed']);
+
+        $this->get(self::START)->assertOk();
+        $this->assertSame(['preinstall' => 4, 'write' => 40, 'verify' => 30, 'postinstall' => 5, 'firstboot' => 111],
+            $this->cm()->progress_plan);
+        $project->update(['verify' => false]);
+        $this->get(self::START.'&bootmode=3')->assertOk();
+        $this->assertSame(['preinstall', 'write'], array_keys($this->cm()->progress_plan));
+    }
+
+    public function test_one_percent_and_eta_cover_write_verify_scripts_and_os_report(): void
+    {
+        $this->freezeTime();
+        $this->activeProject(false, true)->update(['os_check' => true]);
+        $this->get(self::START)->assertOk();
+        $cm = $this->cm();
+        $this->assertSame(['write', 'verify', 'postinstall', 'firstboot'], array_keys($cm->progress_plan));
+        $cm->update(['progress_plan' => ['write' => 100, 'verify' => 60, 'postinstall' => 5, 'firstboot' => 35]]);
+        $this->travel(40)->seconds();
+        $this->progress('progress=write&sectors=8192')->assertOk();
+        $progress = $cm->refresh()->runProgress();
+        $this->assertSame(25, $progress->percent);
+        $this->assertSame(140, $progress->eta);
+        $this->assertSame(140, \App\Support\BatchSummary::current()->leftSeconds);
+        $this->progress('progress=verify&sectors=0')->assertOk();
+        $this->assertSame(50, $cm->refresh()->runProgress()->percent);
+        $this->assertSame(100, $cm->runProgress()->eta);
+        $this->travel(20)->seconds();
+        $this->progress('progress=verify&sectors=8192')->assertOk();
+        $this->assertSame(65, $cm->refresh()->runProgress()->percent);
+        $this->assertSame(60, $cm->runProgress()->eta);
+        $cm->setPhase('postinstall', 'One');
+        $this->travel(2)->seconds();
+        $cm->setPhase('postinstall', 'Two');
+        $this->assertSame(81, $cm->runProgress()->percent);
+        $this->assertSame(38, $cm->runProgress()->eta);
+        $cm->setPhase('firstboot');
+        $this->travel(40)->seconds();
+        $this->assertSame(99, $cm->runProgress()->percent);
+        $this->assertNull($cm->runProgress()->eta);
+        $this->assertSame(100, $cm->setPhase('done')->runProgress()->percent);
+    }
+
     public function test_without_pre_install_scripts_the_module_starts_with_the_image()
     {
         $this->activeProject(false);
         $this->get(self::START)->assertOk();
 
         $this->assertSame('write', $this->cm()->phase);
+    }
+
+    public function test_resume_counts_durable_bytes_and_reestimates_only_the_rest_of_the_write(): void
+    {
+        $this->freezeTime();
+        $this->activeProject(false, true);
+        $this->get(self::START)->assertOk();
+        $cm = $this->cm();
+        $cm->progress_plan = ['write' => 100, 'verify' => 100];
+        $cm->resumeWrite('Resumed', 4 * 1048576);
+        $this->assertSame(150, $cm->runProgress()->eta);
+        $this->travel(15)->seconds();
+        $cm->progress_bytes = 6 * 1048576;
+        $cm->progress_updated_at = now();
+        $this->assertSame(115, $cm->runProgress()->eta);
+        $this->assertSame(37, $cm->runProgress()->percent);
+        $cm->markFailed('Stopped');
+        $this->assertNull($cm->runProgress()->eta);
+        $this->assertSame(37, $cm->runProgress()->percent);
     }
 
     public function test_progress_report_updates_phase_and_bytes_without_filling_the_log()

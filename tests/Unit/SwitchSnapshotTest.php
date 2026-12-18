@@ -108,6 +108,85 @@ class SwitchSnapshotTest extends TestCase
         $this->assertNull($s['identity']['revision']);
     }
 
+    public function test_vrp_rack_matches_slot_zero_and_the_two_power_positions(): void
+    {
+        $table = $this->interfaces([
+            4 => ['MEth0/0/1', 6, 1, 2, 0],
+            9 => ['GigabitEthernet0/0/3', 6, 1, 1, 1000],
+            57 => ['XGigabitEthernet0/0/3', 6, 1, 2, 0],
+        ]) + [
+            SwitchSnapshot::OID_SYSDESCR.'.0' => "S5731-S48P4X \r\nHuawei Versatile Routing Platform Software",
+            SwitchSnapshot::OID_ENT_CLASS.'.10' => 3, SwitchSnapshot::OID_ENT_SERIAL.'.10' => 'fixture-a',
+            SwitchSnapshot::OID_ENT_NAME.'.10' => 'HUAWEI S5731 Routing Switch',
+            SwitchSnapshot::OID_ENT_CLASS.'.13' => 9, SwitchSnapshot::OID_ENT_SERIAL.'.13' => 'fixture-a',
+            SwitchSnapshot::OID_ENT_NAME.'.13' => 'MPU Board 0',
+            SwitchSnapshot::OID_ENT_CLASS.'.14' => 9, SwitchSnapshot::OID_ENT_SERIAL.'.14' => 'fixture-ps',
+            SwitchSnapshot::OID_ENT_NAME.'.14' => 'POWER Card 0/PWR1',
+            '.1.3.6.1.2.1.47.1.1.1.1.10.13' => 'Version 5.170 V200R022C00SPC500',
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.3.0' => 594500,
+            '.1.3.6.1.4.1.2011.5.25.195.2.1.5.0' => 5500,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11.13' => 37,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.0.5' => 1,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.0.6' => 2,
+        ];
+        $s = $this->take($table);
+        $this->assertSame('S5731-S48P4X', $s['model']);
+        $this->assertSame('sfp', $s['ports'][57]['media']);
+        $this->assertSame('copper', $s['ports'][9]['media']);
+        $this->assertSame('MEth0/0/1', $s['ports'][4]['name']);
+        $this->assertSame(['Software' => 'V200R022C00SPC500', 'PoE' => '5.5 / 600 W', 'Temp' => '37 °C',
+            'PWR1' => 'On', 'PWR2' => 'No input'], $s['facts']);
+        $wrong = $this->take([SwitchSnapshot::OID_ENT_SERIAL.'.13' => 'other'] + $table);
+        $this->assertArrayNotHasKey('Temp', $wrong['facts']);
+        unset($table['.1.3.6.1.4.1.2011.5.25.195.2.1.5.0']);
+        $this->assertSame('594.5 W available', $this->take($table)['facts']['PoE']);
+    }
+
+    public function test_yunshan_rack_accepts_only_physical_stack_sockets_on_the_exact_board(): void
+    {
+        $table = $this->interfaces([
+            4 => ['GE1/0/48', 6, 1, 1, 1000],
+            5 => ['10GE1/0/4', 6, 1, 2, 0],
+            6 => ['10GE1/0/5', 1, 1, 2, 0],
+            96 => ['10GE1/0/6', 1, 1, 1, 12000],
+            97 => ['Stack-Port1/1', 1, 2, 1, 12000],
+            98 => ['10GE1/0/7', 1, 1, 2, 0],
+            99 => ['10GE2/0/5', 1, 1, 2, 0],
+        ]) + [
+            SwitchSnapshot::OID_SYSDESCR.'.0' => "Huawei YunShan OS\r\nVersion 1.22.1.1",
+            SwitchSnapshot::OID_ENT_CLASS.'.10' => 3, SwitchSnapshot::OID_ENT_SERIAL.'.10' => 'fixture-b',
+            SwitchSnapshot::OID_ENT_NAME.'.10' => 'CloudEngine S5735-S-V2',
+            SwitchSnapshot::OID_ENT_CLASS.'.11' => 9, SwitchSnapshot::OID_ENT_SERIAL.'.11' => 'fixture-b',
+            SwitchSnapshot::OID_ENT_NAME.'.11' => 'S5735-S48P4XE-V2 1',
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5.11' => 21,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.1' => 4,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.2' => 1,
+            '.1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6.1.3' => 2,
+        ];
+        $s = $this->take($table);
+        $this->assertSame('S5735-S48P4XE-V2', $s['model']);
+        $this->assertSame([4, 5, 6, 96], array_keys($s['ports']));
+        $this->assertSame(['copper', 'sfp', 'sfp', 'sfp'], array_column($s['ports'], 'media'));
+        $this->assertFalse($s['ports'][6]['link_up']);
+        $this->assertTrue($s['ports'][96]['link_up']);
+        $this->assertSame(12000, $s['ports'][96]['speed']);
+        $this->assertNull($s['ports'][96]['poe']);
+        $hidden = $this->take(array_replace($table, [SwitchSnapshot::OID_IFCONNECTOR.'.96' => 2]));
+        $this->assertArrayNotHasKey(96, $hidden['ports']);
+        $this->assertSame(['CPU' => '21%', 'PWR1' => 'Unknown', 'PWR2' => 'On', 'PWR3' => 'No input'], $s['facts']);
+        $this->assertNull($s['ports'][4]['poe']);
+        foreach ([
+            [SwitchSnapshot::OID_ENT_SERIAL.'.11' => 'other'],
+            [SwitchSnapshot::OID_ENT_CLASS.'.12' => 3],
+            [SwitchSnapshot::OID_ENT_NAME.'.11' => 'S5735I-S8U4XN-V2 1'],
+        ] as $different) {
+            $other = $this->take(array_replace($table, $different));
+            $this->assertSame('CloudEngine S5735-S-V2', $other['model']);
+            $this->assertSame([4, 5], array_keys($other['ports']));
+            $this->assertArrayNotHasKey('facts', $other);
+        }
+    }
+
     public function test_yunshan_fixed_board_identifies_the_chassis_and_its_connectors()
     {
         $table = $this->interfaces([

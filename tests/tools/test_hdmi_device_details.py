@@ -9,6 +9,23 @@ from hdmi_rotation import PassportRotation, auto_slide_types, passports, rotatio
 
 
 class CardDetailsTest(unittest.TestCase):
+    def test_touch_card_keeps_wear_in_the_capacity_row_and_marks_a_previous_reading(self):
+        hw = dict(emmc="32 GB (detected)", wear="40-50%", flash="MLC (inferred)")
+        device = dict(hardware=hw, phase="write", slow_write=True)
+        self.assertEqual("32 GB / life used 40-50% / ~MLC", dict(details.hardware_rows(device))["eMMC"])
+        self.assertEqual("Slow write", dict(details.run_rows(device))["Phase"])
+        hw.update(wear_saved=True, reserve="Urgent", emmc="Fitted; not detected")
+        self.assertIn("last life used 40-50%", details.emmc_label(hw))
+        self.assertIn("reserve urgent", details.emmc_label(hw))
+        self.assertEqual("Not fitted (Lite)", details.emmc_label({"emmc":"Not fitted (Lite)"}))
+
+    def test_life_colours_and_reserve_warnings(self):
+        for level, ink in (("normal", "good"), ("warning", "warn"), ("critical", "bad"), ("unknown", "muted")):
+            self.assertEqual(ink, details.emmc_ink({"wear_level":level}))
+        self.assertEqual("bad", details.emmc_ink({"wear_level":"normal", "reserve":"Urgent"}))
+        self.assertEqual("bad", details.emmc_ink({"wear_level":"critical", "reserve":"Warning"}))
+        self.assertEqual("fg", details.emmc_ink({"emmc":"Not fitted (Lite)"}))
+
     def test_auto_skips_disabled_tour_slots_and_can_rotate_just_diagnostics(self):
         self.assertEqual(("map",), auto_slide_types({"hdmi_auto_slide_types": ["invalid", "map"]}))
         self.assertEqual(("map", "device", "diagnostics"), auto_slide_types({}))

@@ -102,6 +102,9 @@ def port(menu, row, switch, link, power):
                15, "muted", 435, "bold")
     if role:
         menu.badge(760, 230, role, ink)
+    timing = fields.run_summary(device or {})
+    if timing:
+        menu.label(358, 236, timing, 15, "muted", 187, "bold")
     menu.label(36, 265, name, 25, width=570, weight="mono", hostname=True)
     spec = dict(fields.hardware_rows(device or {}))
     if spec:
@@ -122,8 +125,11 @@ def port(menu, row, switch, link, power):
 
 def device(menu, row):
     menu.title(row.get("hostname") or row.get("name") or identity(row), hostname=True)
-    if row.get("state") in STATE:
-        ink, caption = STATE[row["state"]]
+    state = fields.display_state(row)
+    if state in STATE:
+        ink, caption = STATE[state]
+        if row.get("slow_write"):
+            ink, caption = "warn", "Slow write"
         menu.badge(659, 77, caption, "muted" if ink == "dim" else ink)
     observation = row.get("state") in ("recognized", "unrecognized", "quiet")
     tabs = ["Overview"]
@@ -134,6 +140,9 @@ def device(menu, row):
     tab = menu.section if menu.section in tabs else tabs[0]
     for i, title in enumerate(tabs):
         menu.button((18+i*183,125,192+i*183,169), title, ("tab", title), title == tab)
+    timing = fields.run_summary(row)
+    if timing:
+        menu.label(579, 137, timing, 18, ink, 193, "bold")
     if tab == "Run":
         facts(menu, fields.run_rows(row), 179, "No run details yet", 6)
     elif tab == "Diagnostics":
@@ -158,7 +167,11 @@ def device(menu, row):
         menu.label(409, 195, "Hardware", 17, "muted", 341, "bold")
         for i, (label, value) in enumerate(hardware):
             y = 229+i*28
-            menu.label(410,y,label,15,"muted",70)
-            menu.label(489,y,value,16,width=274,weight="bold",hostname=True)
+            ink = fields.emmc_badge(row) if label == "eMMC" else None
+            if ink:
+                menu.pill(409, y-4, label, ink)
+            else:
+                menu.label(410,y,label,15,"muted",70)
+            menu.label(489,y,value,16,ink or "fg",width=274,weight="bold",hostname=True)
         if not hardware:
             menu.label(410, 239, "No hardware report yet", 17, "muted", 338)

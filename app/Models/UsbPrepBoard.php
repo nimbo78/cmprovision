@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class UsbPrepBoard extends Model
 {
@@ -15,6 +16,11 @@ class UsbPrepBoard extends Model
     protected $fillable = ['serial', 'batch_id', 'mac', 'cid', 'hostname', 'project_id', 'image_sha', 'origin', 'run', 'boot_id', 'state', 'attempt', 'error'];
     protected $casts = ['project_id' => 'integer', 'attempt' => 'integer'];
     protected $hidden = ['run'];
+
+    public function module(): HasOne
+    {
+        return $this->hasOne(Cm::class, 'serial', 'serial');
+    }
 
     /** Re-provision must check the same reservation before erasing the boot sector as at boot. */
     public function bootBlocker(?string $batchId, bool $usbBoot): ?string

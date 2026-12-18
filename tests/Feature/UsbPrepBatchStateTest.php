@@ -170,6 +170,33 @@ class UsbPrepBatchStateTest extends TestCase
         $this->prep->start($review);
     }
 
+    public function test_an_operator_can_only_close_the_exact_silent_write_seen_on_screen(): void
+    {
+        $batch = $this->startBatch();
+        $board = $this->board($batch, 1, 'running');
+        $other = $this->board($batch, 2, 'running');
+        $cm = Cm::where('serial', $board->serial)->firstOrFail();
+        $cm->update(['phase' => 'write', 'progress_updated_at' => now(), 'progress_bytes' => 4096]);
+        $report = $cm->progress_updated_at->timestamp;
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->travel(2)->minutes();
+        $this->assertFalse($this->prep->markInterrupted((string) Str::uuid(), $board->serial, 1, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 2, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report - 1));
+        $token = $cm->report_token;
+        $cm->update(['report_token' => Str::random(40)]);
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $cm->update(['report_token' => $token, 'cid' => str_repeat('c', 32)]);
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $cm->update(['cid' => $board->cid]);
+        $this->assertTrue($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->assertSame(4096, $cm->refresh()->progress_bytes);
+        $this->assertSame('running', $other->refresh()->state);
+        $this->assertFileExists(public_path($batch['eeprom_path']));
+        $this->assertDatabaseHas('cmlogs', ['cm' => $cm->mac, 'loglevel' => 'warning']);
+    }
+
     public function test_interruption_expires_only_the_silent_attempt_and_preserves_a_recent_report_after_stop(): void
     {
         $batch = $this->startBatch();

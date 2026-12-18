@@ -25,6 +25,8 @@ class PoeOutages extends Component
         $switch = $outage->switch_id ? EthernetSwitch::find($outage->switch_id) : EthernetSwitch::where('host', $outage->switch_host)->first();
         if (!$switch)
             return $this->say('The switch is gone: switch '.$outage->port.' on at the switch.', true);
+        if (!$switch->enabled)
+            return $this->say('Enable '.$switch->hostname().' under Settings → Ethernet switches first.', true);
         $control = PoeControl::forConfig($switch->config());
         if (!$control)
             return $this->say('No write access on '.$switch->hostname().': set it under Settings → Ethernet switches.', true);

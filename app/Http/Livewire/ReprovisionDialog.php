@@ -15,6 +15,7 @@ class ReprovisionDialog extends Component
     #[Locked] public ?string $operationId = null;
     public bool $open = false;
     public string $addressInput = '';
+    public string $bootConfirmation = '';
     public string $username = 'wlanpi';
     public ?string $error = null;
 
@@ -28,6 +29,7 @@ class ReprovisionDialog extends Component
     public function begin(): void { $this->requireUser(); $this->open = true; $this->error = null; }
     public function check(string $password = ''): void
     {
+        $this->bootConfirmation = '';
         $this->perform(function (Reprovision $service) use ($password) {
             $op = $this->operation();
             $mac = $op?->mac ?? $this->mac;
@@ -47,7 +49,8 @@ class ReprovisionDialog extends Component
     }
     public function wipe(): void
     {
-        $this->perform(fn (Reprovision $s) => $s->wipe($this->operationId ?? '',auth()->id(),session()->getId(),auth()->user()->name));
+        $this->perform(fn (Reprovision $s) => $s->wipe($this->operationId ?? '',auth()->id(),session()->getId(),auth()->user()->name,$this->bootConfirmation));
+        $this->bootConfirmation = '';
     }
     public function confirmBoot(): void
     {
@@ -61,6 +64,7 @@ class ReprovisionDialog extends Component
     }
     public function back(): void
     {
+        $this->bootConfirmation = '';
         $this->perform(function (Reprovision $s) {
             if ($this->operationId) $s->cancel($this->operationId,auth()->id(),session()->getId());
             $this->operationId = null;

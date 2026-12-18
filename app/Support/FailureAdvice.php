@@ -38,7 +38,7 @@ class FailureAdvice
             ];
         }
 
-        $reason = (string) $cm->phase_detail;
+        $reason = ModuleDiagnostics::failureDetail($cm);
         $failedStep = self::stepBeforeFailure($cm);
         $step = $failedStep ? self::label($failedStep) : null;
         $code = preg_match('/Return code (\d+)/', $reason, $m) ? $m[1] : '?';
@@ -56,6 +56,8 @@ class FailureAdvice
             || (Str::startsWith($reason, 'Error during dd') && Str::contains($reason, ['storage device could not be written', 'storage device reported an I/O error'])))
         {
             $diagnosis = ModuleDiagnostics::summary($cm->storage_diagnostics, 'storage');
+            if (Str::startsWith($reason, 'Error during dd') && Str::contains($reason, 'storage device reported an I/O error'))
+                return ['step' => $step, 'advice' => 'Storage I/O error during write. Check power and module seating before retrying. Compare with a known good module on the same carrier.'];
             if ($diagnosis && $diagnosis['issues'])
                 return ['step' => Str::startsWith($reason, 'Error during storage') ? 'Checking storage' : $step,
                     'advice' => $diagnosis['title'].'. '.$diagnosis['issues'][0]['advice'].' See Module diagnostics below.'];

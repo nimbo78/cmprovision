@@ -93,6 +93,22 @@ class ModuleDiagnostics
         return ['version' => 1, 'context' => $context, 'facts' => $facts, 'sections' => $sections];
     }
 
+    // Older runs diagnosed a broken pipe before seeing dd's write error. Preserve the log and exit codes.
+    public static function failureDetail(Cm $cm): string
+    {
+        $detail = (string) $cm->phase_detail;
+        if (!str_starts_with($detail, 'Error during dd.') || !str_contains($detail, 'the decompressor stopped accepting data'))
+            return $detail;
+        $report = $cm->storage_diagnostics;
+        $target = $cm->provisioning_storage ?: '/dev/mmcblk0';
+        if (($report['context'] ?? '') !== 'failure' || ($report['facts']['target'] ?? '') !== $target)
+            return $detail;
+        $device = preg_quote(basename($target), '/');
+        if (!preg_match('/I\/O error(?: on|,) dev '.$device.'\b.*(?:\(WRITE\)|lost async page write)/mi', $report['sections']['kernel'] ?? ''))
+            return $detail;
+        return preg_replace('/the decompressor stopped accepting data[^.]*/', 'the storage device reported an I/O error during write', $detail);
+    }
+
     public static function summary(?array $report, ?string $onlyGroup = null): ?array
     {
         if (!$report)
@@ -171,10 +187,7 @@ class ModuleDiagnostics
             $add('network_boot_wait', 'warning', $facts['network_stage'] === 'dhcp' ? 'DHCP has not completed' : 'The provisioning script has not been obtained',
                 'Check DHCP/TFTP and HTTP service logs on the provisioner. This is the last boot stage recorded by the utility OS, not a hardware-failure verdict.',
                 'stage='.$facts['network_stage'].'; HTTP='.($facts['last_http_code'] ?? 'not reported').'; curl='.($facts['last_curl_exit'] ?? 'not reported'), 'network');
-        $preEol = preg_match('/^0x0[0-3]$/i', $facts['pre_eol_info'] ?? '') ? hexdec($facts['pre_eol_info']) : 0;
-        preg_match_all('/0x([0-9a-f]{2})/i', $facts['life_time'] ?? '', $life);
-        $worn = array_filter($life[1], fn ($value) => hexdec($value) >= 10 && hexdec($value) <= 11);
-        if (in_array($preEol, [2, 3], true) || $worn)
+        if (EmmcHealth::inventory($facts)['wear_warning'] ?? false)
             $add('emmc_wear', 'warning', 'eMMC reports a wear warning',
                 'The eMMC lifetime or reserved-block estimate is near its limit. Plan a replacement and retain the diagnostic report.',
                 'life_time='.($facts['life_time'] ?? 'not reported').'; pre_eol_info='.($facts['pre_eol_info'] ?? 'not reported'));

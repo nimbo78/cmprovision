@@ -29,7 +29,7 @@ class Stand
     public static function current(?int $notOlderThan = null, ?float $wait = null, iterable $extra = [],
                                    ?int $maxAge = null, bool $cacheOnly = false): ?array
     {
-        $switches = EthernetSwitch::orderBy('id')->get();
+        [$switches, $disabled] = EthernetSwitch::orderBy('id')->get()->partition->enabled;
         if ($switches->isEmpty())
             return null;
         $states = [];
@@ -64,8 +64,13 @@ class Stand
                             'links' => $state['switch']->links ?? [], 'powered_links' => self::poweredLinks($state)];
         $snapshots = array_values(array_filter(array_column($parts, 'snapshot')));
         $extra = is_array($extra) ? $extra : iterator_to_array($extra, false);
+        $protected = $disabled->mapWithKeys(fn ($s) => [$s->id => [
+            'name' => $s->hostname(),
+            'own_macs' => array_map('strtolower', array_filter([...($s->own_macs ?? []), $s->base_mac])),
+        ]])->all();
         $map = $snapshots
-            ? (new StandMap($parts, array_merge(self::modulesOn($snapshots), $extra), app(NetworkStatus::class)->serverMac()))->build()
+            ? (new StandMap($parts, array_merge(self::modulesOn($snapshots), $extra),
+                app(NetworkStatus::class)->serverMac(), $protected))->build()
             : null;
         if ($map)
             foreach ($states as $id => $state)
@@ -76,7 +81,7 @@ class Stand
 
     public static function refreshSnapshots(int $maxAge): void
     {
-        foreach (EthernetSwitch::orderBy('id')->get() as $switch)
+        foreach (EthernetSwitch::enabled()->orderBy('id')->get() as $switch)
             self::snapshotCache($switch->config())->current(null, 0, $maxAge);
     }
 

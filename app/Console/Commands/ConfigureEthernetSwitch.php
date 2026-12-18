@@ -39,9 +39,9 @@ class ConfigureEthernetSwitch extends Command
         $ip = $this->ask('Ethernet switch IP-address (leave empty to list the switches)');
         if (!$ip)
         {
-            $rows = EthernetSwitch::orderBy('id')->get()->map(function ($s) { return [$s->hostname(), $s->host, $s->snmp_version]; })->all();
+            $rows = EthernetSwitch::orderBy('id')->get()->map(function ($s) { return [$s->hostname(), $s->host, $s->snmp_version, $s->enabled ? 'Enabled' : 'Disabled']; })->all();
             if ($rows)
-                $this->table(['Name', 'Address', 'SNMP'], $rows);
+                $this->table(['Name', 'Address', 'SNMP', 'Polling'], $rows);
             else
                 $this->line('No switches.');
             $this->line('Nothing changed. Remove one with --remove=<address>; SNMPv3 and write access: settings page.');
@@ -49,6 +49,10 @@ class ConfigureEthernetSwitch extends Command
         }
 
         $known = EthernetSwitch::where('host', $ip)->first();
+        if ($known && !$known->enabled) {
+            $this->error('Polling is disabled for this switch. Enable it under Settings → Ethernet switches.');
+            return 1;
+        }
         if ($known && $known->snmp_version === '3')
         {
             $this->error($known->hostname().' ('.$ip.') uses SNMPv3: change it on the settings page.');

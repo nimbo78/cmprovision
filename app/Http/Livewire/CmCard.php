@@ -121,7 +121,7 @@ class CmCard extends Component
             'history' => $cm->logLines()->orderByDesc('id')->limit(self::HISTORY_ROWS)->get(),
             'zone' => config('app.display_timezone'),
             'power' => $this->powerLoaded ? $this->power($cm) : null,
-            'powerPending' => !$this->powerLoaded && EthernetSwitch::exists(),
+            'powerPending' => !$this->powerLoaded && EthernetSwitch::enabled()->exists(),
         ])->title($cm->displayName());
     }
 

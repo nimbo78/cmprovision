@@ -10040,10 +10040,10 @@ index 0000000..e9b4c99
 +"""Optional integrations. Importing this package never opens hardware."""
 diff --git a/fpms/integrations/cmprovision.py b/fpms/integrations/cmprovision.py
 new file mode 100644
-index 0000000..8189acc
+index 0000000..7cf63e9
 --- /dev/null
 +++ b/fpms/integrations/cmprovision.py
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,668 @@
 +"""Read-only cmprovision front panel, shared by Lite and the WLAN Pi menu.
 +
 +No WLAN Pi state, subprocesses, database access or device control. Pillow is
@@ -10073,7 +10073,11 @@ index 0000000..8189acc
 +
 +
 +def hardware_lines(row):
-+    """Five compact lines; ~ marks the server's inferred SKU, not a label read."""
++    return [line for _, line in hardware_rows(row)]
++
++
++def hardware_rows(row):
++    """Compact card lines. A tilde marks inferred SKU and flash technology."""
 +    hardware = row.get("hardware")
 +    if not isinstance(hardware, dict) or not hardware:
 +        return []
@@ -10086,7 +10090,20 @@ index 0000000..8189acc
 +    emmc = {"Not fitted (Lite)": "Lite", "Fitted; not detected": "missing", "Fitted; capacity unknown": "size unknown",
 +            "Conflict: Lite / eMMC detected": "conflict", "Unknown": "unknown"}.get(emmc, emmc.removesuffix(" (detected)"))
 +    wifi = {"Built-in": "yes", "Not fitted": "no"}.get(value("wifi"), "unknown")
-+    return [model + " rev " + value("revision"), sku, "RAM: " + ram, "eMMC: " + emmc, "Wi-Fi: " + wifi]
++    lines = [model + " rev " + value("revision"), sku, "RAM: " + ram, "eMMC: " + emmc, "Wi-Fi: " + wifi]
++    rows = [(None, line) for line in lines]
++    from .display_details import emmc_badge
++    rows[3] = (emmc_badge(row), lines[3])
++    if hardware.get("wear"):
++        ink = {"normal": "good", "warning": "warn", "critical": "bad"}.get(hardware.get("wear_level"))
++        rows.append((ink, ("Last used: " if hardware.get("wear_saved") else "Life used: ") + value("wear")))
++    elif hardware.get("wear_level") == "unknown":
++        rows.append(("muted", "Wear unknown"))
++    if hardware.get("reserve") in ("Warning", "Urgent"):
++        rows.append(("bad" if hardware["reserve"] == "Urgent" else "warn", "Reserve: " + value("reserve")))
++    if hardware.get("flash"):
++        rows.append((None, "NAND: " + value("flash").replace("MLC (inferred)", "~MLC")))
++    return rows
 +
 +
 +# cmprovision resources/css/app.css, Warm / Dark; alpha text composited on black.
@@ -10098,6 +10115,7 @@ index 0000000..8189acc
 +    "muted": "#8a8a8a",
 +    "accent": "#ff8a3d",
 +    "good": "#7ee2a0",
++    "verify": "#63dce2", "poe": "#ffce45",
 +    "bad": "#ff9d93",
 +    "warn": "#ffcf7a",
 +    "info": "#7fb2ff",
@@ -10238,14 +10256,52 @@ index 0000000..8189acc
 +        return default
 +
 +
++def port_power(row):
++    """Omit PoE on optical and management sockets and on combo sockets without PoE evidence."""
++    connector = row.get("panel_connector")
++    if connector in ("SFP", "SFP+") or row.get("management") or row.get("stack_port"):
++        return None, "", "muted"
++    state = text(row.get("poe_state"))
++    watts = number(row.get("watts"), None)
++    reading = f"{watts:g} W" if watts is not None and watts >= 0 else ""
++    if state == "delivering":
++        short = reading if watts is not None and watts > 0 else "On"
++        detail = "Delivering · " + reading if reading else "Delivering"
++        return short, detail, "good"
++    labels = {
++        "searching": ("Idle", "Waiting for device", "muted"),
++        "disabled": ("Off", "Disabled", "muted"),
++        "fault": ("Fault", "Fault", "bad"),
++        "test": ("Test", "Testing", "warn"),
++    }
++    if state in labels:
++        return labels[state]
++    if watts is not None and watts > 0:  # A measured draw is useful even on an older snapshot.
++        return reading, "Measured · " + reading, "good"
++    info = row.get("info")
++    if connector == "RJ45/SFP" and not (isinstance(info, dict) and text(info.get("poe_class"))):
++        return None, "", "muted"
++    return "?", "No reading", "muted"
++
++
++def power_edge(row, edge):
++    """Only delivery or measured draw lights the small display's port rim."""
++    if port_power(row)[2] == "good":
++        return "poe"
++    # Amber is reserved for power on the rim. Warnings retain their fill or number.
++    return "muted" if edge == "warn" else edge
++
++
 +def rate(value):
 +    if type(value) in (int, float):
 +        return f"{number(value) / 1048576:.1f} MiB/s" if number(value) > 0 else ""
 +    return text(value)
 +
 +
-+def slow(value):
-+    """SLOW +3:20: the run is that long past what the finished modules of its batch took (cmprovision 2.19.0)"""
++def slow(value, slow_write=False):
++    """Distinguish low write speed from time over the batch reference."""
++    if slow_write:
++        return "SLOW WRITE"
 +    seconds = int(number(value)) if type(value) in (int, float) else 0
 +    return f"SLOW +{seconds // 60}:{seconds % 60:02d}" if seconds > 0 else ""
 +
@@ -10525,10 +10581,23 @@ index 0000000..8189acc
 +        matches = [m for m in rows if identity(m) == pinned]
 +        return matches[0] if len(matches) == 1 else None
 +
++    def detail_port(self, row):
++        """Keep readings on a port card, including a module opened from the selected socket."""
++        if self.detail[0] == "port":
++            return row
++        if self.page == 1:
++            selected = self.selected() or {}
++            serials = selected.get("serials")
++            if isinstance(serials, list) and self.detail[1] in serials:
++                return selected
++        return None
++
 +    def port_map(self):
 +        """Build the joystick rows and the drawing indexes together. An offline switch occupies one row."""
-+        from .display_details import port_connector
++        from .display_details import display_state, port_connector
 +        rows, views = [], []
++        verifying = {text(m["serial"]) for m in objects(self.data.get("modules"))
++                     if m.get("serial") and display_state(m) == "verify"}
 +        for s_index, switch in enumerate(objects(self.data.get("switches"), 64)):
 +            if len(rows) >= 512:
 +                break
@@ -10550,6 +10619,8 @@ index 0000000..8189acc
 +                    bank = label if verified else None
 +                    for port in objects(block.get("ports"), 256)[:512-start]:
 +                        portname = text(port.get("name"))
++                        if view["model"] == "S5735-S48P4XE-V2" and portname.casefold() == "meth0/0/0":
++                            continue  # Older snapshots included a logical management interface.
 +                        y = port.get("panel_y")
 +                        if industrial and bank in ("RJ45", "SFP+") and type(y) is int and 0 <= y <= 15:
 +                            view["slots"].append((0 if bank == "RJ45" else 1, y, len(rows)))
@@ -10557,7 +10628,15 @@ index 0000000..8189acc
 +                        connector = port_connector(port, bank)
 +                        row = dict(port, name=name + " " + portname, switch_key=key, panel_connector=connector,
 +                                   portname=portname, pin=f"{s_index}:{portname}")
-+                        if connector in ("SFP", "SFP+"):
++                        # The publisher orders port members by severity, with the displayed one first.
++                        serials = port.get("serials")
++                        if port.get("filter") == "run" and isinstance(serials, list) and serials:
++                            row["verifying"] = text(serials[0]) in verifying
++                        if verified and view["model"] in ("S5731-S48P4X", "S5735-S48P4XE-V2"):
++                            row["panel_title"] = portname.replace("GigabitEthernet", "GE", 1)
++                            row["management"] = view["model"] == "S5731-S48P4X" and bank == "MGMT" and portname == "MEth0/0/1"
++                            row["stack_port"] = bank == "STACK"
++                        if connector in ("SFP", "SFP+") or row.get("management") or row.get("stack_port"):
 +                            row.pop("watts", None)
 +                            row.pop("poe_state", None)
 +                            if isinstance(info, dict) and "poe_class" in info:
@@ -10635,10 +10714,10 @@ index 0000000..8189acc
 +                COLORS.update(old)
 diff --git a/fpms/integrations/cmprovision_classic.py b/fpms/integrations/cmprovision_classic.py
 new file mode 100644
-index 0000000..6a0bd5d
+index 0000000..6e4be7e
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,382 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10648,13 +10727,21 @@ index 0000000..6a0bd5d
 +
 +from . import cmprovision_fonts as fonts
 +from .cmprovision import (BLOCK_GAP, COLORS, CUBE, GAP, MAP_COLUMNS, MAP_TOP, PAGES, number, objects, rate, remaining,
-+                          slow, text, hardware_lines)
++                          slow, text, hardware_rows, power_edge)
++from .display_details import display_state, emmc_badge
 +
 +DARK = dict(COLORS)
 +LIGHT = {
 +    "bg": "#fff8f0", "panel": "#f1e6da", "line": "#a6978b", "text": "#282523", "muted": "#554d47",
 +    "accent": "#b83e06", "good": "#007737", "bad": "#b31a19", "warn": "#854b00", "info": "#0054a8",
++    "verify": "#006b74", "poe": "#a25500",
 +}
++
++
++def module_color(row):
++    return {"ok": "good", "done": "good", "fail": "bad", "failed": "bad", "stale": "warn",
++            "run": "info", "verify": "verify"}.get(display_state(row), "accent")
++
 +
 +
 +def contrast_ink(color):
@@ -10704,6 +10791,8 @@ index 0000000..6a0bd5d
 +        return "accent", "accent", "bg"
 +    if state == "module" or filt in ("ok", "run", "fail", "stale"):
 +        key = {"ok": "good", "run": "info", "fail": "bad", "stale": "warn"}.get(filt, "muted")
++        if key == "info" and row.get("verifying"):
++            key = "verify"
 +        return key, key, "bg"
 +    key = {"free": "muted", "uplink": "accent", "boot": "info"}.get(state, "warn")
 +    return None, key, key
@@ -10714,7 +10803,7 @@ index 0000000..6a0bd5d
 +        label(5, 50, "No switches: add one in", "muted", panel.small)
 +        label(5, 62, "Settings > Network", "muted", panel.small)
 +        return
-+    from .cmprovision_new import compact_switch
++    from .cmprovision_new import compact_switch, draw_readings
 +    panel.index = min(panel.index, len(rows) - 1)
 +    view = next(v for v in views if v["first"] <= panel.index < v["end"])
 +    colors = dict(COLORS, fg=COLORS["text"], dim=COLORS["muted"], run=COLORS["info"])
@@ -10730,7 +10819,7 @@ index 0000000..6a0bd5d
 +        draw.rectangle(
 +            (x, y, x + CUBE - 1, y + CUBE - 1),
 +            fill=COLORS[fill] if fill else None,
-+            outline=COLORS[outline],
++            outline=COLORS[power_edge(row, outline)],
 +        )
 +        caption = "cm" if row.get("server") else text(row.get("number"))
 +        width = draw.textlength(caption, font=panel.tiny)
@@ -10751,7 +10840,7 @@ index 0000000..6a0bd5d
 +            ),
 +            None,
 +        )
-+        port = text(row.get("portname")) or text(row.get("name"))
++        port = text(row.get("panel_title")) or text(row.get("portname")) or text(row.get("name"))
 +        if module:
 +            label(4, 82, text(module.get("name")), "text", panel.small, 120)
 +            percent = module.get("percent")
@@ -10759,13 +10848,9 @@ index 0000000..6a0bd5d
 +            label(4, 92, port + "  " + text(module.get("phase") or module.get("state")) + progress, "muted", panel.small, 120)
 +        else:
 +            label(4, 82, port, "text", panel.small, 120)
-+            label(4, 92, "OURS" if row.get("state") == "recognized" else text(row.get("state")), "accent" if row.get("state") == "recognized" else "muted", panel.small, 120)
-+    for x, fill, title in ((3, "good", "done"), (38, "info", "run"), (66, "bad", "fail"), (94, "muted", "free")):
-+        hollow = title == "free"
-+        draw.rectangle(
-+            (x, 104, x + 6, 110), fill=None if hollow else COLORS[fill], outline=COLORS[fill]
-+        )
-+        label(x + 10, 102, title, "muted", panel.small, 24)
++            state = "SERVER" if row.get("server") else "OURS" if row.get("state") == "recognized" else text(row.get("state"))
++            label(4, 92, state, "accent" if state in ("SERVER", "OURS") else "muted", panel.small, 120)
++        draw_readings(image, row, 104, colors)
 +
 +def render(panel):
 +    with panel.lock:
@@ -10859,29 +10944,33 @@ index 0000000..6a0bd5d
 +                )
 +                issues = objects(diag.get("issues"), 4)
 +                port_card = panel.detail[0] == "port"
++                port_row = panel.detail_port(row)
 +                if port_card and row.get("state") == "recognized":
 +                    row = next((u for u in objects(panel.data.get("recognized")) if text(u.get("port")) == text(row.get("name"))), row)
 +                lines = [
 +                    row.get("name"),
 +                    row.get("port"),
-+                    row.get("mac"),
 +                    "OURS" if row.get("state") == "recognized" else (row.get("phase") or row.get("state")),
-+                    slow(row.get("slow")),
-+                    row.get("cause") or row.get("detail"),
-+                    # a port's speed is its link in Mbit/s, not a write rate
-+                    link_speed(row.get("speed")) if port_card else rate(row.get("speed")),
 +                    remaining(row.get("eta")),
++                    row.get("mac"),
++                    slow(row.get("slow"), row.get("slow_write")),
++                    row.get("cause") or row.get("detail"),
++                    None if port_card else rate(row.get("speed")),
 +                    diag.get("title") if issues else None,     # a healthy report has no title worth a line
 +                    row.get("reason"),
 +                    row.get("advice"),
 +                ]
 +                for issue in issues:
 +                    lines += [issue.get("title"), issue.get("advice")]
-+                lines += hardware_lines(row)
-+                wrapped = [line for value in filter(None, map(text, lines)) for line in wrap(value)]
++                wrapped = [("text", line) for value in filter(None, map(text, lines)) for line in wrap(value)]
++                for color, value in hardware_rows(row):
++                    wrapped.extend((color or "text", line) for line in wrap(value))
 +                panel.scroll = min(panel.scroll, max(0, len(wrapped) - 5))
-+                for i, line in enumerate(wrapped[panel.scroll : panel.scroll + 5]):
-+                    label(5, 40 + i * 13, line, width=TEXT_W)
++                for i, (color, line) in enumerate(wrapped[panel.scroll : panel.scroll + 5]):
++                    label(5, 50 + i * 12 if port_row else 40 + i * 13, line, color, width=TEXT_W)
++                if port_row:
++                    from .cmprovision_new import draw_readings
++                    draw_readings(image, port_row, 39, COLORS)
 +                if len(wrapped) > 5:
 +                    # a bar on the right: where the window is among the lines, so the end of a card is seen as the end
 +                    scrollable = True
@@ -10891,9 +10980,7 @@ index 0000000..6a0bd5d
 +                    draw.rectangle((124, top, 125, max(top + 2, bottom)), fill=COLORS["text"])
 +                pct = row.get("percent")
 +                if type(pct) in (int, float) and math.isfinite(pct):
-+                    shade = {"ok": "good", "done": "good", "fail": "bad", "failed": "bad", "stale": "warn", "run": "info"}.get(
-+                        text(row.get("state")), "accent"
-+                    )
++                    shade = module_color(row)
 +                    draw.rectangle((5, 108, 122, 111), fill=COLORS["line"])
 +                    draw.rectangle(
 +                        (5, 108, 5 + int(117 * max(0, min(100, pct)) / 100), 111),
@@ -10942,14 +11029,13 @@ index 0000000..6a0bd5d
 +                    draw.rectangle((2, y - 1, 125, y + 18), fill=COLORS["panel"])
 +                    draw.rectangle((2, y - 1, 3, y + 18), fill=COLORS["accent"])
 +                name = text(row.get("name")) or text(row.get("mac")) or "Unknown"
-+                label(7, y, name, "text", panel.small, 116)
-+                color = (
-+                    "bad"
-+                    if row.get("state") in ("fail", "failed")
-+                    else (
-+                        "good" if row.get("state") in ("ok", "done") else "accent"
-+                    )
-+                )
++                ink = emmc_badge(row)
++                label(7, y, name, "text", panel.small, 86 if ink else 116)
++                if ink:
++                    box = (97, y, 122, y + 9)
++                    draw.rounded_rectangle(box, radius=2, fill=COLORS[ink])
++                    fonts.draw_centered(fonts.font("tiny"), image, box, "eMMC", contrast_ink(COLORS[ink]))
++                color = module_color(row)
 +                label(
 +                    7,
 +                    y + 10,     # at y + 8 the smoothed edges of the name and of this line met
@@ -11014,14 +11100,6 @@ index 0000000..6a0bd5d
 +                panel.small,
 +            )
 +        return image
-+
-+
-+def link_speed(mbps):
-+    """1G, 100M: the speed of a link (Mbit/s)."""
-+    value = number(mbps, None)
-+    if value is None or value <= 0:
-+        return ""
-+    return f"Link {value / 1000:g}G" if value >= 1000 else f"Link {int(value)}M"
 diff --git a/fpms/integrations/cmprovision_fonts.py b/fpms/integrations/cmprovision_fonts.py
 new file mode 100644
 index 0000000..fc7899e
@@ -11401,10 +11479,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..5a498bc
+index 0000000..87a2402
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1090 @@
+@@ -0,0 +1,1136 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11416,16 +11494,20 @@ index 0000000..5a498bc
 +from PIL import Image, ImageDraw
 +
 +from . import cmprovision_fonts as fonts
++from .cmprovision import power_edge
++from .display_details import display_state
 +
 +P = {
 +    "bg": (0, 0, 0), "fg": (255, 255, 255), "muted": (170, 170, 170), "dim": (110, 110, 110), "line": (70, 70, 74),
 +    "panel": (30, 30, 34), "accent": (255, 122, 26), "good": (40, 225, 110), "run": (70, 150, 255), "bad": (255, 50, 40),
++    "verify": (38, 218, 210), "poe": (255, 207, 42),
 +    "warn": (255, 196, 0), "ink": (0, 0, 0),
 +}
 +DARK = dict(P)
 +LIGHT = {
 +    "bg": (255, 248, 240), "fg": (40, 37, 35), "muted": (85, 77, 71), "dim": (105, 96, 88), "line": (148, 135, 124),
 +    "panel": (241, 230, 218), "accent": (184, 62, 6), "good": (0, 119, 55), "run": (0, 84, 168),
++    "verify": (0, 111, 121), "poe": (162, 85, 0),
 +    "bad": (179, 26, 25), "warn": (133, 75, 0), "ink": (0, 0, 0),
 +}
 +
@@ -11441,6 +11523,7 @@ index 0000000..5a498bc
 +
 +# a module's state: its colour and its word
 +STATE = {"fail": ("bad", "FAILED"), "stale": ("warn", "SILENT"), "run": ("run", "RUNNING"), "ok": ("good", "DONE"),
++         "verify": ("verify", "VERIFYING"),
 +         "unknown": ("dim", "UNKNOWN"), "recognized": ("accent", "OURS")}
 +TILES = (("failed", "FAILED", "bad"), ("stale", "SILENT", "warn"), ("running", "RUNNING", "run"), ("done", "DONE", "good"))
 +TILE_H = 38
@@ -11614,13 +11697,13 @@ index 0000000..5a498bc
 +        # the centre opens Errors; the hint gives way to a count of three digits
 +        if loud and key == "failed" and panel.error_count() and x0 + 5 + big.width(value) + 2 < hint:
 +            body.draw(img, hint, y0 + 4 - body.ink_top("OK"), "OK >", on_color(color))
-+    size, cells = mini_map(panel.data.get("switches"))
++    stand = _switch_columns(panel)
++    size, cells = mini_map(stand)
 +    if size:
 +        for x, y, port in cells:
 +            fill, outline = port_style(port)
-+            d.rectangle((x, y, x + size - 1, y + size - 1), fill=P[fill] if fill else None, outline=P[outline])
++            d.rectangle((x, y, x + size - 1, y + size - 1), fill=P[fill] if fill else None, outline=P[power_edge(port, outline)])
 +    else:
-+        stand = [c for c in _switch_columns(panel.data.get("switches")) if c]
 +        ports = sum(1 for columns in stand for top_port, bottom_port, _ in columns for p in (top_port, bottom_port) if p)
 +        switches = len(stand)
 +        if ports:
@@ -11640,6 +11723,8 @@ index 0000000..5a498bc
 +        return "accent", "accent"
 +    key = {"ok": "good", "run": "run", "fail": "bad", "stale": "warn"}.get(text(port.get("filter")))
 +    if key and text(port.get("state")) == "module":
++        if key == "run" and port.get("verifying"):
++            key = "verify"
 +        return key, key
 +    if text(port.get("state")) == "uplink":
 +        return "dim", "dim"
@@ -11648,23 +11733,11 @@ index 0000000..5a498bc
 +    return None, "line"
 +
 +
-+def _switch_columns(switches):
-+    """Per switch, its ports as the columns of its front panel: [[(top, bottom, block), ...], ...]"""
-+    from .cmprovision import number, objects
-+
-+    out = []
-+    for switch in objects(switches, 64):
-+        if switch.get("answering") is False:
-+            continue
-+        columns = []
-+        for b, block in enumerate(objects(switch.get("blocks"), 32)):
-+            ports = objects(block.get("ports"), 256)
-+            if number(block.get("rows"), 1) >= 2:              # as Panel.map_view() reads a block without rows
-+                columns += [(ports[i], ports[i + 1] if i + 1 < len(ports) else None, b) for i in range(0, len(ports), 2)]
-+            else:
-+                columns += [(None, p, b) for p in ports]
-+        out.append(columns)
-+    return out
++def _switch_columns(panel):
++    """Use the same media, power and module data as the full Ports page."""
++    rows, views = panel.port_map()
++    return [[(rows[a] if a is not None else None, rows[b] if b is not None else None, group)
++             for a, b, group in view["columns"]] for view in views if view["columns"]]
 +
 +
 +def _band(stand, size, gap, top):
@@ -11686,12 +11759,11 @@ index 0000000..5a498bc
 +    return x - gap, cells
 +
 +
-+def mini_map(switches, width=124, top=113):
-+    """The stand at the bottom of Overview: every port of every switch as a small cell, odd above even, a gap between
++def mini_map(stand, width=124, top=113):
++    """The stand at the bottom of Overview: every port in panel order, a gap between
 +    the blocks of a switch and a wider one between switches. (size, [(x, y, port)]) with the largest cells that fit in
 +    one band (6 px down to 3 px); a bigger stand takes two bands of 3 px cells, its switches split between them; (None, [])
 +    when even that does not fit."""
-+    stand = [columns for columns in _switch_columns(switches) if columns]
 +    if not stand:
 +        return None, []
 +    for size, gap in ((6, 2), (5, 1), (4, 1), (3, 1)):
@@ -11725,7 +11797,7 @@ index 0000000..5a498bc
 +    from .cmprovision import text
 +
 +    if module is not None:
-+        return STATE.get(text(module.get("state")), STATE["unknown"])
++        return STATE.get(display_state(module), STATE["unknown"])
 +    if row.get("server"):
 +        return PORT_STATES["server"]
 +    if isinstance(row.get("station"), dict):
@@ -11775,7 +11847,7 @@ index 0000000..5a498bc
 +                return place(columns, w, 7, 1, 33, 1), False, 0, 1, 56
 +    at = next((c for c, (t, b, _) in enumerate(columns) if selected in (t, b)), 0)
 +    bank, banks = at // 8, -(-len(columns) // 8)
-+    return place(columns[bank * 8:(bank + 1) * 8], 12, 12, 2, 32, 2), True, bank, banks, 66
++    return place(columns[bank * 8:(bank + 1) * 8], 12, 12, 2, 32, 2), True, bank, banks, 64
 +
 +
 +def ports(img, d, panel):
@@ -11812,7 +11884,7 @@ index 0000000..5a498bc
 +        row = rows[index]
 +        fill, outline = port_style(row)
 +        box = (x, y, x + w - 1, y + h - 1)
-+        d.rectangle(box, fill=P[fill] if fill else None, outline=P[outline])
++        d.rectangle(box, fill=P[fill] if fill else None, outline=P[power_edge(row, outline)])
 +        if numbered:
 +            label = "cm" if row.get("server") or isinstance(row.get("station"), dict) else text(row.get("number"))
 +            fonts.draw_centered(tiny, img, box, label, on_color(fill) if fill else P["muted" if outline == "line" else outline])
@@ -11858,7 +11930,7 @@ index 0000000..5a498bc
 +        cx, y = 7 + 15 * pos // 2, top + (19 if group else 46)
 +        row = rows[i]
 +        fill, edge = port_style(row)
-+        outline = colors["muted" if edge == "line" else edge]
++        outline = colors[power_edge(row, "muted" if edge == "line" else edge)]
 +        inside = colors[fill] if fill else None
 +        if group:
 +            draw.rectangle((cx - 6, y, cx + 6, y + 6), fill=inside, outline=outline)
@@ -11873,12 +11945,42 @@ index 0000000..5a498bc
 +        if i == panel.index:
 +            draw.rectangle((cx - 7, y - 2, cx + 7, y + 18), outline=colors["fg"])
 +    row = rows[panel.index]
-+    x = tiny.draw(img, 2, top + 68, fonts.fit(tiny, row["portname"], 75), colors["fg"]) + 5
-+    up = row.get("link_up")
-+    link = ("Up " + link_speed(row.get("speed"))).rstrip() if up is True else "Down" if up is False else "Link ?"
-+    reading = "  ".join(s for s in (link, _watts(row.get("watts"))) if s)
-+    tiny.draw(img, x, top + 68, fonts.fit(tiny, reading, 126 - x), colors["muted"])
++    x = tiny.draw(img, 2, top + 68, fonts.fit(tiny, row["portname"], 50), colors["fg"]) + 4
++    draw_readings(img, row, top + 68, colors, x)
 +    return True
++
++
++def draw_readings(img, row, y, colors, x=2):
++    """Show link and actual power independently, even on a powered port with no link."""
++    from .cmprovision import port_power
++
++    compact = x > 2  # On the industrial panel the port name shares this line.
++    up = row.get("link_up")
++    speed = link_speed(row.get("speed"))
++    if up is True or ("link_up" not in row and speed):
++        link = ("Up " + speed).rstrip() if compact else "Link " + (speed or "up")
++    elif up is False:
++        link = "Down" if compact else "Link down"
++    else:
++        link = "Link ?"
++
++    value, _, ink = port_power(row)
++    power = ""
++    if value:
++        if not compact and row.get("poe_state") == "delivering" and value != "On":
++            value = "ON " + value
++        power = "PoE " + value.upper()
++
++    face = fonts.font("body")
++    if compact or face.width(link) + face.width(power) + 4 > 126 - x:
++        face = fonts.font("tiny")
++    top = y if compact else mid_y(face, y, 10)
++    if power:
++        if face.width(power) > 126 - x - 30:
++            power = "PoE ON" if ink == "good" else "PoE ?"
++        face.draw(img, 126 - face.width(power), top, power, colors["poe" if ink == "good" else ink])
++    width = 126 - x - (face.width(power) + 3 if power else 0)
++    face.draw(img, x, top, fonts.fit(face, link, width), colors["good" if up is True else "muted"])
 +
 +
 +def port_detail(img, d, panel, y, row):
@@ -11886,25 +11988,28 @@ index 0000000..5a498bc
 +    what went wrong in up to two lines; what else is on the port."""
 +    from .cmprovision import objects, rate, remaining, text
 +
-+    body, title, code, error = fonts.font("body"), fonts.font("title"), fonts.font("code"), fonts.font("error")
++    body, code, error = fonts.font("body"), fonts.font("code"), fonts.font("error")
 +    module = module_of(panel, row)
 +    key, word = port_state(row, module)
 +    d.line((0, y - 2, 127, y - 2), fill=P["line"])
-+    port = text(row.get("portname")) or text(row.get("name"))
-+    w = chip(img, d, 127, cap_mid(title, y), word, key)
-+    title.draw(img, 2, y, fonts.fit(title, port, 124 - w - 4), P["fg"])
-+    y += title.h + 2
++    port = text(row.get("panel_title")) or text(row.get("portname")) or text(row.get("name"))
++    w = chip(img, d, 127, cap_mid(body, y), word, key, pady=1)
++    face = body if body.width(port) <= 120 - w else fonts.font("tiny")
++    face.draw(img, 2, mid_y(face, y, body.h), fonts.fit(face, port, 120 - w), P["fg"])
++    y += body.h + 1
++    draw_readings(img, row, y, P)
++    y += 10
 +    if module is not None:
 +        name = text(module.get("name")) or text(module.get("mac")) or "Unknown"
 +        f = code if ":" in name else body
 +        f.draw(img, 2, y, fonts.fit(f, name, LINE_W), P["fg"])
-+        y += f.h + 1
++        y += f.h
 +        percent = module.get("percent")
 +        step = step_of(module)
 +        if type(percent) in (int, float) and 0 <= percent < 100:
 +            step = f"{step}  {int(percent)}%".strip()
 +        body.draw(img, 2, y, fonts.fit(body, step, LINE_W), P["muted"])
-+        y += body.h + 2
++        y += body.h
 +        if text(module.get("state")) in ("fail", "stale"):
 +            for line in fonts.wrap(error, text(module.get("cause")) or text(module.get("detail")) or word, 124)[:2]:
 +                error.draw(img, 2, y, line, P["fg"])
@@ -11912,9 +12017,13 @@ index 0000000..5a498bc
 +            return
 +        if type(percent) in (int, float) and 0 <= percent <= 100:
 +            bar(d, 2, y, 125, percent / 100, key)
-+            y += 6
++            y += 4
 +        speed = "  ".join(t for t in (rate(module.get("speed")), remaining(module.get("eta"))) if t)
-+        if speed:
++        if module.get("slow_write"):
++            body.draw(img, 2, y, "SLOW WRITE", P["warn"])
++        elif speed:
++            if body.width(speed) > LINE_W and remaining(module.get("eta")):
++                speed = remaining(module.get("eta"))
 +            body.draw(img, 2, y, fonts.fit(body, speed, LINE_W), P["muted"])
 +        return
 +    if row.get("server"):
@@ -11942,11 +12051,7 @@ index 0000000..5a498bc
 +            body.draw(img, 2, y, fonts.fit(body, detail, LINE_W), P["muted"])
 +            y += body.h + 1
 +    elif text(row.get("state")) == "free":
-+        body.draw(img, 2, y, "Nothing connected", P["muted"])
-+        return
-+    facts = "  ".join(t for t in (link_speed(row.get("speed")), _watts(row.get("watts"))) if t)
-+    if facts:
-+        body.draw(img, 2, y, facts, P["muted"])
++        body.draw(img, 2, y, free_port_label(row), P["muted"])
 +
 +
 +def station_lines(station, body, code, width):
@@ -11961,11 +12066,10 @@ index 0000000..5a498bc
 +    return lines
 +
 +
-+def _watts(value):
-+    from .cmprovision import number
++def free_port_label(row):
++    from .cmprovision import port_power
 +
-+    w = number(value, None)
-+    return f"{w:.1f} W" if w is not None and w > 0 else ""
++    return "No device ID" if row.get("link_up") is True or port_power(row)[2] == "good" else "Nothing connected"
 +
 +
 +def bar(d, x0, y, x1, frac, key, h=3):
@@ -11985,7 +12089,7 @@ index 0000000..5a498bc
 +        return "USB"
 +    if not port or port.lower() == "port unknown":
 +        return "Port ?"
-+    return port.rsplit(" ", 1)[-1]
++    return port.rsplit(" ", 1)[-1].replace("GigabitEthernet", "GE", 1)
 +
 +
 +def short_step(step):
@@ -12027,7 +12131,8 @@ index 0000000..5a498bc
 +
 +
 +def devices(img, d, panel):
-+    from .cmprovision import slow, text
++    from .cmprovision import remaining, slow, text
++    from .display_details import emmc_badge
 +
 +    body, code = header(img, d, panel, "Devices"), fonts.font("code")
 +    rows = panel.rows()
@@ -12041,27 +12146,41 @@ index 0000000..5a498bc
 +    for i in range(first, last):
 +        m = rows[i]
 +        state = text(m.get("state"))
-+        key, word = STATE.get(state, STATE["unknown"])
++        key, word = STATE.get(display_state(m), STATE["unknown"])
 +        if i == panel.index:
 +            d.rounded_rectangle((0, y, 127, y + row_h - 2), radius=3, fill=P["panel"], outline=P["fg"])
 +        d.rectangle((3, y + 3, 5, y + row_h - 5), fill=P[key])
 +        # a long port name ("GigabitEthernet1/0/12") gives way to the state beside it
 +        x = body.draw(img, 9, y + 2, fonts.fit(body, short_port(m), 58), P["fg"])
++        room = 124 - x - 6
 +        percent = m.get("percent")
-+        flag = slow(m.get("slow"))
++        flag = slow(m.get("slow"), m.get("slow_write"))
 +        if flag:
 +            right, colour = flag, "warn"
 +        elif state == "run" and type(percent) in (int, float) and 0 <= percent < 100:
-+            right, colour = f"{int(percent)}%", "run"
++            right, colour = f"{int(percent)}%", key
++            eta = remaining(m.get("eta"))
++            if eta:
++                # A GE port plus two digits needs a narrower gap on the 128 px panel.
++                room = 124 - x - 3
++                for suffix in ("  " + eta, " " + eta, " ~" + eta.removeprefix("ETA ")):
++                    if body.width(right + suffix) <= room:
++                        right += suffix
++                        break
 +        elif state == "run":
-+            right, colour = short_step(step_of(m)) or word, "run"
++            right, colour = short_step(step_of(m)) or word, key
 +        else:
 +            right, colour = word, key
-+        right = fonts.fit(body, right, 124 - x - 6)
++        right = fonts.fit(body, right, room)
 +        body.draw(img, 124 - body.width(right), y + 2, right, P[colour])
 +        name = text(m.get("name")) or text(m.get("mac")) or "Unknown"
 +        f = code if ":" in name else body
-+        f.draw(img, 9, y + 3 + body.h, fonts.fit(f, name, 115), P["muted"])
++        ink = emmc_badge(m)
++        name_y = y + 3 + body.h
++        width = 115
++        if ink:
++            width -= chip(img, d, 124, cap_mid(f, name_y), "eMMC", ink, fonts.font("tiny"), 2, 1) + 4
++        f.draw(img, 9, name_y, fonts.fit(f, name, width), P["muted"])
 +        if state == "run" and type(percent) in (int, float) and 0 <= percent <= 100:
 +            bar(d, 9, y + row_h - 4, 124, percent / 100, key, h=2)
 +        y += row_h
@@ -12115,7 +12234,7 @@ index 0000000..5a498bc
 +        if kind or text(row.get("state")) == "unknown":
 +            key, word = "dim", UNKNOWN_KIND.get(kind, "USB" if not kind else "UNKNOWN")
 +        else:
-+            key, word = STATE.get(text(row.get("state")), STATE["unknown"])
++            key, word = STATE.get(display_state(row), STATE["unknown"])
 +        selected = i == panel.index
 +        if selected:
 +            d.rounded_rectangle((0, y, 127, y + row_h - 1), radius=3, fill=P["panel"], outline=P["fg"])
@@ -12151,11 +12270,11 @@ index 0000000..5a498bc
 +        elif row.get("registered") is False:
 +            key, word = "dim", "USB"
 +        else:
-+            key, word = STATE.get(text(row.get("state")), STATE["unknown"])
++            key, word = STATE.get(display_state(row), STATE["unknown"])
 +        port = short_port(row) if row.get("port") else "Device"
 +    else:
 +        key, word = port_state(row, None)
-+        port = text(row.get("portname")) or text(row.get("name"))
++        port = text(row.get("panel_title")) or text(row.get("portname")) or text(row.get("name"))
 +    d.rectangle((0, 0, 127, 15), fill=P[key])
 +    ink = on_color(key)
 +    age = panel.age_label()
@@ -12167,6 +12286,10 @@ index 0000000..5a498bc
 +        right -= body.width(word) + 4
 +    title.draw(img, 3, mid_y(title, 0, 16), fonts.fit(title, port, right - 3), ink)
 +    y = 18
++    port_row = panel.detail_port(row)
++    if port_row:
++        draw_readings(img, port_row, y, P)
++        y += 10
 +    lines = []
 +    if module is not None:
 +        name = text(row.get("name")) or text(row.get("mac")) or "Unknown"
@@ -12181,8 +12304,9 @@ index 0000000..5a498bc
 +        if step:
 +            body.draw(img, 2, y, fonts.fit(body, step, LINE_W), P["muted"])
 +            y += body.h + 1
-+        if slow(row.get("slow")):
-+            body.draw(img, 2, y, slow(row.get("slow")), P["warn"])
++        flag = slow(row.get("slow"), row.get("slow_write"))
++        if flag:
++            body.draw(img, 2, y, flag, P["warn"])
 +            y += body.h + 1
 +        if type(percent) in (int, float) and 0 <= percent <= 100:
 +            bar(d, 2, y, 125, percent / 100, key)
@@ -12190,7 +12314,10 @@ index 0000000..5a498bc
 +        lines = module_lines(row, body, code, error)
 +        speed = "  ".join(t for t in (rate(row.get("speed")), remaining(row.get("eta"))) if t)
 +        if speed and text(row.get("state")) == "run":
-+            lines.insert(0, ("muted", body, speed))
++            if body.width(speed) > LINE_W and remaining(row.get("eta")):
++                lines[0:0] = [("muted", body, remaining(row.get("eta"))), ("muted", body, rate(row.get("speed")))]
++            else:
++                lines.insert(0, ("muted", body, speed))
 +        if shown != name:                                   # the card wraps what the line above had to cut
 +            lines[0:0] = [("fg", body, line) for line in fonts.wrap(body, name, 120)]
 +    else:
@@ -12202,7 +12329,7 @@ index 0000000..5a498bc
 +
 +def module_lines(row, body, code, error):
 +    """The scrolling part of a module card: (colour, font, text) per line."""
-+    from .cmprovision import hardware_lines, objects, text
++    from .cmprovision import hardware_rows, objects, text
 +
 +    lines = []
 +
@@ -12232,8 +12359,8 @@ index 0000000..5a498bc
 +            if text(issue.get("title")) != text(diag.get("title")):
 +                para("fg", error, text(issue.get("title")))
 +            para("muted", error, text(issue.get("advice")))
-+    for line in hardware_lines(row):
-+        para("muted", error, line)
++    for color, line in hardware_rows(row):
++        para(color or "muted", error, line)
 +    para("muted", error, text(row.get("mac")))              # the details of the card in Silkscreen, as the spec has them
 +    para("muted", error, "S/N " + text(row.get("serial")) if row.get("serial") else "")
 +    para("muted", error, text(row.get("port")))
@@ -12241,7 +12368,7 @@ index 0000000..5a498bc
 +
 +
 +def port_lines(panel, row, body, error):
-+    """The scrolling part of a port card: what is on it, its link, PoE, and switch telemetry."""
++    """The scrolling part of a port card, below the fixed link and power readings."""
 +    from .cmprovision import objects, text
 +    from .display_details import switch_identity, switch_rows
 +
@@ -12259,10 +12386,7 @@ index 0000000..5a498bc
 +        for value in (text(device.get("detail")), text(device.get("mac"))):
 +            lines += [("muted", body, line) for line in fonts.wrap(body, value, 120)] if value else []
 +    elif text(row.get("state")) == "free":
-+        lines.append(("muted", body, "Nothing connected"))
-+    facts = "  ".join(t for t in (link_speed(row.get("speed")), _watts(row.get("watts"))) if t)
-+    if facts:
-+        lines.append(("muted", body, facts))
++        lines.append(("muted", body, free_port_label(row)))
 +    switch_index = text(row.get("pin")).partition(":")[0]
 +    switches = objects(panel.data.get("switches"), 64)
 +    if switch_index.isdecimal() and int(switch_index) < len(switches):
@@ -14716,10 +14840,10 @@ index 0000000..e3e2077
 +    assert result.returncode == 0, result.stderr
 diff --git a/tests/test_cmprovision_v2.py b/tests/test_cmprovision_v2.py
 new file mode 100644
-index 0000000..92d521b
+index 0000000..b3906f8
 --- /dev/null
 +++ b/tests/test_cmprovision_v2.py
-@@ -0,0 +1,1921 @@
+@@ -0,0 +1,2093 @@
 +"""The second look of the cmprovision panel: buttons, the leave prompt, the age of the data, themes and every screen.
 +
 +The demo stand is the one of the mockups (docs/superpowers/specs/2026-10-30-fpms-panel-v2/mock3.py): one 2960-CX of 12
@@ -15073,12 +15197,12 @@ index 0000000..92d521b
 +
 +
 +def test_the_mini_map_shrinks_for_a_big_stand(tmp_path):
-+    size, cells = new.mini_map(big_stand(2)["switches"])
++    size, cells = new.mini_map(new._switch_columns(panel_with(tmp_path, big_stand(2))))
 +    assert size >= 3 and len(cells) == 60
 +    assert all(0 <= x and x + size - 1 <= 127 for x, y, _ in cells)
 +    snap = big_stand(4)
 +    del snap["switches"][0]                     # three switches of 48
-+    size, cells = new.mini_map(snap["switches"])
++    size, cells = new.mini_map(new._switch_columns(panel_with(tmp_path, snap)))
 +    assert size is None and cells == []
 +    _, ink, _ = drawn(panel_with(tmp_path, snap))
 +    assert "144 ports, 3 switches" in strings(ink)
@@ -15214,13 +15338,25 @@ index 0000000..92d521b
 +    img, ink, _ = drawn(p)
 +    s = strings(ink)
 +    assert [t for t in s if t.startswith("Gi0/")][:3] == ["Gi0/1", "Gi0/2", "Gi0/3"]
-+    assert "DONE" in s and "63%" in s and "FAILED" in s and "wlanpi-a71" in s
++    assert "DONE" in s and "63%  ETA 1:00" in s and "FAILED" in s and "wlanpi-a71" in s
 +    assert any(img.getpixel((x, y)) == RUN for x in range(9, 125) for y in range(40, 80))   # the bar of the running one
 +    assert fonts.overlaps(ink) == []
 +    p.index = 3                                          # the fourth row scrolls into view
 +    _, ink, _ = drawn(p)
 +    s = strings(ink)
 +    assert "Gi0/4" in s and "02:00:00:00:10:01" in s and "Flash EEPROM" in s
++    assert fonts.overlaps(ink) == []
++
++
++def test_devices_fit_two_digit_progress_and_eta_beside_a_ge_port(tmp_path):
++    snap = demo_snapshot()
++    snap["modules"][1].update(port="GE1/0/1", percent=45, eta=237)
++    p = panel_with(tmp_path, snap)
++    p.page = 2
++    p.index = next(i for i, row in enumerate(p.rows()) if row.get("name") == "wlanpi-a71")
++    _, ink, _ = drawn(p)
++    assert "GE1/0/1" in strings(ink)
++    assert any(" ".join(t.split()) == "45% ETA 3:57" for t in strings(ink))
 +    assert fonts.overlaps(ink) == []
 +
 +
@@ -15338,6 +15474,33 @@ index 0000000..92d521b
 +    assert "25.0 MiB/s  ETA 1:00" in s and "SLOW +3:20" in s and "RUNNING" in s
 +    assert WARN in colours(img, box_of(ink, "SLOW +3:20"))
 +    assert fonts.overlaps(ink) == []
++
++
++@pytest.mark.parametrize("theme", ["new", "classic"])
++@pytest.mark.parametrize("mode", ["light", "dark"])
++def test_wear_and_slow_write_are_visible_on_a_small_card(tmp_path, theme, mode):
++    snap = demo_snapshot()
++    snap["panel"] = {"theme": theme, "ports_map": "pages", "color_mode": mode}
++    snap["modules"][1].update(slow_write=True, hardware=dict(emmc="32 GB (detected)", wear="80-90%",
++                                                           flash="MLC (inferred)", reserve="Warning", wear_level="warning"))
++    p = card_of(panel_with(tmp_path, snap), 2, 1)
++    seen = []
++    for _ in range(28):
++        _, ink, _ = drawn(p)
++        seen.extend(strings(ink))
++        assert fonts.overlaps(ink) == []
++        p.key("DOWN")
++    for label in ("SLOW WRITE", "Life used: 80-90%", "~MLC", "Reserve: Warning"):
++        assert label in " ".join(seen)
++
++
++def test_card_distinguishes_life_used_from_the_spare_block_warning():
++    from fpms.integrations.cmprovision import hardware_rows
++    for level, ink in (("normal", "good"), ("warning", "warn"), ("critical", "bad")):
++        hw = dict(wear="80-90%", wear_level=level, reserve="Urgent")
++        rows = hardware_rows({"hardware": hw})
++        assert (ink, "Life used: 80-90%") in rows
++        assert ("bad", "Reserve: Urgent") in rows
 +
 +
 +def test_a_healthy_card_has_no_diagnostics_title(tmp_path):
@@ -15883,6 +16046,7 @@ index 0000000..92d521b
 +    p.page = 2
 +    _, ink, _ = drawn(p)
 +    assert fonts.overlaps(ink) == []
++    assert "GE1/0/12" in strings(ink)
 +    assert "FAILED" in strings(ink) or "DONE" in strings(ink)
 +
 +
@@ -15947,6 +16111,138 @@ index 0000000..92d521b
 +    assert p.selected()["portname"] == "Gi0/1" and len(p.rows()) == 13
 +
 +
++@pytest.mark.parametrize("model, names, labels", [
++    ("S5731-S48P4X", ("GigabitEthernet0/0/48", "XGigabitEthernet0/0/4", "MEth0/0/1"),
++     ("GE0/0/48", "XGE0/0/4", "MEth0/0/1")),
++    ("S5735-S48P4XE-V2", ("GE1/0/48", "10GE1/0/4", "MEth0/0/0"),
++     ("GE1/0/48", "10GE1/0/4")),
++])
++def test_huawei_rack_titles_fit_without_changing_the_selected_interface(tmp_path, model, names, labels):
++    from fpms.integrations.cmprovision_touch import port_power
++
++    snap = demo_snapshot()
++    banks = [dict(label=label, rows=1, ports=[dict(name=name, state="free", link_up=False)])
++             for label, name in zip(("RJ45", "SFP+", "MGMT"), names)]
++    snap.update(switches=[dict(name="rack", model=model, verified_layout=True,
++                               answering=True, blocks=banks)])
++    p = panel_with(tmp_path, snap)
++    p.page = 1
++    assert len(p.rows()) == len(labels)
++    for i, label in enumerate(labels):
++        p.index = i
++        assert label in strings(drawn(p)[1])
++        assert p.selected()["portname"] == names[i]
++        assert p.selected()["pin"] == f"0:{names[i]}"
++    assert port_power(p.selected())[0] is None
++
++
++@pytest.mark.parametrize("theme", ["new", "classic"])
++@pytest.mark.parametrize("mode", ["dark", "light"])
++def test_waveshare_power_rim_keeps_identity_phase_and_selection(tmp_path, theme, mode):
++    from PIL import ImageColor
++    from fpms.integrations import cmprovision_classic as classic
++
++    snap = stand48_snapshot()
++    snap["panel"].update(theme=theme, color_mode=mode)
++    sw = snap["switches"][0]
++    sw.update(model="S5731-S48P4X", verified_layout=True)
++    bank = sw["blocks"][0]
++    bank.update(label="RJ45")
++    ports = bank["ports"]
++    # A powered server and verifying module. A link alone, a stale wattage or a fault must not light the rim.
++    ports[0].update(server=True, state="uplink", poe_state="delivering", watts=2.8)
++    ports[1].update(poe_state="delivering", link_up=False)
++    ports[2].update(poe_state="searching", watts=0, link_up=True)
++    ports[3].update(poe_state="disabled", watts=4.2)
++    ports[4].update(state="quiet", filter=None, poe_state="fault", watts=3)
++    snap["modules"][0].update(phase="verify", step="Verifying")
++    p = on_port(panel_with(tmp_path, snap), 2)
++    img, ink, _ = drawn(p)
++    if theme == "new":
++        palette = new.LIGHT if mode == "light" else new.DARK
++        cells = new.map_layout(p.map_view()[0]["columns"], "pages", p.index)[0]
++        boxes = {i: (x, y) for x, y, w, h, i in cells}
++        assert "VERIFYING" in strings(ink)
++    else:
++        palette = {k: ImageColor.getrgb(c) for k, c in (classic.LIGHT if mode == "light" else classic.DARK).items()}
++        boxes = {i: (x, y) for x, y, i in classic.map_cells(p)[-1]}
++    assert not fonts.overlaps(ink)
++    for i in range(5):
++        x, y = boxes[i]
++        assert (img.getpixel((x, y+5)) == palette["poe"]) is (i < 2)
++    x, y = boxes[4]
++    assert img.getpixel((x, y+5)) == palette["muted"]
++    x, y = boxes[1]
++    assert img.getpixel((x+1, y+1)) == palette["verify"]
++    offset = 2 if theme == "new" else 1
++    assert img.getpixel((x-offset, y+5)) == palette["fg" if theme == "new" else "text"]
++    p.key("CENTER")
++    assert palette["verify"] in set(p.frame().getdata())
++    p.key("CENTER")
++    p.data["modules"][0]["phase"] = "write"
++    assert p.frame().getpixel((x+1, y+1)) == palette["run" if theme == "new" else "info"]
++
++
++
++@pytest.mark.parametrize("theme", ["new", "classic"])
++@pytest.mark.parametrize("model,interface", [("S5731-S48P4X", "GigabitEthernet0/0/47"), ("S5735-S48P4XE-V2", "GE1/0/47")])
++@pytest.mark.parametrize("state,watts,reading", [
++    ("delivering", 2.8, "PoE ON 2.8 W"), ("delivering", None, "PoE ON"),
++    ("delivering", 0, "PoE ON"), ("searching", 0, "PoE IDLE"), ("disabled", 0, "PoE OFF"),
++    ("fault", 0, "PoE FAULT"), ("test", None, "PoE TEST"), (None, 0, "PoE ?"),
++])
++def test_selected_port_has_power_independent_of_link_and_occupant(tmp_path, theme, model, interface, state, watts, reading):
++    snap = stand48_snapshot()
++    snap["panel"]["theme"] = theme
++    sw = snap["switches"][0]
++    sw.update(model=model, verified_layout=True)
++    bank = sw["blocks"][0]
++    bank["label"] = "RJ45"
++    for up, server, module in [(True, True, None), (True, False, snap["modules"][0]),
++                               (False, False, None), (True, False, snap["modules"][1])]:
++        bank["ports"][46].update(name=interface, poe_state=state, watts=watts, server=server,
++                                 state="uplink" if server else "module" if module else "free",
++                                 serials=[module["serial"]] if module else [], link_up=up, speed=1000)
++        p = on_port(panel_with(tmp_path, snap), 47)
++        _, ink, _ = drawn(p)
++        assert reading in strings(ink)
++        assert ("Link 1G" if up else "Link down") in strings(ink)
++        assert not fonts.overlaps(ink) and all(0 <= box[1] <= box[3] < 128 for box in ink)
++        p.key("CENTER")
++        _, card, _ = drawn(p)
++        assert reading in strings(card)
++        assert not fonts.overlaps(card)
++
++
++@pytest.mark.parametrize("theme", ["new", "classic"])
++def test_waveshare_no_poe_on_non_power_banks_and_no_phantom_led(tmp_path, theme):
++    snap = demo_snapshot()
++    snap["panel"]["theme"] = theme
++    for model, bank, name in [("S5731-S48P4X", "MGMT", "MEth0/0/1"),
++                              ("S5735-S48P4XE-V2", "STACK", "10GE1/0/5"),
++                              ("S5731-S48P4X", "SFP+", "XGigabitEthernet0/0/2")]:
++        port = dict(name=name, number=1, state="free", link_up=False, poe_state="delivering", watts=7.8)
++        snap["switches"] = [dict(name="rack", model=model, verified_layout=True, answering=True,
++                                 blocks=[dict(label=bank, rows=1, ports=[port])])]
++        p = on_port(panel_with(tmp_path, snap), 1)
++        for _ in range(2):
++            assert not any("PoE" in t or "7.8 W" in t for t in strings(drawn(p)[1]))
++            p.key("CENTER")
++
++
++@pytest.mark.parametrize("theme", ["new", "classic"])
++def test_devices_have_an_emmc_badge_only_for_reported_storage(tmp_path, theme):
++    snap = demo_snapshot()
++    snap["panel"]["theme"] = theme
++    snap["modules"][0]["hardware"] = dict(emmc="32 GB", wear="50-60%", wear_level="normal", reserve="Urgent")
++    p = panel_with(tmp_path, snap)
++    p.page = 2
++    _, ink, _ = drawn(p)
++    assert strings(ink).count("eMMC") == 1
++    assert not fonts.overlaps(ink)
++
++
++
 +def industrial_switch():
 +    def bank(prefix, label, ys, start):
 +        return dict(label=label, rows=len(ys), ports=[
@@ -15993,7 +16289,7 @@ index 0000000..92d521b
 +            frame_labels = strings(drawn(p)[1])
 +            assert f"{prefix}1/0/{n}" in frame_labels
 +            if prefix == "GE" and n == 8:
-+                assert "Up 1G  4.2 W" in frame_labels
++                assert "PoE 4.2 W" in frame_labels and "Up 1G" in frame_labels
 +            if prefix == "10GE" and n == 1:
 +                assert "Down" in frame_labels and not any("9.7" in word for word in frame_labels)
 +            p.key("CENTER")
@@ -16444,7 +16740,7 @@ index 0000000..92d521b
 +    snap = demo_snapshot()
 +    for block in snap["switches"][0]["blocks"]:
 +        del block["rows"]
-+    size, cells = new.mini_map(snap["switches"])
++    size, cells = new.mini_map(new._switch_columns(panel_with(tmp_path, snap)))
 +    assert len({y for _, y, _ in cells}) == 1            # one row, as map_view() reads a block without rows
 +
 +
@@ -17538,10 +17834,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..0501d4a
+index 0000000..37d2d89
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,965 @@
+@@ -0,0 +1,960 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -17554,10 +17850,10 @@ index 0000000..0501d4a
 +from . import cmprovision_new as compact
 +from . import cmprovision_touch_station as station_view
 +from . import cmprovision_touch_details as cards
-+from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, text
++from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, port_power, text
 +from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, timeout_label
 +from .cmprovision_touch_style import DARK, LIGHT, brand, centered, connector_icon, fit, font, icon, icon_caption, wrap
-+from .display_details import faceplate_port_label
++from .display_details import display_state, elapsed, emmc_badge, faceplate_port_label, run_summary
 +from .display_marquee import Marquee
 +
 +
@@ -17576,34 +17872,6 @@ index 0000000..0501d4a
 +        return "Up", "Up · " + speed if speed else "Up", "good"
 +    if row.get("link_up") is False:
 +        return "Down", "Down", "muted"
-+    return "?", "No reading", "muted"
-+
-+
-+def port_power(row):
-+    """A missing label omits PoE on optical sockets and combo sockets without PoE evidence."""
-+    connector = row.get("panel_connector")
-+    if connector in ("SFP", "SFP+"):
-+        return None, "", "muted"
-+    state = text(row.get("poe_state"))
-+    watts = number(row.get("watts"), None)
-+    reading = f"{watts:g} W" if watts is not None and watts >= 0 else ""
-+    if state == "delivering":
-+        short = reading if watts is not None and watts > 0 else "On"
-+        detail = "Delivering · " + reading if reading else "Delivering"
-+        return short, detail, "good"
-+    labels = {
-+        "searching": ("Idle", "Waiting for device", "muted"),
-+        "disabled": ("Off", "Disabled", "muted"),
-+        "fault": ("Fault", "Fault", "bad"),
-+        "test": ("Test", "Testing", "warn"),
-+    }
-+    if state in labels:
-+        return labels[state]
-+    if watts is not None and watts > 0:  # A measured draw is useful even on an older snapshot.
-+        return reading, "Measured · " + reading, "good"
-+    info = row.get("info")
-+    if connector == "RJ45/SFP" and not (isinstance(info, dict) and text(info.get("poe_class"))):
-+        return None, "", "muted"
 +    return "?", "No reading", "muted"
 +
 +
@@ -17716,6 +17984,7 @@ index 0000000..0501d4a
 +        box = (right - width, y, right, y + 24)
 +        self.draw.rounded_rectangle(box, radius=7, fill=self.c[fill])
 +        centered(self.draw, box, caption, face, self.c[color])
++        return right - width
 +
 +    def title(self, value, aside="", *, hostname=False):
 +        self.label(24, 77, value, 32, width=465, weight="bold", hostname=hostname)
@@ -17937,21 +18206,26 @@ index 0000000..0501d4a
 +
 +    def device_line(self, box, row, action):
 +        x, y, right, bottom = box
-+        state = text(row.get("state"))
-+        key, word = compact.STATE.get(state, ("muted", "UNKNOWN"))
++        key, word = compact.STATE.get(display_state(row), ("muted", "UNKNOWN"))
 +        key = "muted" if key == "dim" else key
++        if row.get("slow_write"):
++            key, word = "warn", "Slow write"
 +        self.draw.rounded_rectangle((x + 1, y + 8, x + 4, bottom - 8), radius=2, fill=self.c[key])
++        name_end = self.badge(right - 24, y + 13, word, key)
++        ink = emmc_badge(row)
++        if ink:
++            name_end = self.badge(name_end - 7, y + 13, "eMMC", ink)
 +        self.label(
 +            x + 16,
 +            y + 6,
 +            row.get("hostname") or row.get("name") or identity(row),
 +            20,
-+            width=right - x - 145,
++            width=name_end - x - 24,
 +            weight="bold",
 +            hostname=True,
 +        )
-+        self.label(x + 16, y + 34, compact.short_port(row) or row.get("mac"), 15, "muted", right - x - 156)
-+        self.badge(right - 24, y + 13, word, key)
++        port = compact.short_port(row) or text(row.get("mac"))
++        self.label(x + 16, y + 34, "   ·   ".join(filter(None, (port, run_summary(row)))), 15, "muted", right - x - 156)
 +        self.mark(right - 16, y + 16, "next", 16)
 +        self.targets.append((box, action))
 +
@@ -17994,23 +18268,36 @@ index 0000000..0501d4a
 +        for i, row in enumerate(rows[self.offset : self.offset + 6]):
 +            y = 124 + i * 46
 +            self.draw.line((364, y, 780, y), fill=self.c["line"])
-+            self.label(373, y + 16, compact.short_port(row), 13, "muted", 67, "mono")
++            eta = elapsed(row.get("eta")) if row.get("state") == "run" else None
++            self.label(373, y + (6 if eta else 16), compact.short_port(row), 13, "muted", 67, "mono")
++            if eta:
++                self.label(373, y + 24, "ETA " + eta, 12, "fg", 70, "bold")
 +            state = text(row.get("state"))
-+            color, word = compact.STATE.get(state, ("muted", "UNKNOWN"))
++            color, word = compact.STATE.get(display_state(row), ("muted", "UNKNOWN"))
 +            caption = word if state == "recognized" else word.capitalize()
 +            percent = number(row.get("percent"), None)
 +            if state == "run" and percent is not None:
-+                phase = text(row.get("phase"))
-+                caption = (
-+                    "Writing" if phase in ("writing", "write", "install", "imaging") else "Running"
-+                ) + f" {max(0,min(100,int(percent)))}%"
++                if row.get("phase") in ("writing", "write", "install", "imaging"):
++                    caption = "Writing"
++                elif row.get("phase") in ("preinstall", "postinstall", "firstboot"):
++                    caption = {"preinstall": "Preparing", "postinstall": "Finishing", "firstboot": "OS check"}[row["phase"]]
++                caption += f" {max(0,min(100,int(percent)))}%"
++            if row.get("slow_write"):
++                color, caption = "warn", "Slow write"
++                if percent is not None:
++                    caption += f" {max(0, min(100, int(percent)))}%"
 +            badge_x = 754 - self.pill_width(caption)
++            name_end = badge_x
++            ink = emmc_badge(row)
++            if ink:
++                name_end -= self.pill_width("eMMC") + 5
++                self.pill(name_end, y + 11, "eMMC", ink)
 +            self.label(
 +                446,
 +                y + 14,
 +                row.get("hostname") or row.get("name") or identity(row),
 +                16,
-+                width=badge_x - 452,
++                width=name_end - 452,
 +                weight="mono",
 +                hostname=True,
 +            )
@@ -18060,7 +18347,7 @@ index 0000000..0501d4a
 +            )
 +        device = self.port_device(row)
 +        if device:
-+            ink, word = compact.STATE.get(text(device.get("state")), ("muted", "Unknown"))
++            ink, word = compact.STATE.get(display_state(device), ("muted", "Unknown"))
 +            return (
 +                text(device.get("hostname") or device.get("name") or identity(device)),
 +                word,
@@ -18269,20 +18556,24 @@ index 0000000..0501d4a
 +        ):
 +            if label is None:
 +                continue
-+            if width >= 62:
-+                size = 15
-+                if industrial:
-+                    size = 14 if font(14, "bold").getlength(label) <= width - 25 else 12
-+                caption = fit(label, font(size, "bold"), width - 25)
++            icon_size = 12 if width < 67 else 14
++            available = width - (icon_size + 11 if width >= 62 else 4)
++            size = 14 if industrial or width < 62 else 15
++            # Keep the unit visible when a bank has ten or more columns.
++            while size > 12 and font(size, "bold").getlength(label) > available:
++                size -= 1
++            if label.endswith(" W") and font(size, "bold").getlength(label) > available:
++                label = label.replace(" W", "W")
++            if width >= 62 and font(size, "bold").getlength(label) <= available:
 +                icon_caption(
-+                    self.draw, x + 5, y + dy + 7, symbol, caption, self.c[ink], self.c[ink], 14, size, 3
++                    self.draw, x + 5, y + dy + 7, symbol, label, self.c[ink], self.c[ink], icon_size, size, 3
 +                )
 +            else:
 +                centered(
 +                    self.draw,
 +                    (x + 2, y + dy - 4, right - 2, y + dy + 17),
-+                    fit(label, font(14, "bold"), width - 4),
-+                    font(14, "bold"),
++                    fit(label, font(size, "bold"), width - 4),
++                    font(size, "bold"),
 +                    self.c[ink],
 +                )
 +
@@ -18788,10 +19079,10 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..807d700
+index 0000000..43275b3
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,885 @@
 +from types import SimpleNamespace
 +import pytest
 +from PIL import Image, ImageDraw
@@ -18865,6 +19156,84 @@ index 0000000..807d700
 +    (controller / "compatible").write_bytes(b"goodix,gt911\0")
 +    (node / "compatible").write_bytes(b"pimoroni,hyperpixel4sq\0")
 +    assert find_touch(tmp_path / "tree", event.parent) is None
++
++
++@pytest.mark.parametrize("mode", ["light", "dark"])
++def test_wear_and_slow_write_use_the_same_data_in_list_overview_and_card(tmp_path, mode, monkeypatch):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.enabled, panel.age, panel.problem = True, 1, ""
++    row = dict(name="sensor", serial="demo01", state="run", phase="write", slow_write=True, percent=38,
++               hardware=dict(emmc="32 GB (detected)", wear="80-90%", wear_level="warning", flash="MLC (inferred)"))
++    panel.data = {"modules": [row], "panel": {"color_mode": mode}, "station": {"hostname": "test-station"}}
++    menu = TouchMenu(panel)
++    seen = []
++
++    def spy(name):
++        original = getattr(menu, name)
++
++        def record(*args, **kwargs):
++            seen.append(args)
++            return original(*args, **kwargs)
++
++        monkeypatch.setattr(menu, name, record)
++
++    for method in ("badge", "pill", "label"):
++        spy(method)
++    for page, card in [(0, None), (2, None), (2, ("module", "demo01"))]:
++        seen.clear()
++        panel.page, panel.detail = page, card
++        assert menu.frame().size == (800, 480)
++        assert any("Slow write" in str(item[2]) and item[3] == "warn" for item in seen if len(item) >= 4)
++        assert any(item[2:4] == ("eMMC", "warn") for item in seen)
++    assert any("life used 80-90%" in str(item[2]) and item[4] == "warn" for item in seen if len(item) >= 5)
++
++
++@pytest.mark.parametrize("mode", ["light", "dark"])
++def test_verification_on_touch_lists_and_card_keeps_running_count(tmp_path, mode, monkeypatch):
++    p = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    p.enabled, p.age, p.problem = True, 1, ""
++    row = dict(name="sensor", serial="demo", state="run", phase="verify", percent=41)
++    p.data = dict(modules=[row], panel=dict(color_mode=mode), counts=dict(running=1))
++    menu = TouchMenu(p)
++    seen = []
++    for method in ("pill", "badge"):
++        def record(*args, original=getattr(menu, method), **kwargs):
++            seen.append(args[2:4])
++            return original(*args, **kwargs)
++        monkeypatch.setattr(menu, method, record)
++    for page, card in [(0, None), (2, None), (2, ("module", "demo"))]:
++        seen.clear()
++        p.page, p.detail = page, card
++        menu.frame()
++        assert any("VERIFY" in label.upper() and key == "verify" for label, key in seen)
++        assert menu.c["verify"] not in (menu.c["run"], menu.c["good"])
++    assert row["state"] == "run"
++
++
++
++def test_eta_survives_the_transition_to_first_boot_without_a_transfer_rate(tmp_path, monkeypatch):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.enabled, panel.age, panel.problem = True, 1, ""
++    row = dict(name="sensor", serial="demo", state="run", phase="firstboot", percent=93, eta=31)
++    panel.data = dict(modules=[row], counts=dict(running=1))
++    menu = TouchMenu(panel)
++    seen = []
++    original = menu.label
++
++    def record(*args, **kwargs):
++        seen.append(str(args[2]))
++        return original(*args, **kwargs)
++
++    monkeypatch.setattr(menu, "label", record)
++    for page, card in [(0, None), (2, None), (2, ("module", "demo"))]:
++        seen.clear()
++        panel.page, panel.detail = page, card
++        menu.frame()
++        assert "ETA 0:31" in " ".join(seen)
++    row["eta"] = None
++    seen.clear()
++    menu.frame()
++    assert "ETA" not in " ".join(seen)
 +
 +
 +def test_live_device_and_stable_touch_row(tmp_path):
@@ -19285,6 +19654,25 @@ index 0000000..807d700
 +        assert panel.page == 1 and panel.detail is None
 +
 +
++@pytest.mark.parametrize("width", [46, 62, 67, 90])
++def test_power_readings_keep_the_unit_on_dense_maps(tmp_path, monkeypatch, width):
++    import fpms.integrations.cmprovision_touch as touch
++
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.page, panel.enabled, panel.age = 1, True, 1
++    panel.data = {"modules": [], "switches": []}
++    menu = TouchMenu(panel)
++    menu.frame()
++    shown = []
++    monkeypatch.setattr(touch, "centered", lambda draw, box, value, *a: shown.append(value))
++    monkeypatch.setattr(touch, "icon_caption", lambda draw, x, y, symbol, value, *a: shown.append(value))
++    for watts in (3.8, 24.7):
++        port = dict(name="GE0/0/1", number=1, poe_state="delivering", watts=watts)
++        menu.map_tile(port, (0, 0, width - 1, 77), "S5731-S48P4X")
++        assert shown[-1].replace(" ", "") == f"{watts}W"
++
++
++
 +def test_dense_map_keeps_every_port_tappable_and_returns_to_its_bank(tmp_path):
 +    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
 +    panel.page, panel.enabled, panel.age = 1, True, 1
@@ -19582,10 +19970,10 @@ index 0000000..807d700
 +    assert screen.front is None and not screen.buffers
 diff --git a/fpms/integrations/cmprovision_touch_style.py b/fpms/integrations/cmprovision_touch_style.py
 new file mode 100644
-index 0000000..97a11e6
+index 0000000..d19cd55
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch_style.py
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,293 @@
 +"""Drawing primitives for the 800 × 480 cmprovision touch panel."""
 +
 +from functools import lru_cache
@@ -19610,6 +19998,8 @@ index 0000000..97a11e6
 +    good_tint="#E1F1E7",
 +    run="#285F9B",
 +    run_tint="#E4EEF9",
++    verify="#006B74",
++    verify_tint="#D9F4F3",
 +    warn="#8A5B12",
 +    warn_tint="#FAEAC6",
 +    bad="#A33931",
@@ -19628,6 +20018,8 @@ index 0000000..97a11e6
 +    good_tint="#23392E",
 +    run="#A0C8F6",
 +    run_tint="#263444",
++    verify="#63DCE2",
++    verify_tint="#15393D",
 +    warn="#EBBF72",
 +    warn_tint="#3B3121",
 +    bad="#FAA69A",

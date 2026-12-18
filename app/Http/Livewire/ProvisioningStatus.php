@@ -79,7 +79,7 @@ class ProvisioningStatus extends Component
             'board' => ['first' => 'asc', 'value' => fn (Cm $cm) => $cm->board_pending_since || trim((string) $cm->provisioning_board) === '' ? null : (string) $cm->provisioning_board],
             'module' => ['first' => 'asc', 'value' => fn (Cm $cm) => (string) ($cm->mac ?: $cm->serial)],
             'step' => ['first' => 'asc', 'value' => fn (Cm $cm) => $step[$cm->phase] ?? null],
-            'progress' => ['first' => 'desc', 'value' => fn (Cm $cm) => $cm->progressPercent()],
+            'progress' => ['first' => 'desc', 'value' => fn (Cm $cm) => $cm->runProgress()->percent],
             'time' => ['first' => 'desc', 'value' => fn (Cm $cm) => $cm->flashedAt()?->getTimestamp()],
         ];
     }
@@ -109,7 +109,7 @@ class ProvisioningStatus extends Component
         $modules = ColumnSort::apply($modules, $this->columns(), $sort, $dir, Cm::newestFirst());
 
         // a module's switch must take writes; one found before 2.4 (no switch_id) needs any switch that does
-        $writable = EthernetSwitch::all()->filter(function ($switch) { return PoeControl::writable($switch->config()); })->modelKeys();
+        $writable = EthernetSwitch::enabled()->get()->filter(function ($switch) { return PoeControl::writable($switch->config()); })->modelKeys();
         $canRestart = function (Cm $cm) use ($writable) {
             if ($cm->failedInItsSystem())
                 return false;   // it runs its new system: a power cycle boots that again, it does not provision
@@ -147,7 +147,7 @@ class ProvisioningStatus extends Component
 
     public static function speed($bytesPerSecond)
     {
-        return sprintf('%.1f MB/s', $bytesPerSecond / 1048576);
+        return sprintf('%.1f MiB/s', $bytesPerSecond / 1048576);
     }
 
     /* The time of day in the display time zone; with the day and month (d.m) when it was not today: a batch can last days */

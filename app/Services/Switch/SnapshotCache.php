@@ -91,6 +91,12 @@ class SnapshotCache
         return $state;
     }
 
+    /** Resuming a saved switch starts without the old inventory, error or backoff. */
+    public static function forget(string $host): void
+    {
+        Cache::forget('switch-snapshot:'.$host);
+    }
+
     /** The last poll's state without asking the switch (the settings page's list) */
     public function last(): array
     {

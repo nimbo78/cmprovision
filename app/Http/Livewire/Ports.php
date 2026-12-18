@@ -3,12 +3,14 @@
 namespace App\Http\Livewire;
 
 use App\Models\Cm;
+use App\Models\EthernetSwitch;
 use App\Models\PoeOutage;
 use App\Services\OuiVendors;
 use App\Services\Snmp\SnmpClient;
 use App\Services\Switch\PoeControl;
 use App\Services\Switch\PoeRestart;
 use App\Services\Switch\Stand;
+use App\Support\PortLinks;
 use App\Support\StandMap;
 use App\Support\SwitchCard;
 use Illuminate\Support\Carbon;
@@ -66,8 +68,9 @@ class Ports extends Component
     public function render()
     {
         $stand = Stand::current();
+        $disabled = EthernetSwitch::where('enabled', false)->orderBy('id')->get(['id', 'host', 'sys_name']);
         if (!$stand)
-            return view('livewire.ports', ['configured' => false]);
+            return view('livewire.ports', ['configured' => false, 'disabled' => $disabled]);
         // a port left off that its switch shows switched on again was switched on at the switch
         foreach ($stand['switches'] as $state)
             if (Stand::answering($state))
@@ -78,14 +81,38 @@ class Ports extends Component
         foreach ($stand['switches'] as $id => $state)
             $switches[] = self::block($id, $state, $stand['map']['switches'][$id] ?? null, $now,
                 $state['same_as'] ? $stand['switches'][$state['same_as']] : null);
-        usort($switches, function ($a, $b) { return strnatcasecmp($a['name'], $b['name']) ?: $a['id'] - $b['id']; });
+        usort($switches, static fn ($a, $b) => ($a['offline'] !== null) <=> ($b['offline'] !== null)
+            ?: strnatcasecmp($a['name'], $b['name']) ?: $a['id'] <=> $b['id']);
         $tile = $stand['map']['tiles'][$this->selected] ?? null;
         if ($tile && !Stand::answering($stand['switches'][$tile['switch_id']]))
             $tile = null;
+        $liveMacs = [];
+        foreach ($switches as $sw)
+            if ($sw['poll'] === 'ok' && !$sw['same'])
+                $liveMacs[$sw['id']] = array_map('strtolower', $stand['switches'][$sw['id']]['switch']->own_macs ?? []);
+        $peers = PortLinks::peers($stand['map'] ?? ['tiles' => []], $liveMacs);
+        $cables = [];
+        foreach ($peers as $key => $peer) {
+            $local = $stand['map']['tiles'][$key];
+            if ($local['switch_id'] < $peer['switch_id'])
+                $cables[] = [$local, $peer];
+        }
+        $trace = null;
+        foreach ($cables as $pair)
+            if (in_array($this->selected, array_column($pair, 'key'), true))
+                $trace = $pair;
+        if ($trace) {
+            $order = array_flip(array_column($trace, 'switch_id'));
+            usort($switches, fn ($a, $b) => ($order[$a['id']] ?? 2) <=> ($order[$b['id']] ?? 2));
+        }
         $writable = (bool) array_filter($stand['switches'], function ($state) { return PoeControl::writable($state['config']); });
         return view('livewire.ports', [
             'configured' => true,
+            'disabled' => $disabled,
             'switches' => $switches,
+            'peers' => $peers,
+            'cables' => $cables,
+            'trace' => $trace,
             'hasLivePorts' => ($stand['map']['summary']['answering'] ?? 0) > 0,
             // two switches with one name give boards nobody can tell apart (one switch under two addresses says so itself)
             'duplicates' => array_keys(array_filter(array_count_values(array_column(array_filter($switches, function ($s) { return !$s['same']; }), 'name')),

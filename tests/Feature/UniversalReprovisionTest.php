@@ -44,6 +44,61 @@ class UniversalReprovisionTest extends TestCase
         $this->shell->keyStatus='denied';$op=$this->check();$this->assertSame('checked',$op->state);$this->assertSame('account',$op->method);
         $this->assertSame('wlanpi',$op->username);$this->assertSame('waiting',$this->wipe($op)->state);
     }
+
+    public function test_boot_risk_consent_belongs_to_one_inspection_even_when_the_ticket_is_reused(): void
+    {
+        $this->shell->identity['boot_order']='unknown';
+        $op=$this->check();
+        $this->assertSame('checked',$op->state);
+        $first=$op->context['boot_challenge'];
+        $service=app(Reprovision::class);
+        $op=$service->checkTarget($op->mac,null,$this->user->id,'session',$op->id);
+        $current=$op->context['boot_challenge'];
+        $this->assertNotSame($first,$current);
+        foreach ([null,$first] as $answer) {
+            try {
+                $service->wipe($op->id,$this->user->id,'session','Operator',$answer);
+                $this->fail('Missing or outdated boot confirmation accepted');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('Network boot',$e->getMessage());
+            }
+        }
+        $this->assertSame(0,$this->shell->wipes());
+        $this->assertSame('checked',$op->fresh()->state);
+        $result=$service->wipe($op->id,$this->user->id,'session','Operator',$current);
+        $this->assertSame('waiting',$result->state);
+        $this->assertStringContainsString('USB Prep',$result->message);
+        $service->wipe($op->id,$this->user->id,'session','Operator',$current);
+        $this->assertSame(1,$this->shell->wipes());
+        $this->assertSame(0,Cm::count());
+    }
+
+    public function test_boot_consent_does_not_allow_a_different_boot_order_or_disk_at_dispatch(): void
+    {
+        $this->shell->identity['boot_order']='0xf41';
+        $op=$this->check();
+        $this->assertSame('checked',$op->state);
+        foreach (['boot_order'=>'0xf21','cid'=>str_repeat('f',32)] as $field=>$value) {
+            $this->shell->identity=array_replace($op->identity,[$field=>$value]);
+            try {
+                app(Reprovision::class)->wipe($op->id,$this->user->id,'session','Operator',$op->context['boot_challenge']);
+                $this->fail('Changed '.$field.' accepted');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('changed',$e->getMessage());
+            }
+        }
+        $this->assertSame(0,$this->shell->wipes());
+    }
+
+    public function test_boot_review_never_offers_an_exception_for_a_protected_target(): void
+    {
+        $this->shell->identity['boot_order']='unknown';
+        $this->shell->identity['provisioner']='1';
+        $op=$this->check();
+        $this->assertSame('failed',$op->state);
+        $this->assertArrayNotHasKey('boot_challenge',$op->context);
+        $this->assertSame(0,$this->shell->wipes());
+    }
     public function test_legacy_key_cannot_bypass_first_time_inspection_and_can_fall_back(): void {
         $shell=new class extends FakeSensorShell {
             public function key(string $address,string $operation,string $command): ShellResult {

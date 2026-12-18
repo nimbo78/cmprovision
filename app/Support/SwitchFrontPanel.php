@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Services\Switch\HuaweiModel;
+
 /** Verified front panels, seen from the front (sources and supported models: docs/switch-front-panels.md).
  * A profile is used only when every reported port maps to exactly one expected connector. Unknown models,
  * incomplete polls, stacks and extra interfaces retain the automatic layout; no port is invented or hidden.
@@ -61,7 +63,38 @@ class SwitchFrontPanel
             $blocks[] = self::bank($uplinks, [1, 2, 3, 4], 1, true, 'sfp', $m[2] === 'X' ? 'SFP+' : 'SFP');
             return ['model' => $model, 'blocks' => $blocks];
         }
-        if ($model === 'S5735I-S8U4XN-V2')
+        $panel = HuaweiModel::RACK_PANELS[$model] ?? null;
+        if ($panel !== null)
+        {
+            $banks = ['copper' => [], 'sfp' => [], 'management' => [], 'stack' => []];
+            foreach ($tiles as $tile)
+            {
+                $socket = HuaweiModel::socket($model, $tile['name']);
+                if (!$socket || isset($banks[$socket[0]][$socket[1]]))
+                    return null;
+                $banks[$socket[0]][$socket[1]] = $tile;
+            }
+            if (!self::complete($banks['copper'], count($panel['offsets']) * count($panel['copper']))
+                || !self::complete($banks['sfp'], count($panel['sfp'])))
+                return null;
+            $blocks = [];
+            foreach ($panel['offsets'] as $offset)
+            {
+                $numbers = array_map(static fn ($n) => $offset + $n, $panel['copper']);
+                $blocks[] = self::bank($banks['copper'], $numbers, 2, false, 'copper', 'RJ45');
+            }
+            $blocks[] = self::bank($banks['sfp'], $panel['sfp'], 2, true, 'sfp', 'SFP+');
+            // Older snapshots can omit the pair entirely. Never invent a missing interface.
+            if ($banks['stack']) {
+                if (array_diff($panel['stack'], array_keys($banks['stack'])))
+                    return null;
+                $blocks[] = self::bank($banks['stack'], $panel['stack'], 2, true, 'sfp', 'STACK');
+            }
+            if ($banks['management'])
+                $blocks[] = self::bank($banks['management'], [1], 1, true, 'copper', 'MGMT', ['M']);
+            return ['model' => $model, 'compact' => true, 'blocks' => $blocks];
+        }
+        if ($model === HuaweiModel::S5735I_S8U4XN_V2)
         {
             $banks = ['GE' => [], '10GE' => []];
             foreach ($tiles as $tile)
@@ -130,7 +163,7 @@ class SwitchFrontPanel
         {
             $tile = $ports[$number];
             $tile['panel_number'] = $printed[$i] ?? $number;
-            $tile['connector'] = $media === 'sfp' ? $label : 'RJ45';
+            $tile['connector'] = $media === 'sfp' ? ($label === 'STACK' ? 'SFP+' : $label) : 'RJ45';
             if ($panelY !== null) {
                 $tile['panel_y'] = $panelY[$i]; // Half-pitches for compact displays.
                 $tile['panel_x'] = $panelX[$i] ?? 3 * $panelY[$i]; // Sixth-pitches align SFP+ 1–4 evenly over GE3–GE8.

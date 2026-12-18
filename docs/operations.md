@@ -44,6 +44,20 @@ New provisioning scripts, USB prep and the installed first-boot check send a run
 
 Scripts already running when the server is upgraded can finish using the old protocol. This compatibility ends when that module next starts or resumes. The stand-only network restriction still applies; the identifier prevents stale reports and does not authenticate the hardware.
 
+### Progress and time to Done
+
+The dashboard, HDMI, FPMS and HyperPixel show progress for the whole run. The clock starts when the station issues the
+provisioning script. Re-provision can spend additional time waiting for network boot before that. The estimate includes
+only the scheduled stages, including verification and the first OS report when enabled. USB boot skips the OS check.
+
+Hover over the percentage or ETA, focus it with the keyboard or tap it to see each stage. A check mark shows elapsed
+time. The highlighted row shows the current step, its own byte percentage during writing or verification, and its
+estimated time left. The other estimates cover the upcoming stages. The batch estimate follows the slowest reporting module.
+
+The station uses the previous successful run of the same module, project, storage target and image when available,
+with defaults for missing stages. Stage weights stay fixed while live transfer speeds update the ETA. An overdue OS
+report leaves the run at 99% without a countdown. Only Done reaches 100%.
+
 ## The order of the lists
 
 The table of the **Dashboard** and the list on the **CMs** page put what runs now first, then the modules by the date and time they
@@ -195,7 +209,8 @@ flowchart LR
 1. On the **current primary** station, select the active project and image. A secondary offers **Open current primary**, using the primary web address explicitly saved under **Settings → Network**. The destination asks for its normal login and repeats every check; no credentials or checked-operation tickets are transferred. This is the server serving the next boot, independent of where the board was flashed before. Roles, boot services and the global project are never changed automatically.
 2. Choose **Check access**. The resolver accepts a unique current DHCP lease, or verifies a manually entered address against a fresh matching neighbor on the current stand interface. An LLDP address is only a hint. Local stations, reserved infrastructure, switches, uplinks and ambiguous shared ports are excluded. Rendering the page never tries sensor passwords.
 3. Access tries the restricted provisioner key, enabled saved accounts from **Settings → Provisioning → Re-provision (sensor accounts)**, then a manual sensor login/password. A first-time board does not need our agent installed: an authorized account runs a read-only inspector. An expired password can be changed explicitly before continuing. Check/Back/Cancel never erase the disk or register a module.
-4. Review the actual model, serial, Ethernet MAC, root disk, capacity, CID, network-boot readiness and the **next project/image**. For a first-time board, the wizard says **Identity read from device**. Previously registered boards must still match their recorded serial and disk. Extended inspection refuses an explicitly unusable BOOT_ORDER; unavailable boot data on an existing record retains the previous path with a warning. A serial already associated with another MAC is a conflict, not a new registration.
+4. Review the actual model, serial, Ethernet MAC, root disk, capacity, CID, network-boot readiness and the **next project/image**. For a first-time board, the wizard says **Identity read from device**. Previously registered boards must still match their recorded serial and disk. A serial already associated with another MAC blocks the operation.
+   If **Network boot could not be confirmed** appears, the safest option is to cancel and prepare the board first. Erasing the first MiB prevents the installed OS from starting. Re-provision leaves the EEPROM unchanged. To proceed anyway, tick the recovery checkbox only if you can physically recover this board. Consent applies to this check only and expires with it. A new check clears the checkbox.
 5. Choose **Wipe and re-provision** and confirm. The server rechecks identity, address/interface, service role and project before sending one erase command. The agent erases exactly the **first MiB** and requests reboot; this is not a full secure erase. A new local module/history row appears only after the utility OS actually starts a run.
 6. Wait for network boot and follow the normal dashboard. If SSH disconnects without acknowledgement, the outcome is **unknown** and the command is never retried automatically. Wait for boot, or check access afresh after at least 30 seconds if the installed system is still running.
 
@@ -203,7 +218,7 @@ flowchart LR
 | --- | --- |
 | Ready | Review the current disk and project, then confirm explicitly. |
 | Account required | Enter an authorized sensor account with sudo access. |
-| Network boot unavailable or unknown | Use [USB prep](usb-provisioning.md#set-a-board-to-boot-from-the-network-usb-prep), then check again. No EEPROM changes are made by this wizard. |
+| Network boot could not be confirmed | The dialog shows the reported `BOOT_ORDER` or explains that it could not be read. If a CM4 fails to return after reboot, use [USB Prep](usb-prep.md). An already registered module with a matching disk and unreadable boot order retains its previous warning-only path. |
 | Unsupported, protected or busy | Resolve the reported cause. A cmprovision station uses the separate [station reimage procedure](station-project-setup.md), including its backup and restore steps. |
 
 The check lasts **two minutes** and belongs to the operator's session; an expired confirmation offers **Check access again**. Passwords remain transient and encrypted in the server cache and are cleared on cancellation/dispatch. The operation pins the SSH host key. A fresh connection relies on the isolated stand and its IP/MAC evidence, rather than cryptographic authentication of a previously unknown board.
@@ -426,6 +441,10 @@ network; merely choosing VLAN 15 does not create a DHCP server or make that netw
 working Wi-Fi or other independent management path until the tagged connection has been verified.
 
 ## Switches and PoE restart
+
+When moving the station between sites, use **Settings → Network → Ethernet switches → Disable** on each switch left behind. The station keeps its address, credentials and port assignments. It stops SNMP polling and scheduled SSH inventory for that entry. **Ports** shows a muted **Disabled** row and excludes the switch from totals, offline warnings and PoE operations. The switch and its ports keep their current power state.
+
+Finish any pending PoE restart or restore power to a port left off before disabling a switch. Use **Enable** to resume polling with a fresh reading. If every switch is disabled, new boards use their jumpers for identification.
 
 Settings → Network → Ethernet switches lists the switches of the stand; **Add switch** takes a switch's address and SNMP read access (a community for v2c, a user for v3). With them a module gets its switch and port as its board, `sw01 Gi0/3` (the switch's sysName before the first dot, then the port's description or name), and the Ports page shows each switch's front panel port by port. A port that leads to another switch of the list is a link, never a module's port: it shows that switch's own MAC (its base MAC, the MAC of its VLAN interface, or the MAC of its address in the provisioner's ARP cache). The same switch cannot be added twice under two addresses. Two switches with the same sysName give boards that look the same: Settings and the Ports page warn about it, rename one on the switch.
 

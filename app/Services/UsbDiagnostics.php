@@ -81,7 +81,8 @@ class UsbDiagnostics
                     foreach (ModuleDiagnostics::summary($report)['issues'] as $issue)
                         \App\Models\Cmlog::create(['cm' => $cm->mac, 'board' => $cm->provisioning_board, 'loglevel' => $issue['severity'] === 'error' ? 'error' : 'warning',
                             'msg' => 'Module diagnostics: '.$issue['title'].'. '.$issue['advice'].' (received via USB)']);
-                Cm::whereKey($cm->id)->where('diagnostics_token', $m['token'])->update(['storage_diagnostics' => $report, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
+                $snapshot = \App\Support\EmmcHealth::retain($report, $cm->storage_diagnostics);
+                Cm::whereKey($cm->id)->where('diagnostics_token', $m['token'])->update(['storage_diagnostics' => $snapshot, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
             }
             // Bound history independently of provisioning records; no commands or credentials are retained.
             UsbDiagnosticReport::where('received_at', '<', now()->subDays(14))->delete();
