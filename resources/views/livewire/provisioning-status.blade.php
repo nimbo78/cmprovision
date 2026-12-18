@@ -49,7 +49,16 @@
         @if ($modules->isEmpty())
             <div class="px-4 py-3 text-fg-muted">No modules are being provisioned.</div>
         @else
-            <table class="cmp-table">
+            {{-- Keep the progress track in place when the phase, counters or actions change. --}}
+            <table class="cmp-table cmp-provisioning">
+                <colgroup>
+                    <col class="w-[18%]">
+                    <col class="w-[17em]">
+                    <col class="w-[14%]">
+                    <col>
+                    <col class="w-[12em]">
+                    <col class="w-[8em]">
+                </colgroup>
                 <thead>
                     <tr>
                         <x-sort-th column="board" :sort="$sortKey" :dir="$sortDir">Board</x-sort-th>
@@ -62,31 +71,40 @@
                 </thead>
                 <tbody>
                 @foreach ($modules as $m)
-                    @php($percent = $m->progressPercent())
+                    @php($run = $m->runProgress())
+                    @php($percent = $run->percent)
                     @php($silent = $m->silentFor())
                     @php($slow = $summary?->slow[$m->id] ?? null)
                     @php($speed = $m->bytesPerSecond())
-                    @php($left = $m->secondsLeft())
-                    @php($step = $m->phase === 'failed' && $m->phase_detail ? 'Failed: '.$m->phase_detail : $m->phaseLabel())
+                    @php($left = $run->eta)
+                    @php($failure = $m->phase === 'failed' ? \App\Support\ModuleDiagnostics::failureDetail($m) : null)
+                    @php($step = $failure ? 'Failed: '.$failure : $m->phaseLabel())
                     <tr wire:key="cm-{{ $m->id }}" class="{{ $m->phase === 'failed' ? 'bg-neg-bg' : '' }}">
-                        <td class="text-fg-muted whitespace-nowrap">@if ($m->board_pending_since)<span title="looking up the switch port">…</span>@else{{ $m->provisioning_board }}@endif</td>
+                        <td class="text-fg-muted">@if ($m->board_pending_since)<span title="looking up the switch port">…</span>@else{{ $m->provisioning_board }}@endif</td>
                         <td class="mono">
-                            <a href="{{ route('cm', $m->mac) }}" class="text-link hover:underline">{{ $m->mac ?: $m->serial }}</a>
-                            @if (trim((string) $m->hostname) !== '')<div class="text-fg-muted">{{ $m->hostname }}</div>@endif
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ route('cm', $m->mac) }}" class="text-link hover:underline whitespace-normal">{{ $m->displayName() }}</a>
+                                @include('livewire.partials.emmc-health', ['hw' => \App\Support\ModuleHardware::forModule($m)])
+                            </div>
+                            @if (trim((string) $m->hostname) !== '')<div class="text-fg-muted">{{ $m->mac ?: $m->serial }}</div>@endif
                         </td>
-                        {{-- The step takes the width the other columns leave: a long reason wraps to two lines, all of it in the tooltip and on the module card --}}
+                        {{-- Long reasons wrap to two lines, with the full text in the tooltip and on the module card. --}}
                         <td>
                             <div class="line-clamp-2" title="{{ $step }}">
                                 @if ($m->phase === 'done')
                                     {{-- a board that only had its bootloader set over USB (USB prep) is ready to move to the PoE switch, not provisioned --}}
                                     <span class="text-pos font-semibold">{{ $m->usb_prep_at ? 'Ready (USB prep)' : 'Done' }}</span>
                                 @elseif ($m->phase === 'failed')
-                                    <span class="text-neg font-semibold">Failed</span>@if ($m->phase_detail)<span class="text-neg">: {{ $m->phase_detail }}</span>@endif
+                                    <span class="text-neg font-semibold">Failed</span>@if ($failure)<span class="text-neg">: {{ $failure }}</span>@endif
+                                @elseif ($m->phase === 'verify' && !$silent)
+                                    <span class="text-verify font-semibold">{{ $m->phaseLabel() }}</span>
                                 @else
                                     {{ $m->phaseLabel() }}
                                 @endif
                                 @if ($silent)
                                     <span class="cmp-chip cmp-chip-stale ml-1">No report for {{ intdiv($silent, 60) }} min</span>
+                                @elseif ($m->slowWrite())
+                                    @include('livewire.partials.slow-write')
                                 @elseif ($slow !== null)
                                     {{-- well past what the finished modules of the batch took as a rule --}}
                                     <span class="cmp-chip cmp-chip-stale ml-1" title="The finished modules of this batch took {{ $fmt::duration($summary->typicalSeconds) }} as a rule">Slow +{{ $fmt::duration($slow) }}</span>
@@ -95,19 +113,33 @@
                         </td>
                         <td>
                             @if ($percent !== null)
-                                <div class="flex items-center gap-2">
-                                    <div class="cmp-bar"><span class="{{ $m->phase === 'failed' ? 'bg-neg-bar' : ($m->phase === 'done' ? 'bg-pos-bar' : ($silent ? 'bg-warn-bar' : 'bg-info-bar')) }}" style="width: {{ $percent }}%"></span></div>
-                                    <span class="tabular-nums whitespace-nowrap">{{ $percent }}%
-                                        @if ($m->progress_total) <span class="text-fg-muted">· {{ $fmt::bytes($m->progress_bytes ?? 0) }} of {{ $fmt::bytes($m->progress_total) }}</span> @endif
-                                        @if ($speed && $m->isStreaming() && !$silent) <span class="text-fg-muted">· {{ $fmt::speed($speed) }}</span> @endif
-                                        @if ($left !== null && $m->isStreaming() && !$silent) <span class="text-fg-muted">· {{ $fmt::duration($left) }} left</span> @endif
-                                    </span>
+                                <div class="flex flex-wrap items-center gap-x-2 tabular-nums">
+                                    @php($bar = match ($m->phase) {
+                                        'failed' => 'bg-neg-bar', 'done' => 'bg-pos-bar',
+                                        default => $silent ? 'bg-warn-bar' : ($m->phase === 'verify' ? 'bg-verify-bar' : 'bg-info-bar'),
+                                    })
+                                    @if ($m->isActive() && $run->stages)
+                                        @include('livewire.partials.run-progress', ['module' => $m, 'track' => $bar])
+                                    @else
+                                        <div class="flex items-center gap-2">
+                                            <div class="cmp-bar"><span class="{{ $bar }}" style="width: {{ $percent }}%"></span></div>
+                                            <span>{{ $percent }}%</span>
+                                        </div>
+                                        @if ($m->progress_total && $m->phase === 'done')
+                                            <span class="text-fg-muted">{{ $fmt::bytes($m->progress_total) }}</span>
+                                        @elseif ($m->progress_total && $m->progress_bytes !== null)
+                                            <span class="text-fg-muted whitespace-nowrap">{{ $fmt::bytes($m->progress_bytes) }} of {{ $fmt::bytes($m->progress_total) }}</span>
+                                        @endif
+                                    @endif
+                                    @if ($speed && $m->isStreaming() && !$silent)
+                                        <span class="text-fg-muted whitespace-nowrap">{{ $fmt::speed($speed) }}@if (!$run->stages && $left !== null) · {{ $fmt::duration($left) }} left in step @endif</span>
+                                    @endif
                                 </div>
                             @elseif ($m->isStreaming() && $m->progress_bytes)
                                 <span class="text-fg-muted">{{ $fmt::bytes($m->progress_bytes) }} @if ($speed) · {{ $fmt::speed($speed) }} @endif</span>
                             @endif
                         </td>
-                        <td class="whitespace-nowrap tabular-nums">
+                        <td class="tabular-nums">
                             @if ($m->provisioning_started_at)
                                 @if ($m->phase === 'done' && $m->provisioning_complete_at)
                                     took {{ $fmt::duration($m->provisioning_complete_at->getTimestamp() - $m->provisioning_started_at->getTimestamp()) }} <span class="text-fg-faint">at {{ $fmt::clock($m->provisioning_complete_at) }}</span>
@@ -118,21 +150,23 @@
                                 @endif
                             @endif
                         </td>
-                        <td class="text-right whitespace-nowrap">
-                            @if ($canRestart($m) && ($m->phase === 'failed' || $silent))
-                                <button type="button" wire:click="restart({{ $m->id }})" wire:confirm="{{ \App\Services\Switch\PoeRestart::confirm($m, $m->provisioning_board, $activeProject) }}" wire:loading.attr="disabled" wire:target="restart({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small mr-1">
-                                    <span wire:loading.remove wire:target="restart({{ $m->id }})">Restart</span>
-                                    <span wire:loading wire:target="restart({{ $m->id }})">Restarting…</span>
-                                </button>
-                            @endif
-                            @if ($m->canIdentify())
-                                @if ($m->isIdentifying())
-                                    <span class="text-xs font-semibold text-info mr-1">blinking</span>
-                                    <button type="button" wire:click="stopIdentify({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Stop</button>
-                                @else
-                                    <button type="button" wire:click="identify({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Identify</button>
+                        <td class="text-right">
+                            <div class="flex flex-wrap items-center justify-end gap-1">
+                                @if ($canRestart($m) && ($m->phase === 'failed' || $silent))
+                                    <button type="button" wire:click="restart({{ $m->id }})" wire:confirm="{{ \App\Services\Switch\PoeRestart::confirm($m, $m->provisioning_board, $activeProject) }}" wire:loading.attr="disabled" wire:target="restart({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">
+                                        <span wire:loading.remove wire:target="restart({{ $m->id }})">Restart</span>
+                                        <span wire:loading wire:target="restart({{ $m->id }})">Restarting…</span>
+                                    </button>
                                 @endif
-                            @endif
+                                @if ($m->canIdentify())
+                                    @if ($m->isIdentifying())
+                                        <span class="text-xs font-semibold text-info">blinking</span>
+                                        <button type="button" wire:click="stopIdentify({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Stop</button>
+                                    @else
+                                        <button type="button" wire:click="identify({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Identify</button>
+                                    @endif
+                                @endif
+                            </div>
                         </td>
                     </tr>
                 @endforeach

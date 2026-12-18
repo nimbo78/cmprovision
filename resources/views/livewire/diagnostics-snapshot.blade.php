@@ -27,7 +27,11 @@
                     <tr><th colspan="2" class="text-left">Hardware identity</th></tr>
                     @php($hardwareFacts = \App\Support\ModuleHardware::fromFacts($facts))
                     @foreach (['model' => 'Model', 'revision' => 'PCB revision', 'ram' => 'RAM', 'emmc' => 'eMMC', 'wifi' => 'Built-in Wi-Fi', 'sku' => 'Inferred SKU'] as $key => $label)
-                        <tr><td class="text-fg-muted">{{ $label }}</td><td class="break-words">{{ $hardwareFacts[$key] }}</td></tr>
+                        <tr><td class="text-fg-muted">{{ $label }}</td><td class="break-words"><div class="flex flex-wrap items-center gap-x-1.5">{{ $hardwareFacts[$key] }}
+                            @if ($key === 'emmc')
+                                @include('livewire.partials.emmc-health', ['hw' => $hardwareFacts])
+                            @endif
+                        </div></td></tr>
                     @endforeach
                     @foreach ([
                         'Storage' => ['target' => 'Storage path', 'block' => 'Block device', 'controller' => 'MMC controller', 'host' => 'MMC host',

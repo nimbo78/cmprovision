@@ -10,10 +10,14 @@ class ModuleHardware
 {
     public static function forModule(Cm $cm): array
     {
-        $facts = $cm->storage_diagnostics['facts'] ?? [];
+        $report = $cm->storage_diagnostics;
+        $facts = $report['facts'] ?? [];
         $facts['model'] = ($facts['model'] ?? '') ?: $cm->model;
         $facts['ram_gib'] = $cm->memory_in_gb;
-        return self::fromFacts($facts);
+        $hardware = self::fromFacts($facts);
+        if (isset($report['prior_emmc']))
+            $hardware = ['wear_saved' => true] + $report['prior_emmc'] + $hardware;
+        return $hardware;
     }
 
     public static function fromFacts(array $facts): array
@@ -69,9 +73,14 @@ class ModuleHardware
         if ($cm4 && !$conflict && $wifi !== null && in_array($ram, [1, 2, 4, 8], true)
             && ($fitted === false || ($fitted === true && $nominal !== null)))
             $sku = sprintf('CM4%d%02d%03d (inferred)', $wifi ? 1 : 0, $ram, $fitted ? $nominal : 0);
+        $health = $fitted === false ? [] : EmmcHealth::inventory($facts);
+        if (!$health && $fitted === true && ($facts['block'] ?? '') === 'missing'
+            && ($facts['emmc'] ?? '') === 'not_detected' && ($facts['target'] ?? '') === '/dev/mmcblk0')
+            $health = ['reserve' => null, 'wear_level' => 'unknown', 'wear_warning' => false];
         return ['model' => $model ?: 'Unknown', 'revision' => $revision ?? 'Unknown',
             'ram' => $ram !== null ? $ram.' GiB' : 'Unknown', 'emmc' => $emmc,
-            'wifi' => $wifi === null ? 'Unknown' : ($wifi ? 'Built-in' : 'Not fitted'), 'sku' => $sku ?? 'Unknown'];
+            'wifi' => $wifi === null ? 'Unknown' : ($wifi ? 'Built-in' : 'Not fitted'), 'sku' => $sku ?? 'Unknown']
+            + $health;
     }
 
     private static function word($value): ?int

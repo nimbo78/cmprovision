@@ -42,6 +42,37 @@ class ProvisioningStatusTest extends TestCase
         return $cm;
     }
 
+    public function test_verify_uses_its_own_progress_colour_until_reports_stop(): void
+    {
+        $cm = $this->module('1000000000000a12', [
+            'phase' => 'verify', 'phase_started_at' => now(), 'progress_updated_at' => now(),
+            'progress_bytes' => 42, 'progress_total' => 100,
+        ]);
+        Livewire::test(ProvisioningStatus::class)->assertSee('Verifying')->assertSeeHtml('bg-verify-bar')
+            ->assertSeeHtml('text-verify')->assertSee('42%');
+        $cm->update(['progress_updated_at' => now()->subMinutes(4)]);
+        Livewire::test(ProvisioningStatus::class)->assertSeeHtml('bg-warn-bar')->assertDontSeeHtml('bg-verify-bar');
+    }
+
+    public function test_dashboard_and_both_displays_agree_on_total_eta_with_a_separate_phase_percentage(): void
+    {
+        $this->freezeTime();
+        $cm = $this->module('1000000000000a31', [
+            'phase' => 'write', 'phase_started_at' => now()->subSeconds(50), 'progress_updated_at' => now(),
+            'progress_bytes' => 250 * 1048576, 'progress_total' => 1000 * 1048576,
+            'progress_plan' => ['write' => 200, 'verify' => 100, 'postinstall' => 5, 'firstboot' => 95],
+        ]);
+        Livewire::test(ProvisioningStatus::class)->assertSeeHtml('data-percent="12" data-eta="350"')
+            ->assertSee('ETA 5:50')->assertSee('Writing image · 25%')->assertSee('~2:30 left')
+            ->assertSee('Verifying')->assertSee('Checking the OS');
+        $this->mock(\App\Services\Fpms::class)->shouldReceive('settings')->andReturn(\App\Services\Fpms::DEFAULTS);
+        $row = app(\App\Support\WallboardSnapshot::class)->current()['modules'][0];
+        $this->assertSame([12, 350], [$row['percent'], $row['eta']]);
+        $cm->update(['progress_updated_at' => now()->subSeconds(90)]);
+        $this->assertNull($cm->runProgress()->eta);
+        Livewire::test(ProvisioningStatus::class)->assertSee('Awaiting report')->assertDontSee('ETA 5:50');
+    }
+
     public function test_writing_module_shows_percent_speed_and_remaining_time()
     {
         $mib = 1024 * 1024;
@@ -57,8 +88,19 @@ class ProvisioningStatusTest extends TestCase
             ->assertSee('Writing image')
             ->assertSee('25%')
             ->assertSee('250 MB of 1000 MB')
-            ->assertSee('5.0 MB/s')
+            ->assertSee('5.0 MiB/s')
             ->assertSee('2:30 left');
+    }
+
+    public function test_done_shows_the_image_size_once_after_the_stream_counter_is_cleared(): void
+    {
+        $this->module('1000000000000a13', [
+            'phase' => 'done', 'phase_started_at' => now(), 'provisioning_complete_at' => now(),
+            'progress_total' => 1536 * 1048576, 'progress_bytes' => null,
+        ]);
+
+        Livewire::test(ProvisioningStatus::class)->assertSee('100%')
+            ->assertSee('1.5 GB')->assertDontSee(' of 1.5 GB');
     }
 
     public function test_a_module_that_stopped_reporting_is_flagged()
@@ -71,7 +113,7 @@ class ProvisioningStatusTest extends TestCase
         Livewire::test(ProvisioningStatus::class)
             ->assertSee('No report for 3 min')
             ->assertDontSee(' left ')          // no speed or remaining time from stale numbers
-            ->assertDontSee('MB/s');
+            ->assertDontSee('MiB/s');
     }
 
     public function test_a_failed_module_shows_how_long_it_ran()

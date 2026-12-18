@@ -10,6 +10,7 @@ use App\Models\Image;
 use App\Models\Project;
 use App\Models\Script;
 use App\Models\Setting;
+use App\Services\UsbDiagnostics;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -134,10 +135,20 @@ class ImageResumeStartTest extends TestCase
         $this->cm()->update(['eeprom_before' => 'BUILD_TIMESTAMP=1700000000', 'pre_script_output' => 'flashed']);
         $steps = count($this->cm()->timeline);
         $oldReportToken = $this->cm()->report_token;
+        $oldDiagnostics = $this->cm()->diagnostics_token;
+        $this->cm()->update(['diagnostics_requested_at' => now()]);
 
         $script = $this->get(self::START)->assertOk()->getContent();
 
         $cm = $this->cm();
+        $this->assertNull($cm->diagnostics_requested_at);
+        $this->assertNotSame($oldDiagnostics, $cm->diagnostics_token);
+        $this->assertStringContainsString($cm->diagnostics_token, $script);
+        $this->post('/scriptexecute?serial='.self::SERIAL.'&diagnostics=1', ['diagnostics_token' => $oldDiagnostics])->assertForbidden();
+        $this->assertSame(['action' => 'ignored'], app(UsbDiagnostics::class)->accept(['status' => [
+            'serial' => self::SERIAL, 'descriptor_serial' => self::SERIAL, 'boot_id' => '11111111-2222-3333-4444-555555555555',
+            'event_id' => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'context' => 'startup', 'age' => 90, 'collected' => 0, 'token' => $oldDiagnostics,
+        ]]));
         $this->assertNotSame($oldReportToken, $cm->report_token, 'a resumed executor rejects delayed reports from the previous one');
         $this->withHeader('X-Cmprovision-Run', $oldReportToken)
             ->get('/scriptexecute?serial='.self::SERIAL.'&alldone=1')->assertStatus(409);

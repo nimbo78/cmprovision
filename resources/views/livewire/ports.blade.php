@@ -1,5 +1,7 @@
-<div wire:poll.5s
-     x-data="{ filter: [], toggle(s) { this.filter = this.filter.includes(s) ? this.filter.filter(x => x !== s) : this.filter.concat([s]) }, dim(states, never) { return this.filter.length > 0 && (never || !states.some(s => this.filter.includes(s))) } }">
+@push('modals')
+    <script src="{{ asset('js/ports.js') }}?v={{ @filemtime(public_path('js/ports.js')) }}"></script>
+@endpush
+<div wire:poll.5s x-data="portsMap" class="ports-page">
 @php($fmt = \App\Http\Livewire\ProvisioningStatus::class)
 @php($words = ['ok' => 'done', 'run' => 'running', 'fail' => 'failed', 'stale' => 'silent', 'unknown' => 'unknown', 'boot' => 'booting', 'foreign' => 'unrecognized', 'recognized' => 'our sensor', 'free' => 'free'])
 <div class="cmp-page">
@@ -10,9 +12,14 @@
 
 @if (!$configured)
     <div class="cmp-card px-4 py-3 text-fg">
+        @if ($disabled->isNotEmpty())
+        All switches are disabled. Resume polling under
+        <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>.
+        @else
         No switch is set up. Add one under
         <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>
         to see the stand by its ports.
+        @endif
     </div>
 @else
     @foreach ($duplicates as $name)
@@ -23,9 +30,13 @@
 
     @if ($hasLivePorts)
         @php($s = $map['summary'])
+        <div class="ports-heading">
+            <h2>Ports</h2>
+            <span>{{ $s['answering'] }} of {{ $s['switches'] }} switches online</span>
+        </div>
         @php($verdictColor = ['running' => 'bg-info-bg text-info', 'failed' => 'bg-neg-bg text-neg', 'done' => 'bg-pos-bg text-pos', 'empty' => 'bg-head text-fg', 'incomplete' => 'bg-warn-bg text-warn'][$s['verdict']])
-        <section class="cmp-card px-4 py-3 grid gap-3 md:grid-cols-[1fr_auto] items-center" aria-label="The stand now">
-            <div class="font-bold md:col-span-2">
+        <section class="cmp-card px-4 py-3 grid gap-3 items-center ports-summary" aria-label="The stand now">
+            <div class="font-bold">
                 {{ $s['modules'] }} {{ $s['counts']['recognized'] ? 'local ' : '' }}{{ $s['modules'] === 1 ? 'module' : 'modules' }} {{ $s['verdict'] === 'incomplete' ? 'on reporting switches' : 'on the stand' }}
                 <span class="text-fg-muted font-semibold">· {{ $s['counts']['free'] }} of {{ $s['ports'] }} ports free</span>
             </div>
@@ -43,26 +54,55 @@
             </div>
             {{-- one-line php directives only: Blade would read a php block here, or even its closing word in a comment, as running from the first one-line directive above --}}
             @php($unknown = $s['counts']['unknown'] ? ', '.$s['counts']['unknown'].' without data' : '')
-            @php($verdict = ['running' => $s['busy'].' still in progress, '.$s['counts']['fail'].' failed: keep the batch on the stand', 'failed' => 'All finished, '.$s['counts']['fail'].' failed'.$unknown.': restart or replace them', 'done' => 'All done: the batch can be replaced', 'empty' => $s['counts']['recognized'] ? 'No local modules on the stand' : 'No modules on the stand', 'incomplete' => $s['answering'].' of '.$s['switches'].' switches reporting. Batch status is incomplete.'][$s['verdict']])
-            <div class="text-sm font-bold rounded px-3 py-2 {{ $verdictColor }}">
+            @php($failures = $s['counts']['fail'] + $unmappedFailed)
+            @php($verdict = ['running' => $s['busy'].' still in progress, '.$failures.' failed: keep the batch on the stand', 'failed' => 'All finished, '.$failures.' failed'.$unknown.($unmappedFailed ? '.' : ': restart or replace them'), 'done' => 'All done: the batch can be replaced', 'empty' => $s['counts']['recognized'] ? 'No local modules on the stand' : 'No modules on the stand', 'incomplete' => $s['answering'].' of '.$s['switches'].' switches reporting. Batch status is incomplete.'][$s['verdict']])
+            <div class="ports-verdict text-sm font-bold rounded px-3 py-2 {{ $verdictColor }}">
                 {{ $verdict }}
+                @if ($unmappedFailed)
+                    <span>OS check failed on {{ $unmappedFailed }} {{ $unmappedFailed === 1 ? 'module' : 'modules' }} without a known port. Check the log.</span>
+                @endif
+                @if ($pending)
+                    <span>· Waiting for OS check on {{ $pending }} {{ $pending === 1 ? 'module' : 'modules' }} without a known port</span>
+                @endif
             </div>
             @if ($writable && $failed)
                 <button type="button" wire:click="restartFailed" wire:confirm="{{ \App\Services\Switch\PoeRestart::confirmFailed($failed) }}" wire:loading.attr="disabled"
-                        class="cmp-btn cmp-btn-danger cmp-btn-small justify-self-start md:col-span-2">
+                        class="cmp-btn cmp-btn-danger cmp-btn-small justify-self-start">
                     <span wire:loading.remove wire:target="restartFailed">Restart failed ({{ $failed }})</span>
                     <span wire:loading wire:target="restartFailed">Restarting…</span>
                 </button>
+            @endif
+            @if ($cables)
+                <div class="ports-routes" role="group" aria-label="Switch links">
+                    <button type="button" wire:click="select(null)" aria-pressed="{{ $trace ? 'false' : 'true' }}">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                            <rect x="2" y="3" width="20" height="7" rx="1.5"/><rect x="2" y="14" width="20" height="7" rx="1.5"/>
+                            <path d="M6 6.5h.2M6 17.5h.2"/>
+                        </svg>
+                        All switches
+                    </button>
+                    @foreach ($cables as [$a, $b])
+                        <button type="button" wire:key="route-{{ $a['key'] }}-{{ $b['key'] }}" wire:click="select('{{ $a['key'] }}')"
+                                aria-label="Trace {{ $a['label'] }} to {{ $b['label'] }}" aria-pressed="{{ ($trace[0]['key'] ?? null) === $a['key'] ? 'true' : 'false' }}">
+                            @foreach ([$a, $b] as $end)
+                                @if (!$loop->first) @include('livewire.ports-link-icon') @endif
+                                <span>{{ \App\Support\PortLinks::tag($end['switch_id']) }} · {{ \App\Support\PortLinks::socket($end) }}</span>
+                            @endforeach
+                        </button>
+                    @endforeach
+                </div>
             @endif
         </section>
     @else
         <p class="cmp-card px-4 py-3 text-sm text-fg-muted" role="status">Live port counts and batch status are unavailable.</p>
     @endif
 
-        <div class="grid gap-4 {{ $hasLivePorts ? 'lg:grid-cols-[minmax(0,1fr)_20rem]' : '' }} items-start">
-            <div class="grid gap-4 min-w-0">
+        <div class="ports-stack" wire:key="layout-{{ $trace[0]['key'] ?? 'all' }}-{{ $trace[1]['key'] ?? '' }}">
             @foreach ($switches as $sw)
-            <section wire:key="switch-{{ $sw['id'] }}" @class(['cmp-card px-4 py-3 min-w-0', 'ports-switch-industrial' => $sw['industrial'] && !$sw['offline']]) aria-label="{{ $sw['name'] }}">
+            @php($inTrace = $trace && $loop->iteration <= 2)
+            @php($collapsed = $trace && !$inTrace && !$sw['offline'] && !$sw['placeholder'])
+            <section wire:key="switch-{{ $sw['id'] }}" @class(['cmp-card ports-switch min-w-0', 'ports-switch-industrial' => $sw['industrial'] && !$sw['offline'] && !$inTrace,
+                     'trace-top' => $inTrace && $loop->first, 'trace-bottom' => $inTrace && !$loop->first]) aria-label="{{ $sw['name'] }}">
                 @if ($sw['offline'] !== null)
                     <p class="flex items-baseline gap-1 text-sm" title="{{ $sw['offline'] }}">
                         <span class="ports-led" data-state="offline" aria-hidden="true"></span>
@@ -70,7 +110,7 @@
                         <span class="shrink-0 font-semibold text-warn">· Offline</span>
                     </p>
                 @else
-                @if ($sw['noMacTable'])
+                @if ($sw['noMacTable'] && !$collapsed)
                     <div class="bg-warn-bg border-l-4 border-warn-bar text-warn px-4 py-3 rounded mb-3" role="status">
                         The switch gave no MAC address table, so modules cannot be matched to its ports. Check the MAC table method under
                         <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="underline">Settings → Ethernet switches</a>.
@@ -78,19 +118,30 @@
                 @endif
                 <header class="ports-switch-info">
                     <div class="ports-switch-title">
+                        <span class="ports-tag">{{ \App\Support\PortLinks::tag($sw['id']) }}</span>
                         <span class="ports-indicator" role="img" tabindex="0" aria-label="{{ $sw['pollLabel'] }}">
                             <span class="ports-led" data-state="{{ $sw['poll'] }}" aria-hidden="true"></span>
                         </span>
                         <h3>{{ $sw['name'] }}</h3>
+                        @if ($collapsed)
+                            <button type="button" class="ports-reveal" wire:click="select(null)">Show all</button>
+                        @elseif ($sw['mac'] || array_intersect(['Software', 'Patch', 'CPU', 'RAM', 'Temp', 'PoE'], array_keys($sw['facts'])))
+                            <button type="button" class="ports-reveal" aria-label="Switch details for {{ $sw['name'] }}"
+                                    aria-controls="switch-details-{{ $sw['id'] }}" x-bind:aria-expanded="!!expanded[{{ $sw['id'] }}]"
+                                    x-on:click="expanded[{{ $sw['id'] }}] = !expanded[{{ $sw['id'] }}]">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            </button>
+                        @endif
                     </div>
                     @if ($sw['model'] || $sw['host'] !== $sw['name'] || $sw['serial'] || $sw['mac'])
                         <div class="ports-switch-meta">
                             @if ($sw['model'])<span>{{ $sw['model'] }}</span>@endif
                             @if ($sw['host'] !== $sw['name'])<span>{{ filter_var($sw['host'], FILTER_VALIDATE_IP) ? 'IP' : 'Host' }} {{ $sw['host'] }}</span>@endif
                             @if ($sw['serial'])<span>S/N {{ $sw['serial'] }}</span>@endif
-                            @if ($sw['mac'])<span>MAC {{ $sw['mac'] }}</span>@endif
                         </div>
                     @endif
+                    <div class="ports-extra" id="switch-details-{{ $sw['id'] }}" x-cloak x-show="expanded[{{ $sw['id'] }}]">
+                    @if ($sw['mac'])<span>MAC {{ $sw['mac'] }}</span>@endif
                     @foreach (['Switch software' => ['Software', 'Patch'], 'Switch telemetry' => ['CPU', 'RAM', 'Temp', 'PoE']] as $group => $labels)
                         @if (array_intersect($labels, array_keys($sw['facts'])))
                             <dl class="ports-switch-readings" aria-label="{{ $group }}">
@@ -102,8 +153,10 @@
                             </dl>
                         @endif
                     @endforeach
+                    </div>
                 </header>
-                <div class="overflow-x-auto pb-1">
+                @unless ($collapsed)
+                <div class="ports-face">
                     <div class="ports-chassis">
                         @if ($sw['power_inputs'])
                             <div class="ports-supplies" role="group" aria-label="Power inputs">
@@ -119,7 +172,7 @@
                             <p class="ports-empty">{{ $sw['placeholder'] }}</p>
                         @endif
                         @if (!$sw['industrial'] && !empty($sw['part']['blocks']))
-                            <div class="ports-layout-label">{{ $sw['part']['panel'] ? 'Front panel · view from the front' : 'Automatic port order' }}</div>
+                            <div @class([$sw['part']['panel'] ? 'sr-only' : 'ports-layout-label'])>{{ $sw['part']['panel'] ? 'Front panel · view from the front' : 'Automatic port order' }}</div>
                         @endif
                         @if ($sw['part']['panel'] ?? null)
                             @include('livewire.ports-panel')
@@ -153,23 +206,22 @@
                         @endif
                     </div>
                 </div>
+                @endunless
                 @endif
             </section>
-            @endforeach
-            @if ($hasLivePorts)
-                <p class="text-xs text-fg-muted">The last 4 characters of the MAC address and the result (✓, ✕, write %) per port; ⚡ the port powers its device; → a link to another switch of the stand; OURS: a verified sensor flashed by a station with the same key; the cmprovision mark: orange is this station, grey is another station; dashed: an SFP or SFP+ cage; a dashed corner: a combo port, RJ45 or SFP, filled when an SFP is in.</p>
+            @if ($inTrace && $loop->first)
+                @include('livewire.ports-trace')
             @endif
-            </div>
-
-            @if ($hasLivePorts)
-            <aside class="cmp-card px-4 py-3 text-sm" aria-live="polite">
-                @if ($tile)
+            @if ($tile && ($trace ? $loop->iteration === 2 : $tile['switch_id'] === $sw['id']))
+            <aside class="cmp-card px-4 py-3 text-sm ports-inspector" aria-live="polite" wire:key="inspector-{{ $tile['key'] }}">
+                    <button type="button" wire:click="select(null)" class="ports-reveal float-right" aria-label="Close port details">✕</button>
                     <h3 class="ports-serial font-bold text-base">{{ $tile['label'] }}</h3>
                     <div class="text-fg-muted mb-3">{{ $tile['alias'] !== '' ? $tile['alias'] : 'no description' }}</div>
                     <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mb-3">
                         <dt class="text-fg-muted">Link</dt>
                         <dd>
-                            @if (!$tile['up']) down
+                            @if ($tile['link_up'] === null) unknown
+                            @elseif (!$tile['up']) down
                             @elseif ($tile['speed']) {{ $tile['speed'] >= 1000 ? ($tile['speed'] / 1000).' Gbit/s' : $tile['speed'].' Mbit/s' }}
                             @else up
                             @endif
@@ -178,11 +230,11 @@
                             {{-- what the cage holds, when the switch tells it --}}
                             @php($connector = $tile['combo'] ? ['combo: RJ45 or SFP', ', SFP in', ', no SFP'] : [($tile['connector'] ?? 'SFP').' cage', ', module in', ', empty'])
                             <dt class="text-fg-muted">Connector</dt>
-                            <dd>{{ $connector[0] }}{{ $tile['transceiver'] === null ? '' : $connector[$tile['transceiver'] ? 1 : 2] }}</dd>
+                            <dd>{{ $connector[0] }}{{ $tile['stack'] ? ' · STACK' : '' }}{{ $tile['transceiver'] === null ? '' : $connector[$tile['transceiver'] ? 1 : 2] }}</dd>
                         @endif
                         <dt class="text-fg-muted">PoE</dt>
                         <dd>
-                            @if (!$tile['poe']) none
+                            @if (!$tile['poe']) {{ $tile['sfp'] || !empty($tile['management']) ? 'none' : 'no reading' }}
                             @elseif ($tile['poe']['state'] === 'delivering') delivering{{ $tile['poe']['watts'] !== null ? ' '.number_format($tile['poe']['watts'], 1).' W' : '' }}{{ $tile['poe']['class'] !== null ? ', class '.$tile['poe']['class'] : '' }}
                             @elseif ($tile['poe']['state'] === 'searching') looking for a device
                             @elseif ($tile['poe']['state'] === 'fault') fault
@@ -199,10 +251,18 @@
                                 <a href="{{ route('cm', $cm->mac) }}" class="ports-serial font-bold text-link hover:underline">{{ $cm->mac ?: $cm->serial }}</a>
                                 @if (trim((string) $cm->hostname) !== '')<span class="text-fg-muted">{{ $cm->hostname }}</span>@endif
                             </dd>
+                            @php($storage = \App\Support\ModuleHardware::forModule($cm))
+                            @if (array_key_exists('reserve', $storage))
+                                <dt class="self-center text-fg-muted">Storage</dt>
+                                <dd>@include('livewire.partials.emmc-health', ['hw' => $storage])</dd>
+                            @endif
                             <dt class="text-fg-muted">Step</dt>
-                            <dd>
+                            <dd @class(['text-verify font-semibold' => $cm->phase === 'verify' && !$cm->silentFor()])>
                                 @if ($cm->phase)
-                                    {{ $cm->phaseLabel() }}@if ($cm->isActive() && $cm->progressPercent() !== null) · {{ $cm->progressPercent() }}% @endif
+                                    {{ $cm->phaseLabel() }}
+                                    @if ($cm->isActive())
+                                        @include('livewire.partials.run-progress', ['module' => $cm, 'run' => $cm->runProgress()])
+                                    @endif
                                 @elseif ($cm->provisioning_complete_at)
                                     Finished; no details from before 1.6.6
                                 @else
@@ -211,7 +271,11 @@
                             </dd>
                             @if ($cm->isStreaming() && $cm->bytesPerSecond())
                                 <dt class="text-fg-muted">Speed</dt>
-                                <dd>{{ $fmt::speed($cm->bytesPerSecond()) }}@if ($cm->secondsLeft() !== null), {{ $fmt::duration($cm->secondsLeft()) }} left @endif</dd>
+                                <dd>{{ $fmt::speed($cm->bytesPerSecond()) }}
+                                    @if ($cm->slowWrite())
+                                        @include('livewire.partials.slow-write')
+                                    @endif
+                                </dd>
                             @endif
                             @if ($cm->phase === 'done' && $cm->provisioning_started_at && $cm->provisioning_complete_at)
                                 <dt class="text-fg-muted">Result</dt>
@@ -339,12 +403,34 @@
                             @foreach ($vendors as $mac => $vendor)<span class="ports-serial break-all">{{ $mac }}</span> {{ $vendor }}{{ $loop->last ? '' : '; ' }}@endforeach
                         </p>
                     @endif
-                @else
-                    <p class="text-fg-muted">Click a port for its details.</p>
-                @endif
             </aside>
+            @endif
+            @endforeach
+            @if ($hasLivePorts)
+                <div class="ports-legend">
+                    <span>@include('livewire.ports-link-icon') Switch link</span>
+                    <span>⚡ PoE</span><span>Dashed outline · SFP / SFP+</span>
+                    <span>Orange cm · this station</span><span>Grey cm · another station</span>
+                    <details><summary>Port labels</summary>
+                        A module shows the last four characters of its MAC and the result or progress.
+                        OURS marks a verified sensor flashed with the same key. Look for a dashed corner: a combo port, RJ45 or SFP, filled when an SFP is in.
+                        An arrow alone points towards a switch whose remote port is unconfirmed.
+                    </details>
+                </div>
             @endif
         </div>
 @endif
+@if ($disabled->isNotEmpty())
+    <ul class="cmp-card ports-disabled" aria-label="Disabled switches">
+        @foreach ($disabled as $switch)
+            <li wire:key="disabled-{{ $switch->id }}">
+                <span class="font-mono text-xs">{{ \App\Support\PortLinks::tag($switch->id) }}</span>
+                <span class="min-w-0"><strong>{{ $switch->hostname() }}</strong>@if ($switch->hostname() !== $switch->host) · {{ $switch->host }}@endif</span>
+                <a class="switch-disabled" href="{{ route('settings', ['tab' => 'network']) }}#switches" aria-label="{{ $switch->hostname() }} disabled. Manage switches">Disabled</a>
+            </li>
+        @endforeach
+    </ul>
+@endif
 </div>
+<div x-ref="peerTip" class="ports-peer-tip" role="tooltip" wire:ignore hidden></div>
 </div>

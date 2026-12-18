@@ -23,7 +23,7 @@ Artisan::command('switches:queue-ssh-inventory', function (\App\Services\DeviceV
     if (!($status['ok'] ?? false)) return 1;
     if (($status['state'] ?? '') !== 'unlocked' || !$status['targets']) return 0;
     $ids = array_column($status['targets'], 'id');
-    $switches = \App\Models\EthernetSwitch::whereKey($ids)->pluck('host', 'id')->all();
+    $switches = \App\Models\EthernetSwitch::enabled()->whereKey($ids)->pluck('host', 'id')->all();
     return $vault->request(['op' => 'registered', 'switches' => (object) $switches])['ok'] ? 0 : 1;
 })->purpose('Queue due SSH inventory for explicitly enrolled switches');
 

@@ -1,4 +1,4 @@
-<div class="cmp-page">
+<div class="cmp-page" @if ($CMs->contains(fn ($module) => $module->isRunning())) wire:poll.5s @endif>
     <div class="cmp-title">
         <h1>CMs</h1>
         <span class="text-fg-muted">{{ $CMs->count() === $total ? number_format($total) : number_format($CMs->count()).' of '.number_format($total) }} {{ $total === 1 ? 'module' : 'modules' }}</span>
@@ -31,8 +31,8 @@
         <div class="cmp-flash" role="status">{{ session('message') }}</div>
     @endif
 
-    <div class="cmp-card cmp-card-scroll">
-        <table class="cmp-table">
+    <div class="cmp-card overflow-x-auto">
+        <table class="cmp-table in-scroll">
             <thead>
                 <tr>
                     <x-sort-th column="mac" :sort="$sortKey" :dir="$sortDir">MAC</x-sort-th>
@@ -49,17 +49,39 @@
             <tbody>
                 @forelse ($CMs as $c)
                     <tr wire:key="cm-{{ $c->id }}">
-                        <td class="mono"><a href="{{ route('cm', $c->mac) }}" class="text-link hover:underline">{{ $c->mac ?: $c->serial }}</a></td>
-                        <td class="mono">{{ $c->hostname }}</td>
+                        @php($hasName = trim((string) $c->hostname) !== '')
+                        @php($storage = \App\Support\ModuleHardware::forModule($c))
+                        <td class="mono">
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ route('cm', $c->mac) }}" class="text-link hover:underline">{{ $c->mac ?: $c->serial }}</a>
+                                @unless ($hasName)
+                                    @include('livewire.partials.emmc-health', ['hw' => $storage])
+                                @endunless
+                            </div>
+                        </td>
+                        <td class="mono">
+                            @if ($hasName)
+                                <div class="flex items-center gap-1.5 min-w-[14em] max-w-[24em]">
+                                    <span class="whitespace-normal [overflow-wrap:anywhere]">{{ $c->hostname }}</span>
+                                    @include('livewire.partials.emmc-health', ['hw' => $storage])
+                                </div>
+                            @endif
+                        </td>
                         <td class="mono text-fg-muted">{{ $c->serial }}</td>
-                        <td>{{ $c->model }}</td>
+                        <td class="whitespace-nowrap">{{ $c->model }}</td>
                         <td>{{ $c->project?->name }}</td>
                         <td class="text-fg-muted whitespace-nowrap">{{ $c->provisioning_board }}</td>
                         <td>
                             @if ($c->phase === 'done')<span class="cmp-chip cmp-chip-ok">done</span>
                             @elseif ($c->phase === 'failed')<span class="cmp-chip cmp-chip-fail">failed</span>
+                            @elseif ($c->slowWrite())
+                                @include('livewire.partials.slow-write')
+                            @elseif ($c->phase === 'verify' && $c->isRunning() && !$c->silentFor())<span class="cmp-chip cmp-chip-verify">Verifying</span>
                             @elseif ($c->isRunning())<span class="cmp-chip cmp-chip-run">running</span>
                             @else <span class="text-fg-faint">—</span>
+                            @endif
+                            @if ($c->isRunning() && $c->progress_plan)
+                                @include('livewire.partials.run-progress', ['module' => $c, 'run' => $c->runProgress()])
                             @endif
                         </td>
                         <td class="tabular-nums text-fg-muted whitespace-nowrap">{{ $c->finishedAt() ? $c->finishedAt()->local()->format('Y-m-d H:i:s') : '—' }}</td>

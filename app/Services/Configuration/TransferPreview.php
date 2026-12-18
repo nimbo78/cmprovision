@@ -218,7 +218,7 @@ class TransferPreview
                         'scripts' => $scripts->pluck('id')->all(), 'packages' => $model->packages()->orderBy('packages.id')->pluck('packages.id')->all(),
                         'station_setup' => $model->station_setup];
                     foreach ($scripts as $script) $localObjects[$script->id] = ['data' => ['script_type' => $script->script_type]];
-                } elseif ($type === 'switch') $data = Arr::only($model->config(), TransferCatalog::FIELDS['switch']);
+                } elseif ($type === 'switch') $data = TransferCatalog::switchData($model);
                 else foreach (TransferCatalog::FIELDS[$type] as $key) $data[$key] = $model->$key;
                 $invalid = false;
                 try { $data = $this->definitions->normalize($type, $data, $localObjects); }

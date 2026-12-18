@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Cm;
 use App\Services\NetworkStatus;
 use App\Services\Sensor\ModuleMark;
+use App\Services\Switch\HuaweiModel;
 use App\Services\Switch\Neighbors;
 
 /**
@@ -50,7 +51,7 @@ class StandMap
      *        neighbour] found before]
      * @param iterable $modules Cm models; their mac in any case
      */
-    public function __construct(array $parts, iterable $modules, ?string $serverMac)
+    public function __construct(array $parts, iterable $modules, ?string $serverMac, private array $disabled = [])
     {
         foreach ($parts as $part)
             $this->parts[$part['id']] = [
@@ -75,14 +76,18 @@ class StandMap
     {
         $ports = [];
         foreach ($this->parts as $id => $part)
-            foreach ($part['snapshot']['ports'] ?? [] as $port)
+            foreach (HuaweiModel::panelPorts($part['snapshot']['model'] ?? null, $part['snapshot']['ports'] ?? []) as $port)
                 $ports['s'.$id.'p'.$port['ifIndex']] = ['switch' => $id, 'port' => $port, 'macs' => array_map('strtolower', $port['macs'])];
 
         $links = $this->links($ports);
-        $uplinks = [];
-        foreach ($ports as $key => $p)
-            $uplinks[$key] = isset($links[$key]) || $this->hasServer($p) || $this->station($p) !== null
-                || $this->foreign($p) > self::UPLINK_MACS;
+        $uplinks = $protected = [];
+        foreach ($ports as $key => $p) {
+            $peer = $this->disabledPeer($p);
+            if ($peer !== null)
+                $protected[$p['switch']][$p['port']['ifIndex']] = $peer;
+            $uplinks[$key] = !empty($p['port']['stack']) || isset($links[$key]) || $this->hasServer($p) || $this->station($p) !== null
+                || $this->foreign($p) > self::UPLINK_MACS || $peer !== null;
+        }
         $owners = $this->owners($ports, $uplinks);
 
         $switches = $tiles = [];
@@ -96,9 +101,10 @@ class StandMap
             foreach ($mine as $key => $p)
                 if (isset($links[$key]))
                     $found[$p['port']['ifIndex']] = $links[$key];
-            $sfpLabel = ($panel['layout'] ?? null) === 'industrial-columns' ? '10GE SFP+' : 'SFP';
+            $sfpLabel = HuaweiModel::supported($panel['model'] ?? null) ? '10GE SFP+' : 'SFP';
             $switches[$id] = ['id' => $id, 'name' => $part['name'], 'blocks' => $blocks, 'panel' => $panel,
-                              'composition' => $this->composition($main, $aside, $withPoe, $sfpLabel), 'links' => $found];
+                              'composition' => $this->composition($main, $aside, $withPoe, $sfpLabel), 'links' => $found,
+                              'protected_links' => $protected[$id] ?? []];
         }
         $first = reset($switches);
         return ['switches' => $switches, 'tiles' => $tiles, 'summary' => $this->summary($tiles),
@@ -226,12 +232,37 @@ class StandMap
         return $links;
     }
 
+    private function disabledPeer(array $p): ?int
+    {
+        $port = $p['port'];
+        if (!$this->disabled || (($port['link_up'] ?? null) === false
+            && (self::powerOff($port['poe'] ?? null) || (($port['media'] ?? null) === 'sfp' && empty($port['poe'])))))
+            return null;
+        // A reused site or switch name alone is not evidence.
+        foreach ($this->disabled as $id => $other) {
+            if (array_intersect($p['macs'], $other['own_macs']))
+                return $id;
+            foreach ($port['neighbors'] ?? [] as $n)
+                if (array_intersect([strtolower($n['mac'] ?? ''), strtolower($n['port_mac'] ?? '')], $other['own_macs']))
+                    return $id;
+        }
+        // A paused switch no longer refreshes its MAC by answering polls. Keep the port protected
+        // until a snapshot shows both Ethernet and power gone, even if a module behind it is visible.
+        $part = $this->parts[$p['switch']];
+        $id = $part['links'][$port['ifIndex']] ?? $part['powered_links'][$port['ifIndex']] ?? null;
+        return isset($this->disabled[$id]) ? (int) $id : null;
+    }
+
     /* A disconnected powered port may still feed a known switch. Keep this safety evidence separate from live
        topology: it must not make the disconnected port own modules or appear as an active inter-switch link. */
     protected function restartLink(array $p): ?string
     {
+        if (($id = $this->disabledPeer($p)) !== null)
+            return $this->disabled[$id]['name'];
         $part = $this->parts[$p['switch']];
         $remembered = $part['powered_links'][$p['port']['ifIndex']] ?? ($part['links'][$p['port']['ifIndex']] ?? null);
+        if (isset($this->disabled[$remembered]))
+            return $this->disabled[$remembered]['name'];
         foreach ($this->parts as $id => $other)
             if ($id !== $p['switch'] && (array_intersect($p['macs'], $other['own_macs']) || $this->neighbourIs($p, $other)
                 || (int) $remembered === $id))
@@ -310,6 +341,7 @@ class StandMap
         {
             $port = $p['port'];
             $tile = $this->tile($key, $p, $owners, $links, $uplinks);
+            $tile['stack'] = !empty($port['stack']);
             $media = $port['media'] ?? null;
             // the block of uplinks beside the main ports: no PoE on a PoE switch, otherwise a cage or combo port
             $tile['aside'] = $withPoe ? $port['poe'] === null : ($this->cage($port) || in_array($media, ['sfp', 'combo'], true));
@@ -380,8 +412,13 @@ class StandMap
             return false;
         if ($tile['sfp'] && ($tile['reported_media'] === 'sfp' || isset($tile['panel_number'])))
             return true;
-        return in_array($tile['poe']['state'] ?? null, ['disabled', 'searching'], true)
-            && ($tile['poe']['watts'] ?? 0) <= 0;
+        return self::powerOff($tile['poe'] ?? null);
+    }
+
+    /** A missing power reading is not evidence that a downstream switch was disconnected. */
+    private static function powerOff(?array $poe): bool
+    {
+        return in_array($poe['state'] ?? null, ['disabled', 'searching'], true) && ($poe['watts'] ?? 0) <= 0;
     }
 
     /* 1000 -> "1G", 2500 -> "2.5G", 100 -> "100M" */
@@ -596,11 +633,11 @@ class StandMap
             case 'stale': return '!';
             case 'unknown': return '?';
         }
-        $percent = $cm->progressPercent();
-        if ($percent !== null)
-            return $percent.'%';
         if (self::writingEeprom($cm))
             return 'EEPROM';
+        $percent = $cm->runProgress()->percent;
+        if ($percent !== null)
+            return $percent.'%';
         return self::STEP_MARKS[$cm->phase] ?? '';
     }
 
@@ -659,9 +696,9 @@ class StandMap
             $speed = self::usualSpeed($copper);
             $parts[] = count($copper).' × '.($speed ? self::speedLabel($speed) : 'RJ45');
         }
-        foreach (['sfp' => $sfpLabel, 'combo' => 'combo'] as $media => $word)
+        foreach (['sfp' => $sfpLabel, 'combo' => 'combo', 'stack' => 'STACK'] as $media => $word)
         {
-            $count = count(array_filter($aside, function ($t) use ($media) { return $t['media'] === $media; }));
+            $count = count(array_filter($aside, fn ($t) => ($t['stack'] ? 'stack' : $t['media']) === $media));
             if ($count)
                 $parts[] = $count.' × '.$word;
         }

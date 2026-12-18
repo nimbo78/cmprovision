@@ -5,10 +5,9 @@ namespace App\Services\Switch;
 use App\Services\Snmp\SnmpClient;
 use App\Services\Snmp\SnmpError;
 
-/** Optional live facts for the fixed S5735I-S8U4XN-V2. Its sensors belong to the main board entity. */
+/** Optional readings for fixed Huawei chassis. CPU, RAM and temperature belong to the main board. */
 final class HuaweiSwitchTelemetry
 {
-    public const MODEL = 'S5735I-S8U4XN-V2';
     private const SOFTWARE = '.1.3.6.1.2.1.47.1.1.1.1.10';          // entPhysicalSoftwareRev
     private const PATCH = '.1.3.6.1.4.1.2011.5.25.19.1.8.1.11.0';  // hwCurPatchVersion
     private const POE = '.1.3.6.1.4.1.2011.5.25.195.2.1';           // hwPoeSlotEntry, mW
@@ -39,16 +38,20 @@ final class HuaweiSwitchTelemetry
     }
 
     /** @return array<string, string> Current readings, independent of software identity. */
-    public function read(?int $board): array
+    public function read(?int $board, string $model): array
     {
         $facts = [];
         try {
-            $budget = $this->integer(self::POE.'.3.1', 0, 7200000);
-            $draw = $this->integer(self::POE.'.5.1', 0, 7200000);
+            $slot = $model === HuaweiModel::S5731_S48P4X ? 0 : 1;
+            $budget = $this->integer(self::POE.'.3.'.$slot, 0, 7200000);
             if ($budget !== null) {
-                $facts['PoE'] = $draw === null
-                    ? sprintf('%g W budget', $budget / 1000)
-                    : sprintf('%g / %g W', $draw / 1000, $budget / 1000);
+                $draw = $this->integer(self::POE.'.5.'.$slot, 0, 7200000);
+                // VRP on the S5731 reports the remaining power in column 3, not the supply rating.
+                $remaining = $model === HuaweiModel::S5731_S48P4X;
+                if ($draw === null)
+                    $facts['PoE'] = sprintf($remaining ? '%g W available' : '%g W budget', $budget / 1000);
+                else
+                    $facts['PoE'] = sprintf('%g / %g W', $draw / 1000, ($remaining ? $budget + $draw : $budget) / 1000);
             }
 
             if ($board !== null) {
@@ -61,10 +64,10 @@ final class HuaweiSwitchTelemetry
                 }
             }
             $states = ['1' => 'On', '2' => 'No input', '3' => 'Sleep', '4' => 'Unknown'];
-            foreach ([1, 2] as $supply) {
-                $state = $states[$this->value(self::POWER.'.1.'.$supply)] ?? null;
+            foreach (HuaweiModel::supplies($model) as $label => $supply) {
+                $state = $states[$this->value(self::POWER.'.'.$slot.'.'.$supply)] ?? null;
                 if ($state !== null) {
-                    $facts['PWR'.$supply] = $state;
+                    $facts[$label] = $state;
                 }
             }
         } catch (SnmpError) {

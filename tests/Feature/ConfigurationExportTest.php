@@ -16,6 +16,7 @@ use App\Services\Configuration\TransferCatalog;
 use App\Services\Configuration\TransferCipher;
 use App\Services\Configuration\TransferExporter;
 use App\Services\Configuration\TransferWorkspace;
+use App\Services\Configuration\TransferWriter;
 use App\Services\NetworkProfiles;
 use App\Services\Sensor\ModuleMark;
 use App\Services\Sensor\SavedAccounts;
@@ -132,6 +133,17 @@ class ConfigurationExportTest extends TestCase
         $this->assertSame(['map'], $display['data']['values']['wallboard']['auto_slide_types']);
         $this->assertArrayHasKey('projects', app(TransferCatalog::class)->choices());
         $this->assertArrayHasKey('sensor_accounts', app(TransferCatalog::class)->choices()['groups']);
+    }
+
+    public function test_a_paused_switch_stays_paused_when_created_by_import(): void
+    {
+        $switch = EthernetSwitch::forceCreate(['host' => '192.0.2.77', 'snmp_version' => '2c',
+            'community' => 'fixture', 'enabled' => false]);
+        $manifest = app(TransferCatalog::class)->export(['groups' => ['switches']], true);
+        $object = $manifest['objects'][0];
+        $switch->delete();
+        app(TransferWriter::class)->apply([$object['ref'] => $object + ['target' => null, 'action' => 'create', 'selected' => true]], []);
+        $this->assertFalse(EthernetSwitch::sole()->enabled);
     }
 
     public function test_switches_hosts_and_notifications_omit_polling_history_and_secrets(): void

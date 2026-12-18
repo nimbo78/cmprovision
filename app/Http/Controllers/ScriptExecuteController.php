@@ -28,6 +28,7 @@ use App\Services\UsbPrep;
 use App\Services\LabelPrinter;
 use App\Support\ImagePieces;
 use App\Support\ModuleDiagnostics;
+use App\Support\RunProgress;
 use App\Services\ModuleOperationLock;
 use App\Services\ModuleOperationBusy;
 use App\Services\StationSetup;
@@ -58,17 +59,19 @@ class ScriptExecuteController extends Controller
         '/'.self::STORAGE_WRITTEN.'/' => self::STORAGE_WRITTEN.' (flashed elsewhere, or another card), so the next start writes the image from the beginning',
         '/the image on the server ends at \d+ of \d+ bytes/' => 'the image file on the server is shorter than expected (damaged or replaced)',
         '/the first MiB in the script is broken/' => 'the first MiB of the pieces copy is damaged',
+        // A failed target can also break the pipe upstream and stop the decompressor or curl.
+        '/^dd: .*Input\/output error/im' => 'the storage device reported an I/O error (failing eMMC/SD card or power problem)',
         '/no data from the provisioning server for \d+ minutes/' => 'the provisioning server sent nothing for 10 minutes (network or server down)',
         '/curl exit code 22\b/' => 'the server answered with an error: the image or its pieces were removed',
         '/curl exit code 33\b/' => 'the server would not send the rest of the file',
         '/curl exit code (18|56|55|52)\b/' => 'the connection to the provisioning server was closed before the download finished (server timeout, network problem or server restart)',
         '/curl exit code (7|28)\b/'        => 'the module could not reach the provisioning server (connection refused or timed out)',
-        '/curl exit code 23\b/'            => 'the decompressor stopped accepting data; see its message below',
         '/curl exit code 6\b/'             => 'the provisioning server name could not be resolved',
         '/(invalid magic|not in gzip format|File format not recognized|unsupported compression|Not a bzip2 file)/i' => 'the downloaded data is not a valid compressed image (wrong file type, or an HTTP error page instead of the image)',
         '/(unexpected end of (file|input)|bunzip error -3\b|corrupt|crc error|data integrity)/i' => 'the compressed image is truncated or corrupted (interrupted download or a bad upload)',
         '/(No space left on device|cannot open .*mmcblk|No such file or directory)/i' => 'the storage device could not be written (missing, too small or failing eMMC/SD card)',
         '/Input\/output error/i' => 'the storage device reported an I/O error (failing eMMC/SD card or power problem)',
+        '/curl exit code 23\b/' => 'the decompressor stopped accepting data; see its message below',
     ];
 
     /**
@@ -479,7 +482,7 @@ exit 1
 
         $bootmode = $req->query('bootmode');
         // with switches the board is looked up in the background (ResolveBoards): the module gets its script at once
-        $lookUp = !$prep && $req->query('mac') && EthernetSwitch::exists();
+        $lookUp = !$prep && $req->query('mac') && EthernetSwitch::enabled()->exists();
         // with "Split the image into pieces" the module writes the pieces copy. One whose file is gone (a restore without the
         // uploads) is made again in the background: saving the project makes it in the first place, and a failed one waits
         // for Retry on the Images page. Queueing it must not fail the start.
@@ -496,6 +499,7 @@ exit 1
             }
         }
 
+        $history = RunProgress::history($previous, $project);
         $this->cm = $this->placeModule($previous, array_merge($this->moduleFields($req, $lookUp), [
             'firmware' => $this->usbProject['firmware'] ?? $project?->eeprom_firmware,
             'diagnostics_token' => Str::random(40),
@@ -522,6 +526,7 @@ exit 1
             'progress_base' => null,
             'progress_total' => $image ? $image->uncompressed_size : null,
             'progress_updated_at' => null,
+            'progress_plan' => null,
             'timeline' => [],
             'polled_at' => null,
             'identify_until' => null,
@@ -559,14 +564,14 @@ exit 1
                 'boot_id' => null, 'error' => null,
             ]);
         }
-        return [$prep, $project, $image, $split];
+        return [$prep, $project, $image, $split, $history];
     }
 
     protected function startLockedProvisioning(Request $req)
     {
         $claim = \Illuminate\Support\Facades\DB::transaction(fn () => $this->claimProvisioning($req));
         if (!is_array($claim)) return $claim; // An early refusal/resume already produced a response.
-        [$prep, $project, $image, $split] = $claim;
+        [$prep, $project, $image, $split, $history] = $claim;
 
         if ($prep)
             return $this->prepScript($req);
@@ -638,6 +643,7 @@ exit 1
         if ($this->cm->station_setup_required) app(StationSetup::class)->begin($this->cm, $project);
         $postinstall_scripts = $this->postinstallScripts($project, $image, $this->moduleServer($req));
 
+        $this->cm->progress_plan = RunProgress::plan($this->cm, $project, $preinstall_scripts->isNotEmpty(), count($postinstall_scripts), $history);
         $this->cm->setPhase(count($preinstall_scripts) ? 'preinstall' : ($image ? 'write' : 'postinstall'))->save();
         CmProvisioningStarted::dispatch($this->cm);
 
@@ -700,6 +706,7 @@ exit 1
         $server = $this->moduleServer($req);
         $name = 'Flash EEPROM firmware ('.$prep->firmware().')';
         $this->cm->firmware = $prep->firmware();
+        $this->cm->progress_plan = ['preinstall' => 3];
         $this->cm->eeprom_config_after = EepromImage::normalizeConfig($prep->settings());
         $this->cm->setPhase('preinstall', $name)->save();
         $this->logInfo('USB prep started: the bootloader only, no image. Utility OS: '.$this->cm->utilityOsLabel().'.');
@@ -730,12 +737,14 @@ exit 1
     {
         $image = $project->image;
         $total = (int) $image->uncompressed_size;
-        $lookUp = $req->query('mac') && EthernetSwitch::exists();
+        $lookUp = $req->query('mac') && EthernetSwitch::enabled()->exists();
         $this->cm = $previous;
         $settings = $previous->station_setup_required ? StationSetupRun::forTarget($previous)->firstOrFail()->settings : null;
         $this->adoptMac($previous, $this->macOf($req));
         $this->cm->fill(array_merge($this->moduleFields($req, $lookUp), [
             'report_token' => Str::random(40),
+            'diagnostics_token' => Str::random(40),
+            'diagnostics_requested_at' => null,
             'temp2' => null,
             'script_return_code' => null,
             'post_script_output' => null,
@@ -749,7 +758,6 @@ exit 1
             'os_check' => $project->os_check ? ($req->query('bootmode') == 3 ? 'skipped' : 'pending') : null,
         ]));
         $this->cm->resumeWrite(ImagePieces::resumedDetail($from, $total), $from);
-        if ($settings !== null) $this->cm->diagnostics_token = Str::random(40);
         $batch = NotificationBatch::current($project);
         $batch->touchEvent();
         $this->cm->notification_batch_id = $batch->id;
@@ -761,7 +769,11 @@ exit 1
             .($this->cm->os_check === 'skipped' ? ' OS check skipped: the module booted over USB.' : ''));
 
         $this->lookUpBoardLater();
-        return $this->moduleScript($req, $project, collect(), $this->postinstallScripts($project, $image, $this->moduleServer($req)),
+        $post = $this->postinstallScripts($project, $image, $this->moduleServer($req));
+        $plan = $this->cm->progress_plan ?? [];
+        $this->cm->progress_plan = RunProgress::plan($this->cm, $project, isset($plan['preinstall']), count($post), $plan);
+        if ($this->cm->isDirty('progress_plan')) $this->cm->save();
+        return $this->moduleScript($req, $project, collect(), $post,
             $this->writeData($this->moduleServer($req), $image, true, $from), true);
     }
 
@@ -1303,6 +1315,7 @@ exit 1
             abort(422, $e->getMessage());
         }
         $previousReport = $cm->storage_diagnostics;
+        $report = \App\Support\EmmcHealth::retain($report, $previousReport);
         $summary = ModuleDiagnostics::summary($report);
         $stored = \Illuminate\Support\Facades\DB::transaction(function () use ($cm, $token, $report, $previousReport, $summary, $req) {
             $rows = Cm::whereKey($cm->id)->where('diagnostics_token', $token)->update([

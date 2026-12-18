@@ -22,6 +22,14 @@ If the board is still running a previous Utility OS session when you start a bat
 
 `Done` confirms the EEPROM result and the image read-back. USB boots skip the project's first-boot OS check and the scripts and packages attached to it. Power off the finished board, disconnect USB, return BOOT and OTG to their normal positions, then apply power to boot the installed OS according to its EEPROM boot order.
 
+### Recover after unplugging a board during a write
+
+If a board loses power during **USB → ETH**, the station may still show **Writing**. After a minute without write or verification progress, the row shows **No report**. During scripts the threshold is ten minutes. A slow or disconnected network can also cause this warning.
+
+1. Confirm that the write actually stopped and check the board's MAC address. Select **Mark interrupted** only for that board. This closes the attempt and rejects late reports. It does not stop a running device or start a new write.
+2. In the **same batch**, select **Flash again** to authorize one new attempt. A board already waiting in that batch can pick up the request without a restart.
+3. If you already selected **Stop**, look under **Previous USB → ETH batch**. Close the interrupted attempt there, then check the selected mode before reconnecting power. **Bootloader only** updates EEPROM. A **new batch** writes its selected image to eMMC.
+
 ## Prepare the bootloader only
 
 Use **Bootloader only** to enable network boot and move the board to the PoE switch later.

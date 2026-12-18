@@ -25,6 +25,7 @@ module.exports = {
                 pos: { DEFAULT: token('pos-text'), bg: token('pos-bg'), bar: token('pos-bar') },
                 neg: { DEFAULT: token('neg-text'), bg: token('neg-bg'), bar: token('neg-bar') },
                 info: { DEFAULT: token('info-text'), bg: token('info-bg'), bar: token('info-bar') },
+                verify: { DEFAULT: token('verify-text'), bg: token('verify-bg'), bar: token('verify-bar') },
                 warn: { DEFAULT: token('warn-text'), bg: token('warn-bg'), bar: token('warn-bar') },
                 seg: { DEFAULT: token('seg'), text: token('seg-text'), on: token('seg-on'), ontext: token('seg-on-text') },
                 log: { DEFAULT: token('log'), text: token('log-text'), muted: token('log-muted'), line: token('log-line'), err: token('log-err') },

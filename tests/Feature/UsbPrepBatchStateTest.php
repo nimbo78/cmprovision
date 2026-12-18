@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Setting;
 use App\Models\UsbPrepBoard;
 use App\Services\Configuration\TransferWriter;
+use App\Services\UsbDiagnostics;
 use App\Services\UsbPrep;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -168,6 +169,41 @@ class UsbPrepBatchStateTest extends TestCase
         File::replace($image->splitPath(), str_repeat('b', 16));
         $this->expectExceptionMessage('Review it again');
         $this->prep->start($review);
+    }
+
+    public function test_an_operator_can_only_close_the_exact_silent_write_seen_on_screen(): void
+    {
+        $batch = $this->startBatch();
+        $board = $this->board($batch, 1, 'running');
+        $other = $this->board($batch, 2, 'running');
+        $cm = Cm::where('serial', $board->serial)->firstOrFail();
+        $cm->update(['phase' => 'write', 'progress_updated_at' => now(), 'progress_bytes' => 4096]);
+        $report = $cm->progress_updated_at->timestamp;
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->travel(2)->minutes();
+        $this->assertFalse($this->prep->markInterrupted((string) Str::uuid(), $board->serial, 1, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 2, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report - 1));
+        $token = $cm->report_token;
+        $cm->update(['report_token' => Str::random(40)]);
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $cm->update(['report_token' => $token, 'cid' => str_repeat('c', 32)]);
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $cm->update(['cid' => $board->cid]);
+        $diagnostics = Str::random(40);
+        $cm->update(['diagnostics_token' => $diagnostics, 'diagnostics_requested_at' => now()]);
+        $this->assertTrue($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->assertFalse($this->prep->markInterrupted($batch['id'], $board->serial, 1, $report));
+        $this->assertSame(4096, $cm->refresh()->progress_bytes);
+        $this->assertNull($cm->diagnostics_requested_at);
+        $this->post('/scriptexecute?serial='.$cm->serial.'&diagnostics=1', ['diagnostics_token' => $diagnostics])->assertForbidden();
+        $this->assertSame(['action' => 'ignored'], app(UsbDiagnostics::class)->accept(['status' => [
+            'serial' => $cm->serial, 'descriptor_serial' => $cm->serial, 'boot_id' => $board->boot_id,
+            'event_id' => (string) Str::uuid(), 'context' => 'failure', 'age' => 90, 'collected' => 0, 'token' => $diagnostics,
+        ]]));
+        $this->assertSame('running', $other->refresh()->state);
+        $this->assertFileExists(public_path($batch['eeprom_path']));
+        $this->assertDatabaseHas('cmlogs', ['cm' => $cm->mac, 'loglevel' => 'warning']);
     }
 
     public function test_interruption_expires_only_the_silent_attempt_and_preserves_a_recent_report_after_stop(): void

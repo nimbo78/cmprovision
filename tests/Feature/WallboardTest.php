@@ -470,6 +470,37 @@ class WallboardTest extends TestCase
         $this->assertSame(now()->getTimestamp(), $data['switches'][0]['silent_since']);
     }
 
+    public function test_reboot_keeps_progress_while_the_switch_relearns_the_mac_without_claiming_a_port(): void
+    {
+        $this->freezeTime();
+        $mapped = $this->stand();
+        $run = [
+            'phase' => 'firstboot', 'os_check' => 'waiting', 'progress_plan' => ['write' => 180, 'firstboot' => 120],
+            'provisioning_started_at' => now()->subSeconds(240), 'phase_started_at' => now()->subMinute(),
+            'progress_updated_at' => now()->subMinute(),
+        ];
+        $mapped->update($run);
+        $booting = Cm::create($run + ['serial' => '10000000000000fe', 'mac' => '02:00:00:00:00:fe']);
+        $snapshot = app(WallboardSnapshot::class)->current();
+        $this->assertSame(2, $snapshot['counts']['running']);
+        $rows = collect($snapshot['modules'])->keyBy('serial');
+        $this->assertNotEmpty($rows[$mapped->serial]['port_id']);
+        $row = $rows[$booting->serial];
+        $this->assertSame(['Reboot', 80, 60], [$row['port'], $row['percent'], $row['eta']]);
+        $this->assertArrayNotHasKey('port_id', $row);
+        // The fresh OS report can arrive before the first post-reboot switch poll.
+        $booting->update(['phase' => 'done', 'os_check' => 'passed', 'os_checked_at' => now()]);
+        $this->travel(8)->seconds();
+        $done = collect(app(WallboardSnapshot::class)->current()['modules'])->firstWhere('serial', $booting->serial);
+        $this->assertSame(['ok', 100, null], [$done['state'], $done['percent'], $done['eta']]);
+        $this->assertArrayNotHasKey('port_id', $done);
+        $this->travel(WallboardSnapshot::WALLBOARD_SECONDS - 8)->seconds();
+        $this->assertSame([$mapped->serial], array_column(app(WallboardSnapshot::class)->current()['modules'], 'serial'));
+        $booting->update($run);
+        $this->travel(Cm::FIRSTBOOT_SECONDS)->seconds();
+        $this->assertNotContains($booting->serial, array_column(app(WallboardSnapshot::class)->current()['modules'], 'serial'));
+    }
+
     public function test_without_switches_only_current_reports_or_recent_runs_are_displayed()
     {
         $old = Cm::create(['serial' => '1000000000000001', 'mac' => 'e4:5f:01:00:00:01', 'phase' => 'write', 'provisioning_started_at' => now()->subDays(2)]);

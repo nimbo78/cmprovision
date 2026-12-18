@@ -75,9 +75,26 @@ class UniversalReprovisionPagesTest extends TestCase
     public function test_unconfirmed_network_boot_links_to_existing_usb_preparation(): void
     {
         $this->shell->identity['boot_order']='unknown';
-        Livewire::test(ReprovisionDialog::class,['mac'=>'02:00:00:00:00:20'])->call('begin')->call('check')
+        $this->shell->keyStatus='denied';
+        $dialog=Livewire::test(ReprovisionDialog::class,['mac'=>'02:00:00:00:00:20'])->call('begin')->call('check')
             ->assertSee('Network boot could not be confirmed')
+            ->assertSee('Could not read BOOT_ORDER')->assertSee('I can recover this module')
             ->assertSee('href="'.route('settings',['tab'=>'provisioning']).'#usb-prep"',false);
+        $dialog->call('wipe')->assertSee('Confirm the recovery risk');
+        $this->assertSame(0,$this->shell->wipes());
+        $challenge=$dialog->viewData('operation')->context['boot_challenge'];
+        $dialog->set('bootConfirmation',$challenge)->call('wipe')->assertSet('error',null)->assertSee('Wiped');
+        $this->assertSame(1,$this->shell->wipes());
+    }
+    public function test_explicit_boot_order_requires_consent_and_back_clears_it(): void
+    {
+        $this->shell->identity['boot_order']='0xf41';
+        $dialog=Livewire::test(ReprovisionDialog::class,['mac'=>'02:00:00:00:00:20'])->call('begin')->call('check')
+            ->assertSee('BOOT_ORDER=0xf41')->assertSee('has no network boot entry')->assertSee('I can recover this module')->assertDontSee('Network boot ready');
+        $challenge=$dialog->viewData('operation')->context['boot_challenge'];
+        $dialog->set('bootConfirmation',$challenge)->call('back')->assertSet('bootConfirmation','');
+        $this->shell->identity['boot_order']='0xf21';
+        $dialog->call('check')->assertSee('Network boot ready')->assertDontSee('I can recover this module');
         $this->assertSame(0,$this->shell->wipes());
     }
 

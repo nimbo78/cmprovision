@@ -29,7 +29,7 @@ class Stand
     public static function current(?int $notOlderThan = null, ?float $wait = null, iterable $extra = [],
                                    ?int $maxAge = null, bool $cacheOnly = false): ?array
     {
-        $switches = EthernetSwitch::orderBy('id')->get();
+        [$switches, $disabled] = EthernetSwitch::orderBy('id')->get()->partition->enabled;
         if ($switches->isEmpty())
             return null;
         $states = [];
@@ -64,19 +64,45 @@ class Stand
                             'links' => $state['switch']->links ?? [], 'powered_links' => self::poweredLinks($state)];
         $snapshots = array_values(array_filter(array_column($parts, 'snapshot')));
         $extra = is_array($extra) ? $extra : iterator_to_array($extra, false);
+        $protected = $disabled->mapWithKeys(fn ($s) => [$s->id => [
+            'name' => $s->hostname(),
+            'own_macs' => array_map('strtolower', array_filter([...($s->own_macs ?? []), $s->base_mac])),
+        ]])->all();
         $map = $snapshots
-            ? (new StandMap($parts, array_merge(self::modulesOn($snapshots), $extra), app(NetworkStatus::class)->serverMac()))->build()
+            ? (new StandMap($parts, array_merge(self::modulesOn($snapshots), $extra),
+                app(NetworkStatus::class)->serverMac(), $protected))->build()
             : null;
         if ($map)
             foreach ($states as $id => $state)
                 if (self::answering($state) && isset($map['switches'][$id]))
-                    self::rememberLinks($state, $map['switches'][$id]['links']);
+                    self::rememberLinks($state, $map['switches'][$id]['links'] + $map['switches'][$id]['protected_links']);
         return ['switches' => $states, 'map' => $map];
+    }
+
+    /** A reboot can flush the MAC table. Never assign the last known port to a rebooting board. */
+    public static function unmappedChecks(array $stand, int $passedSeconds = 0): \Illuminate\Support\Collection
+    {
+        $mapped = [];
+        foreach ($stand['map']['tiles'] as $tile)
+            foreach ($tile['modules'] as $cm)
+                $mapped[] = $cm->id;
+        return Cm::whereNotIn('id', $mapped)
+            ->where(fn ($q) => $q->whereNull('switch_id')->orWhereIn('switch_id', array_keys($stand['switches'])))
+            ->where(function ($q) use ($passedSeconds) {
+                $q->where('phase', 'firstboot')->where('os_check', 'waiting')
+                    ->where('phase_started_at', '>', now()->subSeconds(Cm::FIRSTBOOT_SECONDS));
+                if ($passedSeconds > 0)
+                    $q->orWhere(fn ($q) => $q->where('phase', 'done')->where('os_check', 'passed')
+                        ->where('os_checked_at', '>', now()->subSeconds($passedSeconds)));
+                // A first-boot timeout records the failed phase without receiving an OS report.
+                $q->orWhere(fn ($q) => $q->where('phase', 'failed')->where('os_check', 'failed')
+                    ->whereRaw('COALESCE(os_checked_at, phase_started_at) > ?', [now()->subSeconds(Cm::ON_BENCH_SECONDS)]));
+            })->orderBy('serial')->limit(96)->get();
     }
 
     public static function refreshSnapshots(int $maxAge): void
     {
-        foreach (EthernetSwitch::orderBy('id')->get() as $switch)
+        foreach (EthernetSwitch::enabled()->orderBy('id')->get() as $switch)
             self::snapshotCache($switch->config())->current(null, 0, $maxAge);
     }
 

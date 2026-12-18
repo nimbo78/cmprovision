@@ -13,6 +13,7 @@
     $addressChanged = $switch && inet_pton($switch->host) !== inet_pton($target['address']);
     $review = !$target['approved'] || $addressChanged || $target['result'] === 'key_changed';
     $status = match (true) {
+        $switch && !$switch->enabled => 'Disabled in Settings',
         !$switch => 'Switch unregistered', $addressChanged => 'Address changed', !$target['approved'] => 'Review enrolment',
         $target['result'] === 'key_changed' => $poll,
         ($account['paused'] ?? false) => 'SSH paused',
@@ -25,7 +26,7 @@
     <div>
         <div class="sc-row-title">
             <strong>{{ $name }}</strong>
-            <span class="sc-status" data-state="{{ $status === 'Up to date' ? 'connected' : (in_array($status, ['Awaiting poll', 'Last read succeeded']) ? 'waiting' : 'busy') }}">{{ $status }}</span>
+            <span class="sc-status" data-state="{{ $status === 'Up to date' ? 'connected' : (in_array($status, ['Awaiting poll', 'Last read succeeded', 'Disabled in Settings']) ? 'waiting' : 'busy') }}">{{ $status }}</span>
         </div>
         @if ($last)
             <p>{{ implode(' · ', array_filter([$last['model'] ?? '', $last['device_serial'] ?? ''])) ?: 'No model or serial reported' }}</p>

@@ -2,7 +2,7 @@
 
 namespace App\Support;
 
-use App\Services\Switch\HuaweiSwitchTelemetry;
+use App\Services\Switch\HuaweiModel;
 
 /** Switch identity and readings shared by the web front panel and local displays. */
 final class SwitchCard
@@ -40,8 +40,7 @@ final class SwitchCard
             if ($measured)
                 $facts['PoE'] = number_format(array_sum($measured), 1, '.', '').' W';
         }
-        // This chassis has two physical inputs, even when an optional SNMP reading is missing.
-        $inputs = $model === HuaweiSwitchTelemetry::MODEL ? ['PWR1' => 'Unknown', 'PWR2' => 'Unknown'] : [];
+        $inputs = array_fill_keys(array_keys(HuaweiModel::supplies($model)), 'Unknown');
         foreach ($facts as $label => $value)
             if (preg_match('/^(?:PWR|PSU)[1-9][0-9]?$/D', $label))
                 $inputs[$label] = in_array($value, ['On', 'No input', 'Sleep'], true) ? $value : 'Unknown';

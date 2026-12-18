@@ -52,7 +52,10 @@ class Reprovision
             ]);
             if (!in_array($op->state,['checking','account','password_expired','checked'],true)) return $op;
             $this->unchanged($op,$project,$target);
-            $op->update(['state'=>'checking','identity'=>null,'method'=>null]);
+            // An access recheck can reuse this operation ID. Consent belongs to a single inspection.
+            $context = $op->context;
+            unset($context['boot_challenge']);
+            $op->update(['state'=>'checking','identity'=>null,'method'=>null,'context'=>$context]);
             try {
                 $r = $this->shell->key($op->address,$op->id,'inspect');
                 if ($r->status === 'error' && str_contains($r->output,'refused: unknown command') && $cm)
@@ -99,7 +102,6 @@ class Reprovision
         $identity = $this->agent->identity($r);
         if (!$identity || $identity['agent'] !== '2')
             throw new RuntimeException('The account did not run the extended read-only inspector. Use an authorized sensor account with sudo access.');
-        $this->inspection->validate($identity,$op->mac,$cm);
         return $r; // Successful injected inspection already ran through sudo.
     }
 
@@ -119,7 +121,7 @@ class Reprovision
     {
         $accept = function () use ($op,$identity,$method,$saved) {
             $cm = $this->record($op);
-            $this->inspection->validate($identity,$op->mac,$cm);
+            $this->inspection->validateHardware($identity,$op->mac,$cm);
             $this->uniqueSerial($identity['serial'],$op->mac);
             if (!$cm && ($why = $this->usbBlocker($identity['serial']))) throw new RuntimeException($why);
             if ($op->serial !== null && $op->serial !== $identity['serial']) throw new RuntimeException('The hardware serial changed. Check access again.');
@@ -131,7 +133,10 @@ class Reprovision
             if ((int) $project->image->uncompressed_size > (int) $identity['sectors'] * 512)
                 throw new RuntimeException('The active project image does not fit this disk.');
             $this->unchanged($op,$project,$this->targets->resolve($op->mac,$op->address));
-            $op->fill(['serial'=>$identity['serial'],'method'=>$method,'identity'=>$identity,'expires_at'=>now()->addSeconds(120)]);
+            $context = $op->context;
+            if (TargetInspection::requiresBootConfirmation($identity,$cm))
+                $context['boot_challenge'] = bin2hex(random_bytes(16));
+            $op->fill(['serial'=>$identity['serial'],'method'=>$method,'identity'=>$identity,'context'=>$context,'expires_at'=>now()->addSeconds(120)]);
             return $this->state($op,'checked',$saved ? 'Access checked using a saved sensor account. Confirm the disk and project before re-provisioning.'
                 : 'Access checked. Confirm the disk and project before re-provisioning.');
         };
@@ -157,13 +162,17 @@ class Reprovision
         return $this->checkTarget($op->mac,$op->address,$user,$session,$id);
     }
 
-    public function wipe(string $id, int $user, string $session, string $operator): Operation
+    public function wipe(string $id, int $user, string $session, string $operator, ?string $bootConfirmation = null): Operation
     {
         $op = $this->owned($id,$user,$session,false);
-        $result = $this->gate->start(fn () => ModuleOperationLock::run(ModuleOperationLock::targetKeys($op->serial,$op->mac),function () use ($op,$user,$session,$operator) {
+        $result = $this->gate->start(fn () => ModuleOperationLock::run(ModuleOperationLock::targetKeys($op->serial,$op->mac),function () use ($op,$user,$session,$operator,$bootConfirmation) {
             $op = $this->owned($op->id,$user,$session,false);
             if ($op->state !== 'checked') return $op;
             if ($op->expires_at->isPast()) throw new RuntimeException('The access check expired. Check access again.');
+            $challenge = $op->context['boot_challenge'] ?? null;
+            $accepted = $challenge && hash_equals($challenge,$bootConfirmation ?? '');
+            if ($challenge && !$accepted)
+                throw new RuntimeException(TargetInspection::BOOT_WARNING);
             $this->unchanged($op,$this->project(),$this->targets->resolve($op->mac,$op->address));
             $pending = Operation::pendingTarget($op->mac,$op->serial);
             if ($pending && $pending->id !== $op->supersedes_id) throw new RuntimeException('Another re-provision request is already pending.');
@@ -172,7 +181,7 @@ class Reprovision
             $r = $this->execute($op,$op->identity['agent'] === '2' ? 'inspect' : 'identify',$account);
             $identity = $this->agent->identity($r);
             if (!$identity || $identity !== $op->identity) throw new RuntimeException('The sensor identity or disk changed. Check access again.');
-            $cm = $this->record($op); $this->inspection->validate($identity,$op->mac,$cm);
+            $cm = $this->record($op); $this->inspection->validate($identity,$op->mac,$cm,$accepted);
             $this->unchanged($op,$this->project(),$this->targets->resolve($op->mac,$op->address));
             $this->uniqueSerial($identity['serial'],$op->mac);
             if ($op->expires_at->isPast()) throw new RuntimeException('The access check expired during reinspection. Check access again.');
@@ -180,12 +189,14 @@ class Reprovision
             // Durable intent precedes one destructive dispatch; a dead PHP process leaves an unknown guarded result.
             $op->update(['state'=>'dispatching','expires_at'=>now()->addMinutes(30),'message'=>'Sending the re-provision command.']);
             $cm?->update(['durable_bytes'=>null,'durable_at'=>null,'durable_image_id'=>null,'progress_base'=>null]);
-            $this->log($cm,$op,'Re-provision requested by '.$operator.' over '.($op->method === 'key' ? "the provisioner's key" : 'account '.$op->username).($op->password_changed ? ' (password changed)' : '').'.');
+            $this->log($cm,$op,'Re-provision requested by '.$operator.' over '.($op->method === 'key' ? "the provisioner's key" : 'account '.$op->username).($op->password_changed ? ' (password changed)' : '').'.'
+                .($accepted ? ' Operator accepted unconfirmed network boot (BOOT_ORDER='.$identity['boot_order'].').' : ''));
             try {
                 $r = $this->execute($op,'wipe '.$identity['serial'].' '.$identity['cid'].' '.$identity['sectors'],$account);
                 if ($r->acknowledges($identity['serial'])) {
                     $this->log($cm,$op,'Re-provision by '.$operator.': wiped over '.($op->method === 'key' ? "the provisioner's key" : 'account '.$op->username).'.');
-                    return $this->state($op,'waiting','Wiped: waiting for the sensor to return to network boot.');
+                    return $this->state($op,'waiting','Wiped: waiting for the sensor to return to network boot.'
+                        .($accepted ? ' If the module does not return, use USB Prep.' : ''));
                 }
                 return $this->state($op,'unknown','The command was sent, but its result is unknown. It will not be repeated automatically. Wait for network boot or check access again.');
             } catch (\Throwable $e) {

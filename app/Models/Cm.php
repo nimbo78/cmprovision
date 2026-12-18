@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use App\Support\ImagePieces;
+use App\Support\RunProgress;
 
 class Cm extends Model
 {
@@ -22,6 +23,8 @@ class Cm extends Model
     /* Seconds without a report after which a module counts as silent: the image write and the
        verification report every few seconds, scripts only when they start */
     const STALE_AFTER_STREAMING = 60;
+    const SLOW_WRITE_MIB_PER_SECOND = 8;
+    const SLOW_WRITE_AFTER_SECONDS = 60;
     const STALE_AFTER_SCRIPTS = 600;
     /* The OS check: the module reboots into its new system, which reports within this many seconds (FirstBootTimeout);
        it is quiet until then */
@@ -46,7 +49,7 @@ class Cm extends Model
         'phase', 'phase_detail', 'phase_started_at', 'progress_bytes', 'progress_total', 'progress_updated_at',
         'notification_batch_id', 'eeprom_before', 'eeprom_config_before', 'eeprom_config_after', 'eeprom_result',
         'switch_id', 'switch_name', 'switch_port', 'board_pending_since',
-        'timeline', 'polled_at', 'identify_until',
+        'timeline', 'progress_plan', 'polled_at', 'identify_until',
         'os_check', 'hostname', 'os_state', 'os_failed_units', 'os_checked_at', 'os_check_output',
         'durable_bytes', 'durable_image_id', 'durable_at', 'progress_base', 'utility_os',
         'diagnostics_token', 'report_token', 'pinned_transport', 'storage_diagnostics', 'storage_diagnostics_at', 'diagnostics_requested_at', 'usb_prep_at',
@@ -54,7 +57,7 @@ class Cm extends Model
     ];
 
     // The snapshot is up to 32 KiB per module with kernel output: it is read through the card and its download, not the API.
-    protected $hidden = ['diagnostics_token', 'report_token', 'storage_diagnostics', 'station_setup_required'];
+    protected $hidden = ['diagnostics_token', 'report_token', 'storage_diagnostics', 'station_setup_required', 'progress_plan'];
 
     // The original storage_diagnostics columns also hold the extended module snapshot.
     protected $casts = [
@@ -71,6 +74,7 @@ class Cm extends Model
         'progress_bytes' => 'integer',
         'progress_total' => 'integer',
         'timeline' => 'array',
+        'progress_plan' => 'array',
         'polled_at' => 'datetime',
         'identify_until' => 'datetime',
         'board_pending_since' => 'datetime',
@@ -395,6 +399,11 @@ class Cm extends Model
         return $label;
     }
 
+    public function runProgress(): RunProgress
+    {
+        return RunProgress::for($this);
+    }
+
     /* Whole percent of the image written or verified, null when unknown */
     public function progressPercent()
     {
@@ -414,6 +423,14 @@ class Cm extends Model
         $seconds = $this->progress_updated_at->getTimestamp() - $this->phase_started_at->getTimestamp();
         $written = $this->progress_bytes - (int) $this->progress_base;
         return $seconds > 0 && $written > 0 ? $written / $seconds : null;
+    }
+
+    /** A low write rate is independent of the batch's elapsed-time warning. */
+    public function slowWrite(): bool
+    {
+        return $this->phase === 'write' && $this->phase_detail !== 'Discarding old data' && $this->silentFor() === null
+            && ($speed = $this->bytesPerSecond()) !== null && $speed < self::SLOW_WRITE_MIB_PER_SECOND * 1048576
+            && $this->progress_updated_at->getTimestamp() - $this->phase_started_at->getTimestamp() >= self::SLOW_WRITE_AFTER_SECONDS;
     }
 
     public function secondsLeft()

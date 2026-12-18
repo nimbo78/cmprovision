@@ -17,7 +17,7 @@
             @if ($cm->phase === 'failed')
             <div class="bg-neg-bg border-t-4 border-neg-bar rounded-b text-neg px-4 py-3 shadow-md mb-6" role="alert">
                 <p class="font-bold">Failed during {{ $advice['step'] ?? 'the start' }}</p>
-                <p class="text-sm">{{ $cm->phase_detail }}</p>
+                <p class="text-sm">{{ \App\Support\ModuleDiagnostics::failureDetail($cm) }}</p>
                 <p class="text-sm mt-2">{{ $advice['advice'] }}</p>
             </div>
             @else
@@ -40,8 +40,12 @@
                             @elseif ($cm->phase === 'failed')
                                 <span class="font-semibold text-neg">Failed</span>
                             @elseif ($cm->isActive())
-                                <span class="font-semibold">{{ $cm->phaseLabel() }}</span>
-                                @if (($percent = $cm->progressPercent()) !== null) &middot; {{ $percent }}% @endif
+                                <span @class(['font-semibold', 'text-verify' => $cm->phase === 'verify' && !$cm->silentFor()])>{{ $cm->phaseLabel() }}</span>
+                                @include('livewire.partials.run-progress', ['module' => $cm, 'run' => $cm->runProgress()])
+                                @if ($cm->slowWrite())
+                                    · {{ $fmt::speed($cm->bytesPerSecond()) }}
+                                    @include('livewire.partials.slow-write')
+                                @endif
                             @elseif ($cm->provisioning_started_at)
                                 Not completed
                             @else
@@ -108,8 +112,16 @@
                     <tr><td class="text-fg-muted">MAC</td><td class="font-mono">{{ $cm->mac }}</td></tr>
                     <tr><td class="text-fg-muted">Serial</td><td class="font-mono text-fg-muted">{{ $cm->serial }}</td></tr>
                     @foreach (['model' => 'Model', 'revision' => 'PCB revision', 'ram' => 'RAM', 'emmc' => 'eMMC', 'wifi' => 'Built-in Wi-Fi', 'sku' => 'Inferred SKU'] as $key => $label)
-                    <tr><td class="text-fg-muted">{{ $label }}</td><td>{{ $hardware[$key] }}</td></tr>
+                    <tr><td class="text-fg-muted">{{ $label }}</td><td><div class="flex flex-wrap items-center gap-x-1.5">{{ $hardware[$key] }}
+                        @if ($key === 'emmc')
+                            @include('livewire.partials.emmc-health', ['hw' => $hardware])
+                        @endif
+                    </div></td></tr>
                     @endforeach
+                    @if (array_key_exists('reserve', $hardware))
+                        <tr><td class="text-fg-muted">NAND flash</td>
+                            <td>{{ $hardware['emmc_chip'] ?? 'Unknown chip' }} · {{ $hardware['flash'] ?? 'Type unknown' }}</td></tr>
+                    @endif
                     <tr><td class="text-fg-muted">Board</td><td>{{ $cm->board_pending_since ? 'looking up the switch port…' : $cm->provisioning_board }}</td></tr>
                     <tr><td class="text-fg-muted">Project</td><td>{{ $cm->project ? $cm->project->name : '' }}</td></tr>
                     <tr><td class="text-fg-muted">Image</td><td>{{ $cm->image_filename }} <span class="text-xs text-fg-muted font-mono break-all">{{ $cm->image_sha256 }}</span></td></tr>

@@ -44,6 +44,29 @@ def catalyst(count, suffix="P-4X", name="rack"):
                 answering=True, blocks=blocks)
 
 
+def huawei_rack(vrp=False, management=None):
+    sw = catalyst(48)
+    sw.update(model="S5731-S48P4X" if vrp else "S5735-S48P4XE-V2", name="lab-rack",
+              power_inputs={"PWR1": "On", "PWR2": "No input"}, facts={"CPU": "23%", "RAM": "41%"})
+    for block in sw["blocks"]:
+        block["rows"] = 2
+        copper = block["label"] == "RJ45"
+        prefix = ("GigabitEthernet0" if copper else "XGigabitEthernet0") if vrp else ("GE1" if copper else "10GE1")
+        for port in block["ports"]:
+            port["name"] = f'{prefix}/0/{port["number"]}'
+        if vrp:
+            ports = block["ports"]
+            ports[::2], ports[1::2] = ports[1::2], ports[::2]
+    if management is None:
+        management = vrp
+    if management:
+        name = "MEth0/0/1" if vrp else "MEth0/0/0"
+        sw["blocks"].append(bank("MGMT", 1, [dict(number="M", name=name, endpoint="admin", state="free")]))
+    if not vrp:
+        sw["power_inputs"]["PWR3"] = "On"
+    return sw
+
+
 def industrial():
     copper = [dict(number=n, name=f'GE1/0/{n}', panel_y=y, endpoint=f'copper-{n}', state='free')
               for n, y in enumerate((0, 2, 4, 6, 9, 11, 13, 15), 1)]
@@ -160,6 +183,87 @@ class GraphicsTest(unittest.TestCase):
         self.assertIn("Waiting for a connected module", labels)
         self.assertNotIn("Device diagnostics", labels)
         self.assertNotIn("Device card", labels)
+
+    def test_huawei_rack_retains_the_paired_sfp_cages_and_all_management_and_power_indicators(self):
+        self.assertFalse(self.graphics.supports_full_map(huawei_rack(False, True)))
+        for vrp, management in ((True, True), (True, False), (False, False)):
+            sw = huawei_rack(vrp, management)
+            self.assertTrue(self.graphics.supports_full_map(sw))
+            for block in (sw["blocks"][0], sw["blocks"][4]):
+                ports = block["ports"]
+                with patch.dict(block, ports=[ports[1], ports[0], *ports[2:]]):
+                    self.assertFalse(self.graphics.supports_full_map(sw))
+            with patch.dict(sw, model=sw["model"]+"-UNKNOWN"):
+                self.assertFalse(self.graphics.supports_full_map(sw))
+            for size in ((1280, 720), (1920, 1080), (2560, 1080)):
+                frame, items = self.draw({"switches": [sw, catalyst(24), switch("spare", online=False),
+                                                      switch("spare-b", online=False)]}, size, view="map")
+                xy = dict(items)
+                self.assertEqual([label.split()[-1] for label, _ in items if label.startswith("RJ45 ")],
+                                 ["1–12", "13–24", "25–36", "37–48"])
+                for n in range(1, 49):
+                    self.assertIn(f"node-{n}", xy)
+                self.assertEqual(xy["fiber-1"][0], xy["fiber-2"][0])
+                for odd, even in (("node-1", "node-2"), ("node-47", "node-48"), ("fiber-1", "fiber-2")):
+                    top, bottom = (even, odd) if vrp else (odd, even)
+                    self.assertEqual(xy[top][0], xy[bottom][0])
+                    self.assertLess(xy[top][1], xy[bottom][1])
+                self.assertEqual(xy["fiber-1"][1], xy["fiber-3"][1])
+                self.assertGreater(xy["fiber-1"][0], xy["node-24"][0])
+                self.assertEqual("admin" in xy, management)
+                self.assertEqual("MGMT" in xy, management)
+                self.assertEqual("PWR3" in xy, not vrp)
+                self.assertIn("PWR2", xy)
+                self.assertIn("SFP+", xy)
+                self.assertTrue(all(0 <= x < frame.width and 0 <= y < frame.height for _, (x, y) in items))
+            if management:
+                with patch.dict(sw["blocks"][5]["ports"][0], name="MEth0/0/0" if vrp else "MEth0/0/1"):
+                    self.assertFalse(self.graphics.supports_full_map(sw))
+            sw["blocks"][4]["rows"] = 1
+            self.assertFalse(self.graphics.supports_full_map(sw))
+            sw["blocks"][4]["rows"] = 2
+            sw["blocks"][4]["ports"].pop()
+            self.assertFalse(self.graphics.supports_full_map(sw))
+
+    def test_s5735_stack_cages_are_a_separate_paired_column_on_both_maps(self):
+        switch = huawei_rack()
+        stack = bank("STACK", 2, [dict(number=n, name=f"10GE1/0/{n}", state="free", endpoint=f"stack-{n}",
+                                     info={"connector": "SFP+"}) for n in (5, 6)])
+        switch["blocks"].append(stack)
+        self.assertTrue(self.graphics.supports_full_map(switch))
+        for size in ((1280, 720), (1920, 1080), (2560, 1080)):
+            for view in ("map", "desk"):
+                with patch.object(self.graphics, "port_tile", wraps=self.graphics.port_tile) as tile:
+                    frame, items = self.draw({"switches": [switch]}, size, view=view, switch_offset=-1)
+                xy = dict(items)
+                self.assertIn("STACK", xy)
+                self.assertNotIn("MGMT", xy)
+                self.assertGreater(xy["stack-5"][0], xy["fiber-3"][0])
+                self.assertEqual(xy["stack-5"][0], xy["stack-6"][0])
+                self.assertEqual(xy["stack-5"][1], xy["fiber-3"][1])
+                self.assertEqual(xy["stack-6"][1], xy["fiber-4"][1])
+                calls = [c for c in tile.call_args_list if c.args[5] == "STACK"]
+                self.assertEqual([c.args[4]["number"] for c in calls], [5, 6])
+                self.assertTrue(all(not c.kwargs["show_poe"] for c in calls))
+                self.assertTrue(all(0 <= x < frame.width and 0 <= y < frame.height for _, (x, y) in items))
+        for change in (dict(rows=1), dict(ports=stack["ports"][1:]), dict(ports=stack["ports"][::-1]),
+                       dict(label="MGMT")):
+            with patch.dict(stack, **change):
+                self.assertFalse(self.graphics.supports_full_map(switch))
+        with patch.dict(stack["ports"][0], name="Stack-Port1/1"):
+            self.assertFalse(self.graphics.supports_full_map(switch))
+
+    def test_huawei_desk_does_not_show_power_on_fiber_or_management_ports(self):
+        for vrp in (True, False):
+            with patch.object(self.graphics, "port_tile", wraps=self.graphics.port_tile) as tile:
+                self.draw({"switches": [huawei_rack(vrp)]}, view="desk", switch_offset=-1)
+            power = {call.args[5]: call.kwargs.get("show_poe", True) for call in tile.call_args_list}
+            self.assertTrue(power["RJ45"])
+            self.assertFalse(power["SFP+"])
+            if vrp:
+                self.assertFalse(power["MGMT"])
+            else:
+                self.assertNotIn("MGMT", power)
 
     def test_verified_catalyst_chassis_displays_every_socket_in_physical_order(self):
         for count, suffix, size, palette in ((24, "P-4X", (1600, 900), "warm"), (48, "T-4G-E", (1600, 670), "warm-light"),
@@ -505,6 +609,42 @@ class GraphicsTest(unittest.TestCase):
                 self.assertNotIn("Switch ports", labels)
                 self.assertLess(labels["Devices on the stand"][0], labels["Device card"][0])
 
+    def test_emmc_wear_and_slow_write_reach_graphic_and_text_cards(self):
+        data = example()
+        row = data["modules"][0]
+        row.update(slow_write=True, speed=3*1048576)
+        row["hardware"].update(emmc="32 GB (detected)", wear="80-90%", flash="MLC (inferred)", wear_level="warning")
+        for size in ((1280, 720), (1920, 1080)):
+            _, items = self.draw(data, size=size, view="engineer")
+            self.assertIn("Slow write", dict(items))
+            self.assertTrue(any("life used 80-90%" in text for text, _ in items))
+        self.assertEqual("warn", self.graphics.tone(row))
+        self.assertIn("SLOW WRITE", board.frame(data, 160, 40, view="engineer", now=102).plain())
+        self.assertIn("life used 80-90%", " ".join(board.hardware_lines(row)))
+
+    def test_emmc_badge_uses_the_worse_reading_and_does_not_replace_the_phase(self):
+        data = example()
+        row = data["modules"][0]
+        row.update(slow_write=True, speed=3*1048576)
+        seen = []
+        original = self.graphics.Painter.chip
+
+        def capture(painter, x, y, value, tone="muted", *args, **kwargs):
+            if value == "eMMC":
+                seen.append(tone)
+            return original(painter, x, y, value, tone, *args, **kwargs)
+
+        with patch.object(self.graphics.Painter, "chip", capture):
+            for level, reserve, expected in [(None, None, None), ("normal", None, "good"),
+                                             ("unknown", None, "muted"), ("warning", None, "warn"),
+                                             ("normal", "Urgent", "bad")]:
+                row["hardware"].update(wear_level=level, reserve=reserve)
+                for view in ("desk", "engineer"):
+                    seen.clear()
+                    _, items = self.draw(data, size=(1280,720), view=view)
+                    self.assertIn("Slow write", dict(items))
+                    self.assertEqual(set(seen), {expected} if expected else set())
+
     def test_text_engineer_card_does_not_show_stale_port_readings(self):
         data = example()
         observed = dict(name="neighbor", state="quiet", port="sw Gi0/1", port_id="s:p1", detail="Link only")
@@ -703,6 +843,23 @@ class GraphicsTest(unittest.TestCase):
         m.update(state="stale", phase="write")
         labels = "\n".join(text for text, _ in self.draw(data)[1])
         self.assertIn("No report", labels)
+
+    def test_verifying_is_teal_on_tiles_and_cards_and_does_not_hide_warnings(self):
+        data = example()
+        m = data["modules"][0]
+        port = data["switches"][1]["blocks"][0]["ports"][0]
+        for phase, key in [("write", "run"), ("verify", "verify")]:
+            m.update(phase=phase)
+            self.assertEqual(self.graphics.tone(m), key)
+            self.assertEqual(board.port_mark(port, [m])[1], key)
+            for palette in ("warm", "warm-light", "neutral", "neutral-light"):
+                frame, _ = self.draw(data, palette=palette, view="desk")
+                colors = self.graphics.LIGHT if palette.endswith("-light") else self.graphics.DARK
+                self.assertIn(self.graphics.ImageColor.getrgb(colors[self.graphics.TINT[key]]), set(frame.getdata()))
+        m.update(state="stale")
+        self.assertEqual(self.graphics.tone(m), "warn")
+        m.update(state="fail")
+        self.assertEqual(self.graphics.tone(m), "bad")
 
     def test_running_diagnostics_separate_the_ink_of_the_phase_progress_and_serial(self):
         original = self.graphics.Painter.paint_label

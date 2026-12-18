@@ -167,7 +167,7 @@ class PoeRestart
     protected static function start(?string $user, callable $choose): array
     {
         $result = ['restarted' => [], 'unconfirmed' => [], 'skipped' => [], 'failed' => [], 'stayed_off' => [], 'busy' => false, 'error' => null];
-        $switches = EthernetSwitch::orderBy('id')->get();
+        $switches = EthernetSwitch::enabled()->orderBy('id')->get();
         if ($switches->isEmpty())
             return ['error' => 'No switch is set up: add one under Settings → Ethernet switches'] + $result;
         if (!$switches->contains(function ($switch) { return PoeControl::writable($switch->config()); }))
@@ -205,6 +205,9 @@ class PoeRestart
         }
         try
         {
+            // An operator may have disabled a target between drawing the map and taking its lock.
+            if (EthernetSwitch::enabled()->whereKey(array_keys($groups))->count() !== count($groups))
+                return ['error' => 'Switch selection changed. Refresh Ports before restarting.'] + $result;
             @set_time_limit($lockSeconds);
             $runs = [];
             foreach ($groups as $id => $group)

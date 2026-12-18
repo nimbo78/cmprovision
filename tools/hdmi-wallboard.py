@@ -372,7 +372,12 @@ CHIP = ['    .--------------------.', ' +--|    WLAN Pi M4+     |--+',
         ' |     | .--------. |      |', ' |     | |  eMMC  | |      |',
         " |     | '--------' |      |", " |     '------------'      |", ' +--+--+--+--+--+--+--+--+--+',
         '    |  |  |  |  |  |  |  |']
-INK = {'ok': 'good', 'run': 'run', 'fail': 'fail', 'stale': 'warn', 'unknown': 'dim', 'recognized': 'accent'}
+INK = {'ok': 'good', 'run': 'run', 'verify': 'verify', 'fail': 'fail', 'stale': 'warn', 'unknown': 'dim', 'recognized': 'accent'}
+
+
+def module_ink(module):
+    from display_details import display_state
+    return INK.get(display_state(module), 'dim')
 
 
 def identity(module):
@@ -389,20 +394,28 @@ def phase(module):
         return 'OUR SENSOR'
     if module.get('state') == 'stale':
         return 'NO REPORT'
+    if module.get('slow_write'):
+        return 'SLOW WRITE'
     return safe(module.get('phase', 'unknown')).upper()
 
 
 def slow_suffix(m):
     """' / SLOW +3:20': the run is that long past what the finished modules of its batch took; empty for a module that is not slow."""
-    return (' / SLOW +' + duration(m['slow'])) if m.get('slow') else ''
+    return (' / SLOW +' + duration(m['slow'])) if m.get('slow') and not m.get('slow_write') else ''
 
 
 def progress_text(m):
     """63% / 25.0 MiB/s / ETA 1:00 of a module that writes, as the device card says it; None when it has no percent or is done."""
-    if m.get('percent') is None or m.get('phase') == 'done':
+    if m.get('percent') is None or m.get('phase') in ('done', 'ready', 'failed'):
         return None
-    speed = ('%.1f MiB/s / ' % (m['speed'] / 1048576)) if m.get('speed') else ''
-    return str(m['percent']) + '% / ' + speed + 'ETA ' + duration(m.get('eta')) + slow_suffix(m)
+    return ' / '.join(filter(None, (str(m['percent']) + '%', run_timing(m)))) + slow_suffix(m)
+
+
+def run_timing(module):
+    """ETA includes the OS report when required, even when no byte counter is running."""
+    speed = '%.1f MiB/s' % (module['speed'] / 1048576) if module.get('speed') else ''
+    eta = 'ETA ' + duration(module['eta']) if module.get('eta') is not None else ''
+    return ' / '.join(filter(None, (speed, eta)))
 
 
 def rescue_banner(data):
@@ -540,7 +553,7 @@ def port_mark(port, modules):
         m = sorted(found, key=lambda m: ['fail', 'stale', 'run', 'unknown', 'ok'].index(m['state']))[0]
         mark = 'WAIT' if m['state'] == 'stale' else ('FAIL' if m['state'] == 'fail' else
                 ('DONE' if m['state'] == 'ok' else (str(m['percent']) + '%' if m.get('percent') is not None else phase(m)[:4])))
-        return mark, INK.get(m['state'], 'dim')
+        return mark, module_ink(m)
     # A free port stays a quiet empty frame, with its number: the panel keeps its shape and nothing flickers on it
     if port.get('state') == 'uplink':
         if port.get('server'):
@@ -728,15 +741,22 @@ def ports(c, x, y, width, height, switches, modules, tick, host=None, observatio
         return '[ ] switches' if len(switches) > 1 else '[ ] port pages'
 
 
+def storage_ink(module):
+    from display_details import emmc_ink
+    ink = emmc_ink(module.get('hardware'))
+    return {'bad': 'fail', 'muted': 'dim'}.get(ink, ink)
+
+
 def hardware_lines(module):
     """Display the server's interpretation, including unknowns; never infer a SKU in a renderer."""
+    from display_details import emmc_label
     hw = module.get('hardware')
     if not isinstance(hw, dict) or not hw:
         return []
     value = lambda key: safe(hw.get(key)) or 'Unknown'
     model = value('model').removeprefix('Raspberry Pi ')
     return [model + ' / Rev ' + value('revision'),
-            'RAM ' + value('ram') + ' / eMMC ' + value('emmc'),
+            'RAM ' + value('ram') + ' / eMMC ' + (safe(emmc_label(hw)) or 'Unknown'),
             'Wi-Fi ' + value('wifi'), 'SKU ' + value('sku')]
 
 
@@ -744,7 +764,7 @@ def detail(c, x, y, width, module, now, height=15):
     if module is None:
         c.wrap(x, y, 'Waiting for a connected module. Plug Ethernet into the provisioning switch.', width, 4, 'dim')
         return
-    ink = INK.get(module.get('state'), 'dim')
+    ink = 'warn' if module.get('slow_write') else module_ink(module)
     if module.get('state') == 'recognized':
         c.marquee(x, y, module['name'], width, 'accent')
         c.text(x, y + 1, identity(module), 'dim', width)
@@ -762,7 +782,7 @@ def detail(c, x, y, width, module, now, height=15):
         result = module.get('detail') if module.get('state') in ('fail', 'stale') else progress_text(module)
         c.marquee(x, y + 4, result or 'CYCLE ' + duration(module.get('cycle')), width, ink)
         for offset, line in enumerate(hardware):
-            c.marquee(x, y + 5 + offset, line, width, 'fg')
+            c.marquee(x, y + 5 + offset, line, width, storage_ink(module) if offset == 1 else 'fg')
         if height > 10 and module.get('advice'):
             c.wrap(x, y + 10, 'NEXT: ' + module['advice'], width, height - 10, 'warn')
         return
@@ -777,14 +797,13 @@ def detail(c, x, y, width, module, now, height=15):
         bar_width = max(10, min(width - 8, 36))   # room for '[', '] ' and '100%'
         fill = round(bar_width * max(0, min(100, pct)) / 100)
         c.text(x, y + 5, '[' + '#' * fill + '.' * (bar_width - fill) + '] ' + str(pct) + '%', ink, width)
-    c.text(x, y + 7, ('%.1f MiB/s / ETA %s' % (module['speed'] / 1048576, duration(module.get('eta'))))
-           if module.get('speed') else 'CYCLE ' + duration(module.get('cycle')), 'fg', width)
+    c.text(x, y + 7, run_timing(module) or 'CYCLE ' + duration(module.get('cycle')), 'fg', width)
     diag = module.get('diagnostics')
     c.text(x, y + 9, ('DIAG: ' + diag['source'] + ' / ' + age(diag['received_at'], now)) if diag else 'DIAG: no snapshot', 'dim', width)
     if module.get('detail'):
         c.wrap(x, y + 10, module['detail'], width, 1 if module.get('hardware') else 2, ink)
     for offset, line in enumerate(hardware):
-        c.marquee(x, y + 11 + offset, line, width, 'fg')
+        c.marquee(x, y + 11 + offset, line, width, storage_ink(module) if offset == 1 else 'fg')
 
 
 def desk(c, data, module, now, tick, switch_offset=0, show_device_card=True):
@@ -814,7 +833,7 @@ def table_rows(modules, unknown):
     rows = []
     for m in modules:
         result = (m.get('detail') or 'Verified sensor') if m.get('state') == 'recognized' else (progress_text(m) or ((m.get('detail') or 'Cycle ' + duration(m.get('cycle'))) + slow_suffix(m)))
-        ink = 'warn' if m.get('slow') and m['state'] == 'run' else INK.get(m['state'], 'dim')
+        ink = 'warn' if (m.get('slow') or m.get('slow_write')) and m['state'] == 'run' else module_ink(m)
         rows.append((safe(m['port']) + ' / ' + safe(m['name']), phase(m), result, ink))
     for u in unknown:
         quiet = u.get('state') == 'quiet'
@@ -858,7 +877,7 @@ def flow(c, data, module, now, tick):
     for i, m in enumerate(modules[start:start + capacity]):
         x, cy = (i % columns) * (width + 2), y + 2 + (i // columns) * (card_height + 1)
         c.box(x, cy, width, card_height, m['port'] + ' / ' + m['name'])
-        ink = INK.get(m['state'], 'dim')
+        ink = module_ink(m)
         for j, line in enumerate(['.-----.', '| CM4 |', "'-----'"]):
             c.text(x + 2, cy + 2 + j, line, ink)
         c.text(x + 12, cy + 2, phase(m), ink, width - 14)
@@ -899,16 +918,17 @@ def engineer(c, data, module, now, tick):
     if hardware and c.cols < 80:
         detail(c, 0, y, c.cols, module, now, height=min(14, c.rows - y - 5))
         return
-    ink = INK.get(module['state'], 'dim')
+    ink = 'warn' if module.get('slow_write') else module_ink(module)
     c.text(0, y, module['port'] + ' / ' + module['name'], 'accent')
     if hardware:
         # Reuse the illustration column so hardware never pushes error evidence or NEXT below the footer.
         hw = module['hardware']
+        from display_details import emmc_label
         c.text(0, y + 2, '[ HARDWARE ]', 'board', 33)
         for offset, (key, label) in enumerate((('model', 'Model'), ('revision', 'Rev'), ('ram', 'RAM'),
                                                ('emmc', 'eMMC'), ('wifi', 'Wi-Fi'), ('sku', 'SKU'))):
-            value = (safe(hw.get(key)) or 'Unknown').removeprefix('Raspberry Pi ')
-            c.marquee(0, y + 4 + offset, label + ' ' + value, 33, 'fg')
+            value = (safe(emmc_label(hw) if key == 'emmc' else hw.get(key)) or 'Unknown').removeprefix('Raspberry Pi ')
+            c.marquee(0, y + 4 + offset, label + ' ' + value, 33, storage_ink(module) if key == 'emmc' else 'fg')
     else:
         for i, line in enumerate(CHIP):
             c.text(0, y + 2 + i, line, 'board')
@@ -920,7 +940,7 @@ def engineer(c, data, module, now, tick):
         c.text(x, dy + row, ' '.join(SMALL[ch][row] for ch in word), ink)
     c.text(x, dy + 4, identity(module), 'dim')
     if progress_text(module):
-        c.text(x, dy + 5, progress_text(module), ink, c.cols - x)
+        c.text(x, dy + 5, ('SLOW WRITE / ' if module.get('slow_write') else '') + progress_text(module), ink, c.cols - x)
     run = ' / '.join(safe(v) for v in (module.get('project'), module.get('image'), module.get('os_state')) if v)
     if run:
         c.marquee(x, dy+8, run, c.cols-x, 'fg')
@@ -1083,7 +1103,7 @@ def web_palette(palette, path=WEB_CSS):
 
     bg = rgb('page')
     result = {name: rgb(token, bg) for name, token in dict(fg='text', dim='muted', accent='accent',
-              good='pos-text', run='info-text', fail='neg-text', warn='warn-text').items()}
+              good='pos-text', run='info-text', verify='verify-text', fail='neg-text', warn='warn-text').items()}
     return dict(result, bg=bg, board=result['accent'])
 
 
@@ -1267,26 +1287,33 @@ def access_frame(value, cols, rows, now=None):
     return c
 
 
-def colors(palette, qr=False):
+def colors(palette, qr=False, verifying=False):
     if not curses.has_colors():
-        result = dict.fromkeys(['fg', 'dim', 'accent', 'good', 'run', 'fail', 'warn', 'board', 'qr11'], 0)
+        result = dict.fromkeys(['fg', 'dim', 'accent', 'good', 'run', 'verify', 'fail', 'warn', 'board', 'qr11'], 0)
         result.update(qr00=curses.A_REVERSE, qr10=curses.A_REVERSE, qr01=curses.A_REVERSE)
         return result
     curses.start_color()
     slots = dict(fg=7, dim=6, accent=3, good=2, run=4, fail=1, warn=5, board=3)
     custom = curses.can_change_color()
+    if verifying and not qr:
+        # Linux consoles may have just eight colours. Lend the dim slot to
+        # verification only while it is visible. QR keeps its black/white slots.
+        if getattr(curses, 'COLORS', 8) > 8:
+            slots['verify'] = 8
+        else:
+            slots.update(dim=7, verify=6)
     if custom:
         rgb = web_palette(palette)
         if qr:
             rgb.update(dim=(0, 0, 0), warn=(255, 255, 255))
         for name, slot in dict(slots, bg=0).items():
-            if name == 'board':
+            if name == 'board' or (name == 'dim' and slot == slots['fg']):
                 continue
             # linux's initc terminfo multiplies by 255/1000 with integer division.
             # Round up here so every original 8-bit CSS channel survives exactly.
             curses.init_color(slot, *((channel * 1000 + 254) // 255 for channel in rgb[name]))
     else:
-        slots = dict(fg=7, dim=7, accent=3, good=2, run=6, fail=1, warn=3, board=3)
+        slots = dict(fg=7, dim=7, accent=3, good=2, run=4, fail=1, warn=3, board=3, verify=6)
     result = {}
     for index, (name, color) in enumerate(slots.items(), 1):
         curses.init_pair(index, color, 0)
@@ -1295,7 +1322,7 @@ def colors(palette, qr=False):
     if qr:
         black, white = (6, 5) if custom else (curses.COLOR_BLACK, curses.COLOR_WHITE)
         for index, (name, fg, bg) in enumerate((('qr00', white, white), ('qr11', black, black),
-                                               ('qr10', black, white), ('qr01', black, white)), 9):
+                                               ('qr10', black, white), ('qr01', black, white)), len(slots) + 1):
             curses.init_pair(index, fg, bg)
             result[name] = curses.color_pair(index)
     return result
@@ -1451,9 +1478,10 @@ def display(screen):
                                    step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset,
                                    show_device_card=show_device_card)
                 screen.timeout(int(SCROLL_SECONDS * 1000) if canvas.scrolls else 1000)
-                if graphical or (palette, bool(access)) != palette_name:
-                    inks = colors(palette, qr=bool(access))
-                    palette_name = (palette, bool(access))
+                verifying = any(ink == 'verify' for row in canvas.cells for _, ink in row)
+                if graphical or (palette, bool(access), verifying) != palette_name:
+                    inks = colors(palette, qr=bool(access), verifying=verifying)
+                    palette_name = (palette, bool(access), verifying)
                     screen.bkgd(' ', inks['fg'])
                     screen.clearok(True)
                 paint_console(screen, canvas, ox, oy, inks)

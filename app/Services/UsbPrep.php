@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Cm;
+use App\Models\Cmlog;
 use App\Models\Firmware;
 use App\Models\Project;
 use App\Models\Setting;
@@ -172,10 +173,48 @@ class UsbPrep
         if ($cm?->report_token && hash_equals($board->run, hash('sha256', $cm->report_token))) {
             if ($cm->isActive()) $cm->markFailed($reason);
             $cm->report_token = Str::random(40);
+            $cm->diagnostics_token = null;
+            $cm->diagnostics_requested_at = null;
             $cm->save();
         }
         $board->update(['state' => $state, 'error' => $reason]);
         Cache::forget('usb-project-script:'.$board->run);
+    }
+
+    /** A stopped batch can still hold a board. Identify polls do not prove that the writer is alive. */
+    public function silentWrites(?Collection $writes = null): Collection
+    {
+        return ($writes ?? $this->runningWrites())->filter(fn (UsbPrepBoard $board) => $board->module->silentFor());
+    }
+
+    /** Only report a phase from the current, matching USB attempt. */
+    public function runningWrites(): Collection
+    {
+        return UsbPrepBoard::where('state', 'running')
+            ->with('module:serial,mac,cid,project_id,phase,progress_updated_at,report_token,provisioning_board')
+            ->get()->filter(function (UsbPrepBoard $board) {
+                $cm = $board->module;
+                return $cm?->report_token && $board->run && hash_equals($board->run, hash('sha256', $cm->report_token))
+                    && $cm->mac === $board->mac && $cm->cid && strcasecmp($board->cid, $cm->cid) === 0
+                    && $cm->project_id === $board->project_id;
+            })->keyBy('serial');
+    }
+
+    /** Recheck the displayed attempt and last progress under the same lock as module reports. */
+    public function markInterrupted(string $batchId, string $serial, int $attempt, int $lastReport): bool
+    {
+        return DB::transaction(function () use ($batchId, $serial, $attempt, $lastReport) {
+            $board = $this->silentWrites()->get($serial);
+            if (!$board || $board->batch_id !== $batchId || $board->attempt !== $attempt
+                || $board->module->progress_updated_at->timestamp !== $lastReport) return false;
+
+            $reason = 'Operator marked the USB batch write as interrupted after the board stopped reporting.';
+            $this->cancelBoard($board, $reason);
+            Cmlog::create(['cm' => $board->mac, 'board' => $board->module->provisioning_board,
+                'loglevel' => 'warning', 'msg' => $reason]);
+            $this->cleanupEeprom($batchId);
+            return true;
+        });
     }
 
     public function allowRetry(string $batchId, string $serial, int $attempt): bool

@@ -78,6 +78,37 @@ class PortsPageTest extends TestCase
             'phase_started_at' => now()->subMinute(), 'polled_at' => now()]);
     }
 
+    public function test_a_pending_os_check_without_a_learned_mac_prevents_an_early_all_done_verdict(): void
+    {
+        $this->switchWithModule();
+        $cm = Cm::create(['serial' => '1000000000000002', 'mac' => '02:00:00:00:00:02', 'phase' => 'firstboot',
+            'os_check' => 'waiting', 'phase_started_at' => now(), 'provisioning_started_at' => now()->subMinutes(4)]);
+        $page = Livewire::test(Ports::class)->assertDontSee('All done')->assertSee('1 still in progress')
+            ->assertSee('Waiting for OS check')->assertViewHas('map', fn ($map) => !isset($map['owners'][$cm->mac]));
+        $this->fake->tables[''][MacTable::OID_HUAWEI_FDB_PORT.'.2.0.0.0.0.2.10.0'] = 7;
+        $this->fake->tables[''][SwitchSnapshot::OID_IFOPERSTATUS.'.7'] = 1;
+        $this->travel(70)->seconds();
+        $page->call('$refresh')->assertSee('1 still in progress')->assertDontSee('Waiting for OS check');
+        $cm->update(['os_check' => 'passed', 'phase' => 'done', 'os_checked_at' => now(), 'provisioning_complete_at' => now()]);
+        $page->call('$refresh')->assertSee('All done');
+    }
+
+    public function test_a_recent_unmapped_os_failure_or_timeout_is_reported_without_offering_a_power_cycle(): void
+    {
+        $this->switchWithModule();
+        $cm = Cm::create(['serial' => '1000000000000003', 'mac' => '02:00:00:00:00:03', 'phase' => 'firstboot',
+            'os_check' => 'waiting', 'phase_started_at' => now(), 'provisioning_started_at' => now()->subMinutes(4)]);
+        $page = Livewire::test(Ports::class)->assertSee('Waiting for OS check');
+        $cm->os_check = 'failed';
+        $cm->markFailed(Cm::OS_NO_REPORT)->save();
+        $page->call('$refresh')->assertDontSee('All done')->assertSee('1 failed')->assertSee('OS check failed')->assertDontSee('Restart failed (')
+            ->assertViewHas('map', fn ($map) => $map['summary']['counts']['fail'] === 0);
+        $cm->update(['os_checked_at' => now(), 'phase_detail' => 'A service failed']);
+        $page->call('$refresh')->assertDontSee('All done')->assertSee('OS check failed');
+        $this->travel(Cm::ON_BENCH_SECONDS + 1)->seconds();
+        $page->call('$refresh')->assertSee('All done')->assertDontSee('OS check failed');
+    }
+
     public function test_the_verified_panel_keeps_sfp_selection_on_its_logical_interface()
     {
         $switch = SwitchRow::put(['ip' => '192.0.2.10', 'snmp_community' => 'public']);
@@ -106,6 +137,75 @@ class PortsPageTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->get('/dashboard')->assertSee('href="'.route('ports').'"', false);
         $this->get('/ports')->assertOk()->assertSeeLivewire('ports')->assertSee('No switch is set up');
+    }
+
+    public function test_huawei_rack_selection_uses_the_switch_and_interface_index_across_media_and_displays(): void
+    {
+        $agents = [];
+        foreach (['S5731-S48P4X', 'S5735-S48P4XE-V2'] as $i => $model) {
+            $ip = '192.0.2.'.(40 + $i);
+            $switch = EthernetSwitch::create(['host' => $ip, 'community' => 'fixture']);
+            $table = [
+                SwitchSnapshot::OID_SYSNAME.'.0' => 'bench-rack-'.$i,
+                SwitchSnapshot::OID_ENT_CLASS.'.1' => 3,
+                SwitchSnapshot::OID_ENT_MODEL.'.1' => $model,
+                SwitchSnapshot::OID_ENT_SERIAL.'.1' => 'fixture-'.$i,
+            ];
+            $names = [4 => $i ? 'MEth0/0/0' : 'MEth0/0/1'];
+            for ($n = 1; $n <= 48; $n++)
+                $names[100 + $n] = ($i ? 'GE1/0/' : 'GigabitEthernet0/0/').$n;
+            for ($n = 1; $n <= 4; $n++)
+                $names[200 + $n] = ($i ? '10GE1/0/' : 'XGigabitEthernet0/0/').$n;
+            foreach ($names as $index => $name)
+                $table += [SwitchSnapshot::OID_IFNAME.'.'.$index => $name, SwitchSnapshot::OID_IFTYPE.'.'.$index => 6,
+                           SwitchSnapshot::OID_IFCONNECTOR.'.'.$index => 1, SwitchSnapshot::OID_IFOPERSTATUS.'.'.$index => 2];
+            if ($i) {
+                foreach ([307 => '10GE1/0/6', 410 => '10GE1/0/5', 500 => 'Stack-Port1/2'] as $index => $name)
+                    $table += [SwitchSnapshot::OID_IFNAME.'.'.$index => $name, SwitchSnapshot::OID_IFTYPE.'.'.$index => 1,
+                               SwitchSnapshot::OID_IFCONNECTOR.'.'.$index => $index === 500 ? 2 : 1,
+                               SwitchSnapshot::OID_IFOPERSTATUS.'.'.$index => $index === 410 ? 1 : 2];
+            }
+            // Stale telemetry attached to a management port, optical uplink or stack cage.
+            foreach ([4, 201, 410] as $idx)
+                $table[Poe::OID_HW_CONSUMING.'.'.$idx] = 6900;
+            $agents[$ip] = new FakeSnmp(['' => $table]);
+            $ids[$i] = $switch->id;
+        }
+        $this->bindSwitches($agents);
+        $page = Livewire::test(Ports::class)->assertSee('S5731-S48P4X')->assertSee('S5735-S48P4XE-V2')
+            ->assertSee('MGMT')->assertSeeHtml('aria-label="PWR3: Unknown"')
+            ->call('select', 's'.$ids[0].'p4')->assertViewHas('tile', fn ($t) => $t['name'] === 'MEth0/0/1' && $t['aside'] && !$t['poe'])
+            ->assertDontSee('MEth0/0/0')
+            ->assertDontSeeHtml('wire:key="s'.$ids[1].'p4"')
+            ->call('select', 's'.$ids[0].'p101')->assertViewHas('tile', fn ($t) => $t['name'] === 'GigabitEthernet0/0/1' && !$t['sfp'])
+            ->call('select', 's'.$ids[1].'p101')->assertSee('no reading')
+            ->call('select', 's'.$ids[1].'p201')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/1' && $t['sfp'] && !$t['poe'])
+            ->assertDontSee('no reading');
+        $page->assertSee('STACK')->assertDontSee('Stack-Port1/2')
+            ->call('select', 's'.$ids[1].'p410')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/5'
+                && $t['state'] === 'uplink' && !$t['poe'] && $t['aside'] && $t['sfp'])
+            ->call('select', 's'.$ids[1].'p307')->assertViewHas('tile', fn ($t) => $t['name'] === '10GE1/0/6' && !$t['link_up']);
+        $this->assertSame(10, substr_count($page->html(), 'data-connector="SFP+"'));
+        $this->assertSame(2, substr_count($page->html(), '--tile: 46px'));
+        foreach (app(WallboardSnapshot::class)->current()['switches'] as $i => $display) {
+            $this->assertTrue($display['verified_layout']);
+            if ($display['model'] === 'S5731-S48P4X') {
+                $this->assertCount(6, $display['blocks']);
+                $this->assertSame('MGMT', $display['blocks'][5]['label']);
+                $this->assertSame('M', $display['blocks'][5]['ports'][0]['number']);
+            } else {
+                $this->assertSame(['RJ45', 'RJ45', 'RJ45', 'RJ45', 'SFP+', 'STACK'], array_column($display['blocks'], 'label'));
+                $this->assertCount(54, array_merge(...array_column($display['blocks'], 'ports')));
+                $this->assertSame(['s'.$ids[1].'p410', 's'.$ids[1].'p307'], array_column($display['blocks'][5]['ports'], 'port_id'));
+                $this->assertSame([5, 6], array_column($display['blocks'][5]['ports'], 'number'));
+                $this->assertSame('SFP+', $display['blocks'][5]['ports'][0]['info']['connector']);
+            }
+            $this->assertSame(2, $display['blocks'][4]['rows']);
+            $first = $display['model'] === 'S5731-S48P4X' ? 1 : 0;
+            $this->assertSame('s'.$ids[$i].'p101', $display['blocks'][0]['ports'][$first]['port_id']);
+            $this->assertSame('s'.$ids[$i].'p201', $display['blocks'][4]['ports'][$first]['port_id']);
+            $this->assertSame('SFP+', $display['blocks'][4]['ports'][0]['info']['connector']);
+        }
     }
 
     public function test_industrial_huawei_ports_keep_their_physical_positions_and_selection_on_web_and_displays()
@@ -544,6 +644,45 @@ class PortsPageTest extends TestCase
             ->call('select', 'p8')->assertSet('selected', null);
     }
 
+    public function test_trace_uses_reciprocal_chassis_evidence_and_preserves_the_selected_interface()
+    {
+        $this->switchWithModule();
+        $second = $this->secondFakeSwitch();
+        $a = '0200000000a1';
+        $b = '0200000000b2';
+        $this->fake->tables[''][SwitchSnapshot::OID_IFOPERSTATUS.'.6'] = 1;
+        foreach ([[$this->fake, 6, $a, $b], [$second, 8, $b, $a]] as [$fake, $index, $local, $peer]) {
+            $fake->tables[''][SwitchSnapshot::OID_BRIDGE_ADDRESS.'.0'] = hex2bin($local);
+            $fake->tables[''][SwitchSnapshot::OID_IFALIAS.'.'.$index] = 'shared description';
+            foreach ([4 => 4, 5 => hex2bin($peer), 8 => 'shared description'] as $col => $value)
+                $fake->tables[''][\App\Services\Switch\Neighbors::OID_LLDP_REM.'.'.$col.'.0.'.$index.'.1'] = $value;
+        }
+        $page = Livewire::test(Ports::class)
+            ->assertViewHas('cables', fn ($list) => count($list) === 1)
+            ->assertSeeHtml('data-peer="sw02" data-interface="SW02 · GE0/0/3"')
+            ->assertSeeHtml('data-peer="sw01" data-interface="SW01 · GE0/0/1"')
+            ->assertSeeHtml('aria-controls="switch-details-1"')
+            ->call('select', 's1p6')
+            ->assertViewHas('tile', fn ($t) => $t['ifIndex'] === 6 && $t['switch_id'] === 1)
+            ->assertViewHas('trace', fn ($trace) => array_column($trace, 'key') === ['s1p6', 's2p8'])
+            ->assertSeeHtml('class="ports-trace"')
+            ->call('select', 's2p8')
+            ->assertViewHas('tile', fn ($t) => $t['ifIndex'] === 8 && $t['switch_id'] === 2)
+            ->assertDontSeeHtml('wire:click="restart(\'s2p8\')"')
+            ->call('select', null)->assertDontSeeHtml('class="ports-trace"')
+            ->call('select', 's1p6');
+        $settings = Livewire::test(\App\Http\Livewire\SwitchSettings::class)->call('setEnabled', 2, false);
+        $page->call('$refresh')->assertSee('Disabled')->assertDontSee('Offline')
+            ->assertViewHas('trace', null)->assertDontSeeHtml('data-peer="sw02"')
+            ->assertViewHas('tile', fn ($t) => $t['state'] === 'uplink' && !$t['link']);
+        $settings->call('setEnabled', 2, true);
+        $page->call('$refresh')->assertSeeHtml('class="ports-trace"');
+        $second->timeout = true;
+        Carbon::setTestNow(now()->addMinute());
+        $page->call('$refresh')->assertSee('Offline')->assertDontSeeHtml('class="ports-trace"')
+            ->assertDontSeeHtml('data-peer="sw02"');
+    }
+
     public function test_a_link_between_the_switches_is_drawn_as_one()
     {
         $this->switchWithModule();
@@ -599,6 +738,15 @@ class PortsPageTest extends TestCase
             ->assertSee('1 booting')
             ->call('select', 's1p6')
             ->assertSeeHtml('A Raspberry Pi is on this port and has not asked the server yet: <span class="ports-serial">e4:5f:01:62:9f:d4</span>');
+    }
+
+    public function test_verifying_has_its_own_colour_and_stays_in_the_running_filter(): void
+    {
+        $cm = $this->switchWithModule();
+        $cm->update(['phase' => 'verify', 'provisioning_complete_at' => null, 'progress_updated_at' => now()]);
+        Livewire::test(Ports::class)->assertSee('1 running')->assertSeeHtml('ports-verify')->assertSee('Verifying');
+        $cm->update(['phase' => 'write']);
+        Livewire::test(Ports::class)->assertSeeHtml('ports-run')->assertDontSeeHtml('ports-verify');
     }
 
     public function test_booting_and_silent_ports_count_as_in_progress_not_as_running()

@@ -1,0 +1,1 @@
+<span class="cmp-chip cmp-chip-stale" title="Average below {{ \App\Models\Cm::SLOW_WRITE_MIB_PER_SECOND }} MiB/s after {{ \App\Models\Cm::SLOW_WRITE_AFTER_SECONDS }} seconds. The module is still reporting.">Slow write</span>

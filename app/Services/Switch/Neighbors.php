@@ -49,6 +49,13 @@ class Neighbors
         $this->id = $id;
     }
 
+    /** A saved address may now refer to a switch at another site. */
+    public static function forget(string $host): void
+    {
+        foreach (['', ':last', ':cdp-down', ':failing'] as $suffix)
+            Cache::forget('switch-neighbors:'.$host.$suffix);
+    }
+
     /** $ports: the switch's Ethernet ports as SwitchSnapshot builds them ([ifIndex => ['name' => ...]]) */
     public function read(array $ports): array
     {

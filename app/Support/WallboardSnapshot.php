@@ -83,6 +83,10 @@ class WallboardSnapshot
                 ->orWhere(function ($q) { $q->whereIn('phase', Cm::ACTIVE_PHASES)->where('provisioning_started_at', '>', now()->subHours(Cm::ACTIVE_HOURS)); })
                 ->orderBy('serial')->limit(96)->get() as $cm)
                 $modules[$cm->serial] = $this->module($cm, 'Port unknown', $batch?->slow[$cm->id] ?? null);
+        else
+            // Keep the result visible through the next poll after the OS report.
+            foreach (Stand::unmappedChecks($stand, self::WALLBOARD_SECONDS) as $cm)
+                $modules[$cm->serial] = $this->module($cm, $cm->phase === 'firstboot' ? 'Reboot' : 'Port ?', $batch?->slow[$cm->id] ?? null);
 
         // USB observations are separate from provisioning runs and never increase batch success/failure counts.
         foreach (UsbDiagnosticReport::where('received_at', '>', now()->subSeconds(Cm::ON_BENCH_SECONDS))
@@ -231,6 +235,7 @@ class WallboardSnapshot
         $end = $finished ?? now();
         $advice = FailureAdvice::for($cm);
         $short = ShortCause::for($cm);
+        $progress = $cm->runProgress();
         // A module is named by its host name or its MAC; the serial only identifies the row (it matches the ports)
         return ['serial' => $cm->serial, 'mac' => $cm->mac, 'hostname' => trim((string) $cm->hostname) ?: null,
             // the front panel: the step by the percent, what went wrong in short and in full, its exit codes
@@ -240,9 +245,10 @@ class WallboardSnapshot
             'project_id' => $cm->project_id, 'image' => $cm->image_filename, 'started_at' => $cm->provisioning_started_at?->getTimestamp(),
             'started' => $cm->provisioning_started_at?->local()->format('Y-m-d H:i T'),
             'finished' => $finished?->local()->format('Y-m-d H:i T'),
-            'phase' => $cm->usb_prep_at !== null && $cm->phase === 'done' ? 'ready' : $cm->phase, 'state' => StandMap::moduleState($cm), 'detail' => $cm->phase_detail,
-            'percent' => $cm->progressPercent(), 'speed' => $cm->bytesPerSecond(), 'eta' => $cm->secondsLeft(),
-            'bytes' => $cm->progress_bytes, 'total' => $cm->progress_total,
+            'phase' => $cm->usb_prep_at !== null && $cm->phase === 'done' ? 'ready' : $cm->phase, 'state' => StandMap::moduleState($cm),
+            'detail' => $cm->phase === 'failed' ? ModuleDiagnostics::failureDetail($cm) : $cm->phase_detail,
+            'percent' => $progress->percent, 'speed' => $cm->bytesPerSecond(), 'eta' => $progress->eta,
+            'bytes' => $cm->progress_bytes, 'total' => $cm->progress_total, 'slow_write' => $cm->slowWrite(),
             'cycle' => $cm->provisioning_started_at ? max(0, $end->getTimestamp() - $cm->provisioning_started_at->getTimestamp()) : null,
             'silent' => $cm->silentFor(), 'slow' => $slow, 'os_state' => $cm->os_state,
             'diagnostics' => $this->diagnostics($cm->storage_diagnostics, $cm->storage_diagnostics_at),

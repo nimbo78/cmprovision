@@ -32,6 +32,74 @@ class SwitchFrontPanelTest extends TestCase
         $this->assertSame(['port-Gi0/11', 'port-Gi0/12'], array_column($fiber, 'key'), 'select/PoE actions keep their original keys');
     }
 
+    public static function huaweiRackModels(): array
+    {
+        return [
+            ['S5731-S48P4X', 'GigabitEthernet0/0/', 'XGigabitEthernet0/0/', 'MEth0/0/1'],
+            ['S5731-S48P4X', 'GE0/0/', 'XGE0/0/', null],
+            ['S5735-S48P4XE-V2', 'GE1/0/', '10GE1/0/', null],
+        ];
+    }
+
+    #[DataProvider('huaweiRackModels')]
+    public function test_huawei_rack_keeps_only_the_connectors_on_the_exact_model(
+        string $model, string $ge, string $xge, ?string $management
+    ): void {
+        $ports = [...$this->ports($ge, 48), ...$this->ports($xge, 4)];
+        if ($management)
+            $ports[] = ['name' => $management, 'key' => 'management', 'number' => 1];
+        $panel = SwitchFrontPanel::resolve($model, array_reverse($ports));
+        $this->assertNotNull($panel);
+        $this->assertNull(SwitchFrontPanel::resolve($model.'-UNKNOWN', $ports));
+        $this->assertNull(SwitchFrontPanel::resolve('CloudEngine S5735-S-V2', $ports));
+        $blocks = $panel['blocks'];
+        $this->assertCount($management ? 6 : 5, $blocks);
+        $bottomFirst = $model === 'S5731-S48P4X';
+        $columns = $bottomFirst ? [2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11] : range(1, 12);
+        foreach (array_slice($blocks, 0, 4) as $i => $block) {
+            $this->assertSame('RJ45', $block['label']);
+            $this->assertSame(2, $block['rows']);
+            foreach ($columns as $j => $offset) {
+                $number = 12 * $i + $offset;
+                $this->assertSame($number, $block['tiles'][$j]['panel_number']);
+                $this->assertSame('port-'.$ge.$number, $block['tiles'][$j]['key']);
+            }
+        }
+        $this->assertSame('SFP+', $blocks[4]['label']);
+        $this->assertSame(2, $blocks[4]['rows']);
+        $cages = $bottomFirst ? [2, 1, 4, 3] : [1, 2, 3, 4];
+        foreach ($cages as $j => $number) {
+            $this->assertSame($number, $blocks[4]['tiles'][$j]['panel_number']);
+            $this->assertSame('port-'.$xge.$number, $blocks[4]['tiles'][$j]['key']);
+        }
+        if ($management) {
+            $this->assertSame('MGMT', $blocks[5]['label']);
+            $this->assertSame('management', $blocks[5]['tiles'][0]['key']);
+        }
+        $otherManagement = $model === 'S5731-S48P4X' ? 'MEth0/0/0' : 'MEth0/0/1';
+        foreach ([array_slice($ports, 1), [...$ports, $ports[0]], [...$ports, ['name' => $xge.'5']],
+                  [...$ports, ['name' => $otherManagement]],
+                  [...$ports, ['name' => 'GE2/0/1']], [...$ports, ['name' => 'MEth0/0/2']]] as $bad)
+            $this->assertNull(SwitchFrontPanel::resolve($model, $bad));
+    }
+
+    public function test_s5735_stack_pair_follows_the_four_sfp_uplinks_and_retains_keys(): void
+    {
+        $ports = [...$this->ports('GE1/0/', 48), ...$this->ports('10GE1/0/', 6)];
+        $model = 'S5735-S48P4XE-V2';
+        $blocks = SwitchFrontPanel::resolve($model, array_reverse($ports))['blocks'];
+        $this->assertSame(['RJ45', 'RJ45', 'RJ45', 'RJ45', 'SFP+', 'STACK'], array_column($blocks, 'label'));
+        $this->assertSame(2, $blocks[5]['rows']);
+        $this->assertSame([5, 6], array_column($blocks[5]['tiles'], 'panel_number'));
+        $this->assertSame(['SFP+', 'SFP+'], array_column($blocks[5]['tiles'], 'connector'));
+        $this->assertSame(['port-10GE1/0/5', 'port-10GE1/0/6'], array_column($blocks[5]['tiles'], 'key'));
+        $this->assertCount(54, array_unique(array_column(array_merge(...array_column($blocks, 'tiles')), 'key')));
+        $this->assertNull(SwitchFrontPanel::resolve('S5735-S48P4XEZ-V2', $ports));
+        $this->assertNull(SwitchFrontPanel::resolve($model, [...$ports, $ports[53]]));
+        unset($ports[52]);
+        $this->assertNull(SwitchFrontPanel::resolve($model, $ports));
+    }
+
     public static function fixedCiscoModels(): array
     {
         return [

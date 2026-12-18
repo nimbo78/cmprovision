@@ -7,7 +7,10 @@
     <div class="grid">
         <section><h2>Hardware</h2><dl>
             @foreach (array_merge(['serial'=>$report['identity']['serial']], $report['hardware']) as $key => $value)
-                @if (is_scalar($value) || $value === null)<div><dt>{{ ucfirst(str_replace('_', ' ', $key)) }}</dt><dd>{{ $value ?? 'Unknown' }}</dd></div>@endif
+                @if (is_scalar($value) || $value === null)
+                    <div><dt>{{ ['wear'=>'eMMC lifetime used', 'wear_saved'=>'Reading from earlier in this boot', 'emmc_chip'=>'eMMC chip', 'flash'=>'NAND type', 'reserve'=>'Spare blocks'][$key] ?? ucfirst(str_replace('_', ' ', $key)) }}</dt>
+                        <dd>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : ($value ?? 'Unknown') }}</dd></div>
+                @endif
             @endforeach
         </dl></section>
         <section><h2>Provisioning</h2>

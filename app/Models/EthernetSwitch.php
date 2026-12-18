@@ -18,7 +18,15 @@ class EthernetSwitch extends Model
 
     protected $hidden = self::SECRETS;
 
-    protected $casts = ['own_macs' => 'array', 'links' => 'array'];
+    protected $attributes = ['enabled' => true];
+
+    protected $casts = ['own_macs' => 'array', 'links' => 'array', 'enabled' => 'boolean'];
+
+    /** Polling and power operations opt in. Saved addresses and MACs remain protected even when paused. */
+    public function scopeEnabled($query)
+    {
+        return $query->where('enabled', true);
+    }
 
     protected static function booted()
     {

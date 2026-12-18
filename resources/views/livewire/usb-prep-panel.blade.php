@@ -26,6 +26,8 @@
         <div class="mt-1 text-sm" aria-live="polite">
             @if ($error)
                 <p class="text-neg" role="alert">{{ $error }}</p>
+            @elseif (session('usbInterrupted'))
+                <p class="text-fg-muted">{{ session('usbInterrupted') }}</p>
             @endif
             @if (!$active && $choosing)
                 <p class="mb-2 text-fg-muted">Boot over USB and write the image over Ethernet in one pass. Keep both cables connected until Done.</p>
@@ -89,9 +91,11 @@
                             <tbody>
                                 @foreach ($batchBoards as $board)
                                     @php
+                                        $silent = $silentWrites->get($board->serial);
                                         [$chip, $status] = match ($board->state) {
                                             'issued' => ['cmp-chip-idle', 'Waiting to start'],
-                                            'running' => ['cmp-chip-run', 'Writing'],
+                                            'running' => $silent ? ['cmp-chip-stale', 'No report']
+                                                : ($verifying->has($board->serial) ? ['cmp-chip-verify', 'Verifying'] : ['cmp-chip-run', 'Writing']),
                                             'done' => ['cmp-chip-ok', 'Done'],
                                             'failed' => ['cmp-chip-fail', 'Failed'],
                                             'blocked' => ['cmp-chip-fail', 'Retry blocked'],
@@ -102,13 +106,16 @@
                                         <td id="usb-board-{{ $board->serial }}">
                                             <a href="{{ route('cm', $board->mac ?: $board->serial) }}" class="text-link hover:underline">{{ $board->hostname ?: $board->serial }}</a>
                                             @if ($board->hostname)<div class="font-mono text-xs text-fg-muted">{{ $board->serial }}</div>@endif
+                                            @if ($silent)<div class="font-mono text-xs text-fg-muted">{{ $board->mac }}</div>@endif
                                         </td>
                                         <td>
                                             <span class="cmp-chip {{ $chip }}"><span class="dot"></span>{{ $status }}</span>
                                             @if ($board->error)<p class="text-neg break-words">{{ $board->error }}</p>@endif
                                         </td>
                                         <td class="text-right">
-                                            @if (in_array($board->state, ['done', 'failed', 'blocked'], true))
+                                            @if ($silent)
+                                                @include('livewire.partials.usb-interrupted-action')
+                                            @elseif (in_array($board->state, ['done', 'failed', 'blocked'], true))
                                                 <button type="button" wire:click="flashAgain(@js($batch['id']), @js($board->serial), {{ $board->attempt }})" wire:loading.attr="disabled" aria-describedby="usb-board-{{ $board->serial }}" class="cmp-btn cmp-btn-secondary">Flash again</button>
                                             @endif
                                         </td>
@@ -118,10 +125,10 @@
                         </table>
                     </div>
                 @endif
-            @elseif (!$latest)
+            @elseif (!$latest && $silentWrites->isEmpty())
                 <p>Connect a board over USB</p>
                 <p class="text-fg-muted">Waiting for a board · <a href="{{ route('settings', ['tab' => 'provisioning']) }}#usb-prep" class="text-link hover:underline">Settings</a></p>
-            @else
+            @elseif ($latest)
                 <p>
                     @if ($latest->phase === 'done')
                         <span class="cmp-chip cmp-chip-ok"><span class="dot"></span>ready</span>
@@ -145,6 +152,15 @@
                     <p class="text-fg-muted">Wait for ready, or both LEDs fading in turn</p>
                 @endif
             @endif
+            @foreach ($silentWrites->where('batch_id', '!=', $batch['id'] ?? null) as $silent)
+                <div class="cmp-usb-options mt-2" wire:key="usb-previous-{{ $silent->batch_id }}-{{ $silent->serial }}-{{ $silent->attempt }}">
+                    <div class="min-w-0">
+                        <div class="text-warn">Previous USB → ETH batch · No report</div>
+                        <a class="text-link hover:underline break-all" href="{{ route('cm', $silent->mac) }}">{{ $silent->mac }}</a>
+                    </div>
+                    @include('livewire.partials.usb-interrupted-action')
+                </div>
+            @endforeach
         </div>
     </section>
 </div>

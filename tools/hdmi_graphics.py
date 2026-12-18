@@ -22,17 +22,19 @@ FONTS = {"regular": "nunito-v16-latin-regular.woff", "bold": "nunito-v16-latin-7
          "mono": "jetbrains-mono-700.woff2"}
 DARK = dict(bg="#161412", surface="#211e1b", raised="#2c2824", line="#403a34", fg="#faf4ec",
             muted="#b6a99b", accent="#ffa565", tint="#3e2b1e", good="#8ad4ad", green="#23392e",
-            run="#a0c8f6", blue="#263444", warn="#ebbf72", amber="#3b3121", bad="#faa69a", red="#422a27")
+            run="#a0c8f6", blue="#263444", verify="#63dce2", teal="#15393d",
+            warn="#ebbf72", amber="#3b3121", bad="#faa69a", red="#422a27")
 LIGHT = dict(bg="#f8f5f0", surface="#fffdfa", raised="#f4ede4", line="#ded6cc", fg="#29241f",
              muted="#6e655b", accent="#a94812", tint="#fbe7d5", good="#216747", green="#e1f1e7",
-             run="#285f9b", blue="#e4eef9", warn="#8a5b12", amber="#faeac6", bad="#a33931", red="#f8e2df")
+             run="#285f9b", blue="#e4eef9", verify="#006b74", teal="#d9f4f3",
+             warn="#8a5b12", amber="#faeac6", bad="#a33931", red="#f8e2df")
 NEUTRAL_DARK = dict(bg="#121214", surface="#1c1c20", raised="#25252b", line="#45454d", fg="#f7f7fa",
                     muted="#b1b1bc", accent="#a5b4fc", tint="#292941")
 NEUTRAL_LIGHT = dict(bg="#f5f5f7", surface="#ffffff", raised="#eeeef1", line="#d9d9df", fg="#27272b",
                      muted="#62626c", accent="#484ba0", tint="#ededfc")
 TINT = dict(muted="raised", fg="raised", good="green", run="blue", warn="amber", bad="red",
-            accent="tint", local="local_tint")
-STATE = dict(ok="good", run="run", fail="bad", stale="warn", recognized="accent")
+            verify="teal", accent="tint", local="local_tint")
+STATE = dict(ok="good", run="run", verify="verify", fail="bad", stale="warn", recognized="accent")
 VIEWS = dict(desk="Stand console", map="Full switch map", flow="All device cards", engineer="Device diagnostics")
 
 
@@ -307,13 +309,17 @@ class PortMap:
             switch = self.switches[index]
             industrial = industrial_columns(switch)
             groups, used = [], 0
-            for block in object_rows(switch.get("blocks")):
+            blocks = object_rows(switch.get("blocks"))
+            for i, block in enumerate(blocks):
                 rows = block["rows"] if industrial else (2 if block.get("rows") in (2,"2") else 1)
                 ports = object_rows(block.get("ports"))
+                # Keep the paired STACK column with the SFP+ bank across desk page breaks.
+                paired = (switch.get("model") == "S5735-S48P4XE-V2" and block.get("label") == "SFP+" and
+                          i+1 < len(blocks) and blocks[i+1].get("label") == "STACK" and columns >= 3)
                 for offset in range(0, len(ports), columns*rows):
                     chunk = ports[offset:offset+columns*rows]
                     needed = math.ceil(len(chunk)/rows)
-                    if groups and used+needed > columns and not industrial:
+                    if groups and used+needed+int(paired) > columns and not industrial:
                         self.pages.append((index, groups))
                         groups, used = [], 0
                     groups.append(dict(label=clean(block.get("label")) or "Ports", rows=rows, ports=chunk))
@@ -392,32 +398,64 @@ class PortMap:
         return page
 
 
+# Validate the column order supplied by SwitchFrontPanel. Never reorder the port data here.
+HUAWEI_RACKS = {
+    "S5731-S48P4X": {"RJ45": (2, 1), "SFP+": (2, 1), "MGMT": "MEth0/0/1"},
+    "S5735-S48P4XE-V2": {"RJ45": (1, 2), "SFP+": (1, 2), "STACK": (5, 6)},
+}
+
+
 def supports_full_map(switch):
     """SwitchFrontPanel verified the hardware. Check geometry before laying out every reported connector."""
     if switch.get("answering") is False or switch.get("verified_layout") is not True:
         return False
     if industrial_columns(switch):
         return True
-    model = re.fullmatch(r"C9200L-(24|48)[PT]-4([GX])(?:-[AE])?", clean(switch.get("model")))
-    if not model:
+    name = clean(switch.get("model"))
+    model = re.fullmatch(r"C9200L-(24|48)[PT]-4([GX])(?:-[AE])?", name)
+    rack = HUAWEI_RACKS.get(name)
+    if not (model or rack):
         return False
-    banks = int(model[1])//12
+    banks = 4 if rack else int(model[1])//12
     blocks = switch.get("blocks")
+    if rack and "STACK" in rack and isinstance(blocks, list) and len(blocks) == 6:
+        stack = details.record(blocks[-1])
+        ports = stack.get("ports")
+        if (stack.get("rows") != 2 or stack.get("label") != "STACK" or
+                not isinstance(ports, list) or len(ports) != 2):
+            return False
+        for port, number in zip(ports, rack["STACK"]):
+            if details.record(port).get("name") != f"10GE1/0/{number}" or str(port.get("number")) != str(number):
+                return False
+        blocks = blocks[:-1]
+    if rack and "MGMT" in rack and isinstance(blocks, list) and len(blocks) == 6:
+        management = details.record(blocks[-1])
+        ports = management.get("ports")
+        expected = rack["MGMT"]
+        if (management.get("rows") != 1 or management.get("label") != "MGMT" or
+                not isinstance(ports, list) or len(ports) != 1 or
+                details.record(ports[0]).get("name") != expected or ports[0].get("number") != "M"):
+            return False
+        blocks = blocks[:-1]
     if not isinstance(blocks, list) or len(blocks) != banks+1:
         return False
-    fiber = "SFP+" if model[2] == "X" else "SFP"
+    fiber = "SFP+" if rack or model[2] == "X" else "SFP"
     names = set()
     for i, block in enumerate(blocks):
         copper = i < banks
-        if not isinstance(block, dict) or block.get("label") != ("RJ45" if copper else fiber) or block.get("rows") != (2 if copper else 1):
+        if not isinstance(block, dict) or block.get("label") != ("RJ45" if copper else fiber) or block.get("rows") != (2 if copper or rack else 1):
             return False
         ports = block.get("ports")
         if not isinstance(ports, list) or len(ports) != (12 if copper else 4):
             return False
-        start = i*12+1 if copper else 1
-        for number, port in enumerate(ports, start):
+        offset = i*12 if copper else 0
+        for j, port in enumerate(ports):
             if not isinstance(port, dict):
                 return False
+            number = offset + j + 1
+            if rack:
+                column, row = divmod(j, 2)
+                number = offset + column*2 + rack[block["label"]][row]
             name = port.get("name")
             if not isinstance(name, str) or not name or name in names or str(port.get("number")) != str(number):
                 return False
@@ -436,7 +474,9 @@ def tour_stops(switches, size, *, full_maps=True):
 
 
 def tone(m):
-    return "warn" if m.get("slow") and m.get("state") == "run" else STATE.get(m.get("state"), "muted")
+    if (m.get("slow") or m.get("slow_write")) and m.get("state") == "run":
+        return "warn"
+    return STATE.get(details.display_state(m), "muted")
 
 
 def phase(board, m):
@@ -446,6 +486,8 @@ def phase(board, m):
 
 
 def phase_icon(m):
+    if m.get("slow_write"):
+        return "warn"
     return {"run":"shield" if m.get("phase") == "verify" else "run", "ok":"done", "recognized":"shield",
             "fail":"warn", "stale":"warn", "port":"rj", "unrecognized":"warn",
             "quiet":"time", "unknown":"chip"}.get(m.get("state"))
@@ -713,7 +755,8 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
                 tx = gx+(j//group["rows"])*(tile_w+6)
                 ty = top+24+(rows-group["rows"]+j%group["rows"])*(tile_h+6)
                 selected = owner == (index,port.get("name"))
-                port_tile(p, board, stand, index, port, group["label"], tx, ty, tile_w, tile_h, selected)
+                port_tile(p, board, stand, index, port, group["label"], tx, ty, tile_w, tile_h, selected,
+                          show_poe=group["label"] not in ("SFP+", "STACK", "MGMT") or clean(switch.get("model")) not in HUAWEI_RACKS)
             gx += group_w+16
     else:
         p.label(x+w/2, y+h/2, "No port data available", 20, "muted", align="center")
@@ -782,7 +825,7 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
     link, link_ink = link_reading(port)
     power, power_ink = power_reading(port)
     powered = show_poe and power_ink == "good"
-    ink = {"accent":"accent","good":"good","run":"run","fail":"bad","warn":"warn"}.get(old_ink, "muted")
+    ink = {"accent":"accent","good":"good","run":"run","verify":"verify","fail":"bad","warn":"warn"}.get(old_ink, "muted")
     if local:
         ink, mark = "local", "Local"
     elif peer:
@@ -913,8 +956,14 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.line(ix,fy,ix+inner,fy)
     hardware = board.hardware_lines(m)
     if hardware:
-        p.symbol("chip",ix,fy+9,17)
-        p.label(ix+24,fy+18," · ".join(hardware[:3]).replace(" / "," · "),14,"muted",width=inner-24,scroll=True)
+        ink = details.emmc_badge(m)
+        if ink:
+            offset = p.chip(ix,fy+18,"eMMC",ink,14) + 8
+        else:
+            p.symbol("chip",ix,fy+9,17)
+            offset = 24
+        p.label(ix+offset,fy+18," · ".join(hardware[:3]).replace(" / "," · "),14,
+                "muted",width=inner-offset,scroll=True)
         note = hardware[-1]+" · "+identity(board,m)
     elif m.get("state") == "recognized":
         p.label(ix,fy+18,"Verified sensor",15,"accent","bold")
@@ -952,7 +1001,7 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         if idx < len(cards):
             m = cards[idx]
             location, name = stand.card_port(m), clean(m.get("name"))
-            status, details, color = phase(board,m), result(board,m), tone(m)
+            status, result_text, color = phase(board,m), result(board,m), tone(m)
             symbol = phase_icon(m)
             percent = m.get("percent") if m.get("state") == "run" else None
             if idx == selected:
@@ -962,17 +1011,23 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
             location, name = stand.card_port(item), clean(item.get("name") or "Unknown device")
             quiet = item.get("state") == "quiet"
             status, color = ("Link only","muted") if quiet else ("Unrecognized","warn")
-            details = item.get("detail") or item.get("mac") or ""
+            result_text = item.get("detail") or item.get("mac") or ""
             symbol, percent = None, None
         location_w = min(p.measure(location,14,"mono")+12,(b-a)*.56)
         stand.draw_location(p,cards[idx] if idx<len(cards) else unknown[idx-len(cards)],a,cy,location_w-6,14)
-        p.label(a+location_w,cy,name,17,"fg","mono",b-a-location_w-15,hostname=True)
+        name_width = b-a-location_w-15
+        ink = details.emmc_badge(cards[idx]) if idx < len(cards) else None
+        if ink:
+            badge_w = p.measure("eMMC",14,"bold")+18
+            p.chip(b-15-badge_w,cy,"eMMC",ink,14)
+            name_width -= badge_w+8
+        p.label(a+location_w,cy,name,17,"fg","mono",name_width,hostname=True)
         p.chip(b,cy,status,color,14,symbol)
         value_x = c
         if percent is not None:
             p.bar(c,cy-2,74,percent,color)
             value_x += 84
-        p.label(value_x,cy,clean(details).replace(" / "," · "),17,width=x+w-value_x-21,scroll=True)
+        p.label(value_x,cy,clean(result_text).replace(" / "," · "),17,width=x+w-value_x-21,scroll=True)
 
 
 def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False, show_device_card=True):
@@ -998,9 +1053,45 @@ def desk(p, board, data, stand, cards, selected, tick, page, map_fallback=False,
     device_table(p,board,stand,cards,data.get("unknown") or [],selected,tick,x,table_y,w,bottom-table_y)
 
 
+def huawei_uplinks(p, board, stand, index, owner, x, y, tile_w, tile_h, tier_h, gap):
+    """Keep the optical banks together. Only the S5731 has a management jack below."""
+    switch = stand.switches[index]
+    blocks = switch["blocks"]
+    width = 0
+    for bank in blocks[4:]:
+        if bank["label"] == "MGMT":
+            break
+        if width:
+            width += 2*gap
+        p.label(x+width, y+3, bank["label"], 15, "muted", "bold")
+        for j, port in enumerate(bank["ports"]):
+            tx, ty = x+width+(j//2)*(tile_w+gap), y+17+(j%2)*(tile_h+gap)
+            port_tile(p, board, stand, index, port, bank["label"], tx, ty, tile_w, tile_h,
+                      owner == (index, port["name"]), show_poe=False)
+        width += (len(bank["ports"])//2)*(tile_w+gap)-gap
+
+    y += tier_h
+    for i, (label, state) in enumerate(details.switch_supplies(switch)[:3]):
+        led_x = x+6+i*width/3
+        details.draw_indicator(p.draw, p.px(led_x), p.px(y+5), max(2, p.px(5)), state, p.c)
+        p.label(led_x+10, y+5, label, 14, "muted", "bold")
+    facts = dict(details.switch_rows(switch))
+    line_y = y+30
+    for keys in (("Software", "Patch"), ("CPU", "RAM"), ("Temp",), ("PoE",)):
+        line = " · ".join((facts[k] if k in ("Software", "Patch") else f"{k} {facts[k]}") for k in keys if k in facts)
+        if line:
+            p.label(x, line_y, line, 15, "fg", width=width, scroll=True)
+            line_y += 21
+    if blocks[-1]["label"] == "MGMT":
+        port = blocks[5]["ports"][0]
+        top = y+tier_h-73
+        p.label(x, top-12, "MGMT", 14, "muted", "bold")
+        port_tile(p, board, stand, index, port, "RJ45", x, top, width, 61,
+                  owner == (index, port["name"]), compact=True, show_poe=False)
+
+
 def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_device_card=True):
     switch = stand.switches[index]
-    copper, fiber = switch["blocks"][:-1], switch["blocks"][-1]
     card = cards[selected] if cards and show_device_card else None
     owner = stand.owner(card)
     x, right, y = 42, p.w-42, 237
@@ -1014,18 +1105,24 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_de
         table_y = y+height+13
         device_table(p,board,stand,cards,data.get("unknown") or [],selected,tick,x,table_y,width,p.h-80-table_y)
         return
+    rack = clean(switch.get("model")) in HUAWEI_RACKS
+    copper = switch["blocks"][:4] if rack else switch["blocks"][:-1]
     gx, width = x+17, right-x
     tiers = len(copper)//2
     gap, between = 5, 22
-    tile_w = (width-34-between-10*gap)/12
+    stack = rack and switch["blocks"][-1]["label"] == "STACK"
+    columns = 15 if stack else 14 if rack else 12
+    spacing = (2*between+11*gap if rack else between+10*gap) + (2*gap if stack else 0)
+    tile_w = (width-34-spacing)/columns
     group_w = 6*tile_w+5*gap
     group_y = y+64
     # Two 12-port physical banks per tier. Both 48-port tiers, the fiber strip
     # and the standard status/keyboard footer fit inside the 900-unit canvas.
-    tile_h = min(87, (p.h-72-group_y-70-tiers*31)/(tiers*2))
+    strip = 0 if rack else 70
+    tile_h = min(92 if rack else 87, (p.h-72-group_y-strip-tiers*31)/(tiers*2))
     tier_h = 2*tile_h+31
     fiber_y = group_y+tiers*tier_h
-    bottom = fiber_y+70
+    bottom = fiber_y+strip
     p.rect(x,y,width,bottom-y,"surface","line",14)
     p.icon_box("switch",x+17,y+12)
     switch_name(p, switch, index, x+71, y+22, width-530, 22)
@@ -1043,11 +1140,17 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_de
         bx = gx+(i%2)*(group_w+between)
         by = group_y+(i//2)*tier_h
         ports = group["ports"]
-        p.label(bx,by+3,f"RJ45  {ports[0]['number']}–{ports[-1]['number']}",15,"muted","bold")
+        # On even-top panels the first and last tiles are inside the bank's range.
+        numbers = [int(port["number"]) for port in ports]
+        p.label(bx,by+3,f"RJ45  {min(numbers)}–{max(numbers)}",15,"muted","bold")
         for j, port in enumerate(ports):
             tx, ty = bx+(j//2)*(tile_w+gap), by+17+(j%2)*(tile_h+gap)
             port_tile(p,board,stand,index,port,"RJ45",tx,ty,tile_w,tile_h,owner == (index,port["name"]))
 
+    if rack:
+        huawei_uplinks(p, board, stand, index, owner, gx+2*(group_w+between), group_y, tile_w, tile_h, tier_h, gap)
+        return
+    fiber = switch["blocks"][-1]
     p.line(x+1,fiber_y,right-1,fiber_y)
     p.label(gx,fiber_y+23,fiber["label"]+" uplinks",16,"fg","bold")
     p.label(gx,fiber_y+45,"Ports 1–4",14,"muted")
@@ -1173,9 +1276,14 @@ def engineer(p, board, stand, m):
         for i,(key,label) in enumerate((("model","Model"),("revision","Revision"),("ram","RAM"),("emmc","eMMC"),
                                         ("wifi","Wi-Fi"),("sku","SKU"))):
             row_y = cy+85+i*31
-            p.label(x+25,row_y,label,19,"muted")
-            value = clean(hardware.get(key) or "Unknown").removeprefix("Raspberry Pi ")
-            p.label(x+150,row_y,value,19,"fg","bold",split-172,scroll=True)
+            ink = details.emmc_badge(m) if key == "emmc" else None
+            if ink:
+                p.chip(x+25,row_y,label,ink,16)
+            else:
+                p.label(x+25,row_y,label,19,"muted")
+            value = details.emmc_label(hardware) if key == "emmc" else hardware.get(key)
+            value = clean(value or "Unknown").removeprefix("Raspberry Pi ")
+            p.label(x+150,row_y,value,19,ink or "fg","bold",split-172,scroll=True)
     else:
         p.symbol("chip",x+split/2-41,cy+panel_h/2-38,82)
         p.label(x+split/2,cy+panel_h/2+73,"Hardware not reported",18,"muted",align="center")

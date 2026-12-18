@@ -118,10 +118,13 @@ class CmsPageTest extends TestCase
             ->assertDontSeeHtml('cmp-chip-run');
     }
 
-    public function test_a_narrow_screen_scrolls_the_table_instead_of_cutting_it()
+    public function test_inventory_can_scroll_to_the_actions_even_when_roomy_columns_overflow_on_desktop()
     {
         $this->cms();
-        Livewire::test(Cms::class)->set('projectId', 0)->assertSeeHtml('<div class="cmp-card cmp-card-scroll">');
+        Livewire::test(Cms::class)->set('projectId', 0)
+            ->assertSeeHtml('<div class="cmp-card overflow-x-auto">')
+            ->assertSeeHtml('<table class="cmp-table in-scroll">')
+            ->assertSeeHtml('aria-label="Delete CM ');
     }
 
     public function test_the_header_counts_the_listed_modules_of_all()

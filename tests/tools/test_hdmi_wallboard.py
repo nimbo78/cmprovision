@@ -615,6 +615,19 @@ class RenderingTest(unittest.TestCase):
             self.assertEqual(index << 8, inks[name], 'bold must not bypass our RGB slot')
             self.assertEqual(rgb[name], slots[pairs.call_args_list[index - 1].args[1]])
 
+    def test_verification_can_use_the_cyan_slot_on_eight_colour_consoles(self):
+        rgb = w.web_palette('warm', Path(__file__).resolve().parents[2] / 'resources/css/app.css')
+        with patch.object(w.curses, 'has_colors', return_value=True), patch.object(w.curses, 'start_color'), \
+                patch.object(w.curses, 'can_change_color', return_value=True), patch.object(w, 'web_palette', return_value=rgb), \
+                patch.object(w.curses, 'COLORS', 8, create=True), patch.object(w.curses, 'init_color') as init, \
+                patch.object(w.curses, 'init_pair') as pairs, patch.object(w.curses, 'color_pair', side_effect=lambda n: n):
+            inks = w.colors('warm', verifying=True)
+        slots = {call.args[0]: tuple(c * 255 // 1000 for c in call.args[1:]) for call in init.call_args_list}
+        self.assertEqual(8, len(slots))
+        for name in ('run', 'verify', 'fg', 'good'):
+            self.assertEqual(rgb[name], slots[pairs.call_args_list[inks[name] - 1].args[1]])
+        self.assertNotEqual(rgb['run'], rgb['verify'])
+
     def test_non_programmable_terminal_keeps_readable_fallback(self):
         with patch.object(w.curses, 'has_colors', return_value=True), patch.object(w.curses, 'start_color'), \
                 patch.object(w.curses, 'can_change_color', return_value=False), patch.object(w.curses, 'init_color') as init, \
@@ -895,6 +908,13 @@ class RecognizedSensorTest(unittest.TestCase):
 
 class ProgressInOtherViewsTest(unittest.TestCase):
     """The speed of a write is on the flow cards and under the name in the engineer view, as it is in the table and on the card."""
+
+    def test_first_boot_carries_eta_without_speed_until_the_report_or_an_overrun(self):
+        boot = dict(device(phase='firstboot'), percent=93, speed=None, eta=27)
+        self.assertEqual('93% / ETA 0:27', w.progress_text(boot))
+        self.assertEqual('ETA 0:27', w.run_timing(boot))
+        self.assertEqual('99%', w.progress_text(dict(boot, percent=99, eta=None)))
+        self.assertIsNone(w.progress_text(dict(boot, phase='done', percent=100, eta=None)))
 
     def test_the_flow_card_says_percent_speed_and_time_left(self):
         data = snapshot()
