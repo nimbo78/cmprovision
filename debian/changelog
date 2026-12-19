@@ -1,3 +1,13 @@
+cmprovision4 (2.31.3) trixie; urgency=medium
+
+  * Retry the scheduled NTP check for up to one second when the
+    provisioning lock is busy, then defer it to the next timer run.
+  * Prefer the completed OS check over a transient PoE-only card on
+    the same port during HDMI auto-rotation. Show the final result
+    instead of asking the operator to wait after a successful run.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sat, 19 Dec 2026 17:15:00 +0300
+
 cmprovision4 (2.31.2) trixie; urgency=medium
 
   * Map two 48-port Huawei models separately, trace switch links on

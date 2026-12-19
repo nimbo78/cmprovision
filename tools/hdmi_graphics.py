@@ -1355,8 +1355,7 @@ def engineer(p, board, stand, m):
     issues = diag.get("issues") or []
     issue = issues[0] if issues else {}
     evidence = issue.get("evidence") or m.get("reason") or m.get("detail") or "No recognized warning in the saved snapshot."
-    advice = issue.get("advice") or m.get("advice") or "Wait for the configured checks. Details are in the web device card."
-    for i,(label,value,color) in enumerate((("EVIDENCE",evidence,"muted"),("NEXT",advice,"warn"))):
+    for i,(label,value,color) in enumerate((("EVIDENCE",evidence,"muted"),board.diagnostic_result(m))):
         gx = x+23+i*(w-34)/2
         p.label(gx,step_y+107,label,14,color,"bold")
         p.paragraph(gx,step_y+132,value,(w-78)/2,2,16)
