@@ -1447,6 +1447,12 @@ def display(screen):
                         profile = card_key(profiles[index])
                         last_rotation = monotonic
             profile_index = next((i for i, m in enumerate(profiles) if card_key(m) == profile), None) if profile is not None else None
+            if update is not None and not (paused or access or setup) and view == 'auto':
+                result_index = rotation.result_index(profiles, profile_index)
+                if result_index != profile_index:
+                    profile_index = result_index
+                    profile = card_key(profiles[profile_index])
+                    last_rotation = monotonic
             if profile_index is None:
                 profile = None
             shown_index = profile_index if profile is not None else selected

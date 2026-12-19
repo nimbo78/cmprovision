@@ -86,15 +86,34 @@ class PassportRotation:
         self.pending = deque()
         self.last_tour = 0
         self.previous = None
+        self.check_ports = {}
+        self.completed = {}
 
     def observe(self, cards):
         current = {(identity(c), c.get("started_at")) for c in cards if c.get("state") == "fail"}
         self.pending = deque(event for event in self.pending if event in current)
-        for card in cards:
+        previous_ports, self.check_ports = self.check_ports, {}
+        self.completed.clear()
+        for index, card in enumerate(cards):
             event = (identity(card), card.get("started_at"))
             if event in current and event not in self.failures and event not in self.pending:
                 self.pending.append(event)
+            if not card.get("serial") or not card.get("started_at"):
+                continue
+            port = previous_ports.get(event)
+            if card.get("phase") == "firstboot" and card.get("state") == "run":
+                self.check_ports[event] = card.get("port_id") or port
+            elif port and not card.get("port_id") and card.get("phase") == "done" and card.get("state") == "ok":
+                self.completed[port] = index
         self.failures = current
+
+    def result_index(self, cards, index):
+        """Prefer the fresh OS report for one automatic slide, never infer a live link."""
+        if index is not None and self.completed:
+            card = cards[index]
+            if card.get("state") == "port" and card.get("phase") == "PoE without link":
+                return self.completed.get(card.get("port_id"), index)
+        return index
 
     def take(self, cards, tick, tour_length, periodic=True, *, continuous=False):
         keys = [identity(card) for card in cards]

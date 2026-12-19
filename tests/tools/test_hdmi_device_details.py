@@ -100,6 +100,36 @@ class CardDetailsTest(unittest.TestCase):
         slides.observe(cards)
         self.assertEqual(0, slides.take(list(reversed(cards)), 9, 4))
 
+    def test_auto_shows_completed_check_before_the_same_ports_temporary_link_loss(self):
+        rotation = PassportRotation()
+        board = dict(serial="test-board", started_at=100, state="run", phase="firstboot", port_id="p1")
+        power = dict(state="port", port_id="p1", name="PoE without link", phase="PoE without link")
+        rotation.observe([board])
+        del board["port_id"]
+        rotation.observe([board, power])
+        self.assertEqual(1, rotation.result_index([board, power], 1))
+        board.update(state="ok", phase="done")
+        cards = [board, power, dict(power, port_id="p2")]
+        rotation.observe(cards)
+        self.assertEqual(0, rotation.result_index(cards, 1))
+        self.assertEqual(2, rotation.result_index(cards, 2))
+        self.assertEqual(1, rotation.result_index([board, dict(power, phase="Network neighbor")], 1))
+        self.assertIsNone(rotation.result_index(cards, None))
+        # A persistent power-only port is still available on the next poll.
+        rotation.observe(cards)
+        self.assertEqual(1, rotation.result_index(cards, 1))
+
+    def test_auto_does_not_transfer_a_port_between_runs_or_displace_a_failure(self):
+        rotation = PassportRotation()
+        board = dict(serial="test-board", started_at=100, state="run", phase="firstboot", port_id="p1")
+        rotation.observe([board])
+        cards = [dict(board, started_at=101, state="ok", phase="done", port_id=None),
+                 dict(state="port", port_id="p1", phase="PoE without link"),
+                 dict(state="fail", serial="failed")]
+        rotation.observe(cards)
+        self.assertEqual(1, rotation.result_index(cards, 1))
+        self.assertEqual(2, rotation.result_index(cards, rotation.take(cards, 0, 3)))
+
     def test_only_ports_with_evidence_get_an_extra_profile_and_runs_stay_separate(self):
         ports = [dict(name="Gi0/1", port_id="p1", serials=["A"]),
                  dict(name="Gi0/2", port_id="p2", poe_state="delivering", link_up=False, server=True, endpoint="old"),

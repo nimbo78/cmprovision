@@ -844,6 +844,26 @@ class GraphicsTest(unittest.TestCase):
         labels = "\n".join(text for text, _ in self.draw(data)[1])
         self.assertIn("No report", labels)
 
+    def test_done_reports_result_instead_of_waiting_and_keeps_diagnostic_advice(self):
+        data = example()
+        m = data["modules"][0]
+
+        def labels():
+            return " ".join(text for text, _ in self.draw(data, view="engineer")[1])
+
+        m.update(phase="firstboot", steps=["write", "verify", "firstboot"])
+        self.assertIn("Wait for the configured checks", labels())
+        m.update(phase="done", state="ok", percent=100, os_state="running", detail=None)
+        done = labels()
+        self.assertNotIn("Wait for", done)
+        self.assertIn("RESULT", done)
+        self.assertIn("The OS reported a successful first boot.", done)
+        m.update(os_state=None, steps=["write", "verify"])
+        self.assertIn("Provisioning complete.", labels())
+        self.assertNotIn("successful first boot", labels())
+        m.update(diagnostics={"issues": [{"advice": "Check the power supply."}]})
+        self.assertIn("Check the power supply.", labels())
+
     def test_verifying_is_teal_on_tiles_and_cards_and_does_not_hide_warnings(self):
         data = example()
         m = data["modules"][0]
