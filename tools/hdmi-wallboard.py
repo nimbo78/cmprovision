@@ -889,6 +889,18 @@ def flow(c, data, module, now, tick):
         c.text(0, y + 3, 'Waiting for connected modules.', 'dim')
 
 
+def diagnostic_result(module):
+    """Keep the text preview, fallback and graphical card in sync."""
+    from display_details import has_run
+    issues = (module.get('diagnostics') or {}).get('issues') or []
+    advice = (issues[0].get('advice') if issues else None) or module.get('advice')
+    if has_run(module) and module.get('phase') == 'done' and module.get('state') == 'ok' and not (issues or advice):
+        booted = 'firstboot' in (module.get('steps') or []) and module.get('os_state') == 'running'
+        return 'RESULT', 'The OS reported a successful first boot.' if booted else 'Provisioning complete.', 'good'
+    hint = 'Wait for the configured checks. ' if module.get('state') == 'run' else ''
+    return 'NEXT', advice or hint + 'Details are in the web device card.', 'warn'
+
+
 def engineer(c, data, module, now, tick):
     y = header(c, data, now)
     if not module:
@@ -959,19 +971,19 @@ def engineer(c, data, module, now, tick):
     c.text(0, below + 2, 'REPORTED STEPS: ' + ', '.join(p.upper() for p in module.get('steps', []) if p in phases), ink)
     issues = (diag or {}).get('issues', [])
     evidence = issues[0].get('evidence') if issues else None
-    advice = issues[0].get('advice') if issues else module.get('advice')
     available = c.rows - 5 - (below + 4)
-    # Keep a row for NEXT even when the connection strip fills both header rows.
+    # Keep a row for the result even when the connection strip fills both header rows.
     c.wrap(0, below + 4, 'EVIDENCE: ' + (evidence or module.get('detail') or 'No recognized warning in the saved snapshot.'),
            c.cols, min(2, max(0, available - 1 if available >= 2 else available)), 'fg')
     if available >= 2:
         next_y = min(below + 7, c.rows - 6)
-        text = 'NEXT: ' + (advice or 'Wait for the configured checks to complete. See the module card in the web UI.')
+        label, message, color = diagnostic_result(module)
+        text = label + ': ' + message
         lines = min(3, c.rows - 5 - next_y)
         if lines == 1:
-            c.marquee(0, next_y, text, c.cols, 'warn')
+            c.marquee(0, next_y, text, c.cols, color)
         else:
-            c.wrap(0, next_y, text, c.cols, lines, 'warn')
+            c.wrap(0, next_y, text, c.cols, lines, color)
 
 
 def next_view(view, graphical):
@@ -1447,6 +1459,13 @@ def display(screen):
                         profile = card_key(profiles[index])
                         last_rotation = monotonic
             profile_index = next((i for i, m in enumerate(profiles) if card_key(m) == profile), None) if profile is not None else None
+            # A slide can advance between polls. observe() expires results on the next snapshot.
+            if not (paused or access or setup) and view == 'auto':
+                result_index = rotation.result_index(profiles, profile_index)
+                if result_index != profile_index:
+                    profile_index = result_index
+                    profile = card_key(profiles[profile_index])
+                    last_rotation = monotonic
             if profile_index is None:
                 profile = None
             shown_index = profile_index if profile is not None else selected

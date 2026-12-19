@@ -38,6 +38,29 @@ def snapshot():
                 modules=[device()], switches=[], counts=dict(done=0, running=1, failed=0, stale=0))
 
 
+class DiagnosticResultTest(unittest.TestCase):
+    def test_text_fallback_reports_only_confirmed_boot_and_keeps_module_advice(self):
+        data = snapshot()
+        module = data['modules'][0]
+
+        def frame():
+            return w.frame(data, 160, 40, view='engineer', now=1001).plain()
+
+        module.update(phase='firstboot', steps=['write', 'verify', 'firstboot'])
+        self.assertIn('Wait for the configured checks', frame())
+        module.update(phase='done', state='ok', detail=None, os_state='running', percent=100)
+        self.assertIn('RESULT: The OS reported a successful first boot.', frame())
+        self.assertNotIn('Wait for', frame())
+        module.update(os_state=None)
+        self.assertIn('RESULT: Provisioning complete.', frame())
+        module.update(os_state='running', steps=['write', 'verify'])
+        self.assertIn('RESULT: Provisioning complete.', frame())
+        module.update(advice='Check the power supply.', diagnostics=dict(
+            source='test', received_at=1000, title='Warning', facts={}, issues=[dict(evidence='Low power')]))
+        self.assertIn('NEXT: Check the power supply.', frame())
+        self.assertNotIn('RESULT:', frame())
+
+
 class UsbPrepHeaderTest(unittest.TestCase):
     def test_batch_and_timer_have_distinct_badges_on_both_console_widths(self):
         for width in (80, 160):
@@ -782,32 +805,27 @@ class OfflineSwitchNavigationTest(unittest.TestCase):
         self.assertIn('1 unrecognized/quiet ports', text)
         self.assertIn('OFFLINE / spare', text)
 
-    def test_tty_tour_counts_only_online_maps_and_keeps_the_real_passport_when_all_go_offline(self):
+    def tour_frames(self, read_snapshot, moments, keys=None):
         from hdmi_presentation import Presentation
 
         screen, presentation, reader = Mock(), Mock(), Mock()
         screen.getmaxyx.return_value = (40, 160)
         presentation.output, presentation.present.return_value = None, False
         now = 0
-        moments = iter((5, 10, 15, 20, 21, 25, 30))
+        moments = iter(moments)
         frames = {}
-
-        def read_snapshot():
-            data = snapshot()
-            data['switches'] = [self.switch('rack', now < 15 or now >= 25), self.switch('spare', False)]
-            return data
 
         def getch():
             nonlocal now
             now = next(moments, None)
             if now is None:
                 w.STOP = True
-            return ord(']') if now == 21 else -1
+            return (keys or {}).get(now, -1)
 
         def paint(screen, canvas, ox, oy, inks):
             frames[now] = canvas.plain()
 
-        reader.poll.side_effect = read_snapshot
+        reader.poll.side_effect = lambda: read_snapshot(now)
         screen.getch.side_effect = getch
         with patch.object(w, 'STOP', False), patch.dict(sys.modules, {w.__name__: w}), \
              patch.object(w.time, 'monotonic', side_effect=lambda: now), patch.object(w.time, 'time', return_value=1001), \
@@ -816,7 +834,38 @@ class OfflineSwitchNavigationTest(unittest.TestCase):
              patch.object(w, 'read_config', return_value=dict(w.DEFAULTS, rotation=5)), \
              patch.object(Presentation, 'for_console', return_value=presentation), patch.object(w, 'paint_console', paint):
             w.display(screen)
+        return frames
 
+    def test_auto_does_not_replace_done_with_poe_when_the_slide_changes_between_updates(self):
+        def read_snapshot(now):
+            if now == 5:
+                return None  # The slide advances before the next switch poll.
+            data = snapshot()
+            data['hdmi_auto_slide_types'] = ['diagnostics']
+            module = data['modules'][0]
+            linked = now in (0, 6)
+            module.update(started_at=900, phase='firstboot', steps=['write', 'verify', 'firstboot'],
+                          port_id='p1' if linked else None, detail='Checking OS')
+            if now >= 4:
+                module.update(phase='done', state='ok', os_state='running', detail='Done')
+            rack = self.switch('rack', True)
+            rack['blocks'][0]['ports'][0].update(port_id='p1', link_up=linked, poe_state='delivering')
+            data['switches'] = [rack]
+            return data
+
+        frames = self.tour_frames(read_snapshot, (2, 4, 5, 6))
+        self.assertIn('Checking OS', frames[2])
+        for moment in (4, 5, 6):
+            self.assertNotIn('PoE without link', frames[moment])
+            self.assertIn('RESULT: The OS reported a successful first boot.', frames[moment])
+
+    def test_tty_tour_counts_only_online_maps_and_keeps_the_real_passport_when_all_go_offline(self):
+        def read_snapshot(now):
+            data = snapshot()
+            data['switches'] = [self.switch('rack', now < 15 or now >= 25), self.switch('spare', False)]
+            return data
+
+        frames = self.tour_frames(read_snapshot, (5, 10, 15, 20, 21, 25, 30), {21: ord(']')})
         self.assertEqual([10, 20, 21, 30], [moment for moment, text in frames.items() if ' / ENGINEER' in text])
         self.assertIn('peer-rack', frames[5])
         self.assertIn('OFFLINE / rack / Model / S/N SN-rack', frames[15])
