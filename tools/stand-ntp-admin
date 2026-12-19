@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 """Root console maintenance; no web sudo entry. Network hooks already own the outer lock."""
 from contextlib import nullcontext
+import errno
 import fcntl
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
+import time
 
 lib = Path('/usr/lib/cmprovision')
 if not (lib / 'station-time.py').is_file():
@@ -70,7 +72,18 @@ def dispatch(action):
     outer = nullcontext() if action.endswith('-locked') else open('/run/cmprovision-network/provisioning.lock', 'rb')
     with outer as gate:
         if gate:
-            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Only the minute timer can defer. Never wait while holding the time lock.
+            for attempt in range(5):
+                try:
+                    fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if action != 'reconcile' or error.errno != errno.EWOULDBLOCK:
+                        raise
+                    if attempt == 4:
+                        print('Provisioning lock busy, NTP check deferred to the next minute.', file=sys.stderr)
+                        return
+                    time.sleep(0.25)
         with c.lock():
             if action in ('suspend-locked', 'withdraw', 'withdraw-locked', 'retire'):
                 if action != 'suspend-locked':
