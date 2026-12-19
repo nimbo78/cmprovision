@@ -5,7 +5,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 
 dispatch = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/stand-ntp-admin'))['dispatch']
@@ -25,14 +25,14 @@ class ReconcileLockTest(unittest.TestCase):
     def test_short_shared_lock_retries_then_reconciles_once(self):
         self.sleep.side_effect = lambda _: fcntl.flock(self.lock, fcntl.LOCK_UN)
         dispatch('reconcile')
-        self.sleep.assert_called_once()
+        self.sleep.assert_called_once_with(0.25)
         self.controller.stand.reconcile.assert_called_once_with('chrony', True)
 
     def test_long_lock_defers_without_touching_time_or_dhcp_then_recovers(self):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             dispatch('reconcile')
         self.assertIn('deferred', log.getvalue())
-        self.assertLessEqual(sum(call.args[0] for call in self.sleep.call_args_list), 1.01)
+        self.assertEqual([call(0.25)] * 4, self.sleep.call_args_list)
         self.controller.lock.assert_not_called()
         self.controller.stand.reconcile.assert_not_called()
         fcntl.flock(self.lock, fcntl.LOCK_UN)
