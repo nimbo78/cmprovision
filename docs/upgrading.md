@@ -53,7 +53,7 @@ Snapshot creation and pruning are serialized per destination. An active `cmprovi
 
 ### A copy to keep away from this server
 
-The snapshots stay on the server they were made on, so they do not help when its card or disk is lost. **Settings → System → Backup → Download backup** (since 2.20.0) gives one file to keep somewhere else; the web password is asked again before it. It holds the database, the settings, the firmware store, the SSH key of Re-provision, `.env` and the DHCP config. The images and the packages of the OS check are not in it (they are gigabytes), nor is the system config (the nginx site, php.ini, the network).
+The snapshots stay on the server they were made on, so they do not help when its card or disk is lost. **Settings → Backups & transfer → Download backup** (since 2.20.0) gives one file to keep somewhere else; the web password is asked again before it. It holds the database, the settings, the firmware store, the SSH key of Re-provision, `.env` and the DHCP config. The images and the packages of the OS check are not in it (they are gigabytes), nor is the system config (the nginx site, php.ini, the network).
 
 The password screen and preparation page both offer **Back to Backup**. Preparation starts automatically and shows a waiting indicator. **Download started** means the file was handed to your browser; use its downloads list for transfer progress and completion. The file is downloaded directly, without buffering the archive in page memory.
 
@@ -107,7 +107,7 @@ php-fpm8.4 -v
 
 APT also upgrades the installed extensions tied to the PHP common package.
 Restarting the queue workers replaces their long-running PHP processes.
-Check **Settings → Status** and reload the interface afterwards.
+Check **Settings → Services & logs** and reload the interface afterwards.
 
 Composer accepts the fixed branches. Its `config.platform.php` value of `8.3.36`
 is a dependency-resolution target. A pre-install check validates the actual CLI
@@ -139,7 +139,7 @@ Two workers run alongside the web interface:
 | `cmprovision-queue` | Switch-port lookup and notifications |
 | `cmprovision-queue-images` | Image checksums and image processing; also port lookup when the first worker is busy |
 
-**Settings → Status** shows both workers and their logs. A module receives its script immediately; its switch and port appear a few seconds later. Notifications are grouped into one message per channel every 10 seconds.
+**Settings → Services & logs** shows both workers and their logs. A module receives its script immediately; its switch and port appear a few seconds later. Notifications are grouped into one message per channel every 10 seconds.
 
 SQLite uses WAL mode. Run manual `artisan` and `sqlite3` commands as `www-data`, for example:
 
@@ -154,7 +154,7 @@ Version 2.4 moves switches into their own list, using the 2.3 switch settings as
 - Restoring a 2.3 snapshot restores its database. The next upgrade recreates the switch list from those settings.
 - Installing the 2.3 package over 2.4 without restoring a snapshot leaves the 2.4 switch list in place.
 
-Check **Settings → Ethernet switches** after either path.
+Check **Settings → Switches** after either path.
 
 ## Other installation changes
 

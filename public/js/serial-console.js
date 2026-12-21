@@ -105,7 +105,8 @@
         const date = new Date(typeof value === 'number' ? value * 1000 : value);
         return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
     }
-    const usbPath = p => p.usb ? 'USB ' + p.usb : p.id;
+    const external = p => p?.id?.startsWith('telnet/');
+    const usbPath = p => external(p) ? p.id.slice(7) : p.usb ? 'USB ' + p.usb : p.id;
     const usb = p => [usbPath(p), p.driver].filter(Boolean).join(' · ');
     function cableOption(p, name, status) {
         return [usbPath(p), name === usbPath(p) ? '' : name, p.driver, status].filter(Boolean).join(' · ');
@@ -433,6 +434,8 @@
         const p = port();
         show('empty', !p); show('workspace', Boolean(p));
         put('count', ports.length);
+        const heading = el('count').previousElementSibling;
+        if (heading) heading.textContent = ports.some(external) ? 'Console lines' : 'USB cables';
         listPorts();
         if (!p) return;
         const status = state(p), available = status === 'available' && !authExpired && Boolean(window.Terminal);
@@ -440,7 +443,7 @@
         const options = lineSettings(), baud = snapshot?.baud || options.baud;
         const line = baud === 'auto' ? 'Auto' : baud + ' · ' + String(snapshot?.frame || options.frame).toUpperCase();
         put('target', portName(p));
-        put('meta', usb(p) + ' · ' + line);
+        put('meta', usb(p) + ' · ' + (external(p) ? 'Unencrypted server link' : line));
         put('badge', stateLabels[status] || status);
         el('badge').dataset.state = status;
         put('connect-label', session.active ? 'Disconnect' : 'Connect');
@@ -460,13 +463,13 @@
             waiting ? ['Waiting for serial data', 'For a silent device, choose its baud rate and format to open a manual terminal.'] :
             listening ? ['Listening to the console', 'Waiting for a prompt on this cable.'] :
             status === 'detecting' ? [openedAs === 'identify' ? 'Listening for a hostname' : 'Detecting line settings', 'Listening for incoming serial data.'] :
-            ['Terminal disconnected', lastSeen(p) || 'No device has been identified on this cable.'];
+            ['Terminal disconnected', lastSeen(p) || (external(p) ? 'Speed and format are managed on the Cisco terminal server.' : 'No device has been identified on this cable.')];
         put('placeholder-title', placeholder[0]); put('placeholder-help', placeholder[1]);
-        show('identify', available); show('wait-actions', waiting || listening);
+        show('identify', available && !external(p)); show('wait-actions', waiting || listening);
         show('paste-file', connected() && !login);
         el('paste-file').disabled = !free || !snapshot?.ready;
         el('paste-file').title = snapshot?.ready ? '' : 'Open an authenticated Cisco or Huawei prompt first';
-        show('detail-redetect', waiting || listening || connected());
+        show('detail-redetect', !external(p) && (waiting || listening || connected()));
         el('detail-redetect').disabled = working || picker || Boolean(job()) || Boolean(snapshot?.saved_busy);
         const observed = snapshot?.hostname || p.hostname;
         const observedAt = stamp(snapshot?.hostname ? snapshot.seen_at : p.seen_at);
@@ -632,12 +635,12 @@
     async function open(mode, forceAuto = false, explicitConnect = false) {
         const p = port(), view = revision;
         if (!p || p.busy || session.active || authExpired || suspended) return;
-        const manual = !forceAuto && mode === 'connect' && lineSettings().baud !== 'auto';
+        const manual = !external(p) && !forceAuto && mode === 'connect' && lineSettings().baud !== 'auto';
         openedAs = mode;
         put('message', returnedFile ? 'Open an authenticated device prompt to review your selected file.' : '');
         const options = { port: p.id, generation: p.generation, mode,
             baud: manual ? Number(lineSettings().baud) : 'auto', frame: manual ? lineSettings().frame : 'auto' };
-        if (explicitConnect) options.wake = Boolean(p.wake_on_connect);
+        if (explicitConnect && !external(p)) options.wake = Boolean(p.wake_on_connect);
         const opening = session.open(options);
         render();
         await opening;
@@ -723,6 +726,7 @@
 
     function loadSettings() {
         const config = lineSettings(), p = port();
+        for (const id of ['wake', 'baud', 'frame']) el(id).closest('.sc-field').hidden = external(p);
         el('label').value = p?.label || '';
         el('wake').checked = Boolean(p?.wake_on_connect);
         el('baud').value = String(config.baud);

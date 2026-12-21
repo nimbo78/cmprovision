@@ -23,7 +23,7 @@
                 @if (request()->routeIs('cm.setup-code.confirm'))
                     <a href="{{ route('cm', ['mac' => request()->route('mac')]) }}" class="cmp-btn cmp-btn-secondary">Back to device</a>
                 @elseif (parse_url(session('url.intended', ''), PHP_URL_PATH) === parse_url(route('settings.backup'), PHP_URL_PATH))
-                    <a href="{{ route('settings', ['tab' => 'system']) }}#backup" class="cmp-btn cmp-btn-secondary">Back to Backup</a>
+                    <a href="{{ route('settings', ['tab' => 'backup']) }}#backup" class="cmp-btn cmp-btn-secondary">Back to Backup</a>
                 @endif
                 <x-button x-bind:disabled="confirming">
                     {{ __('Confirm') }}

@@ -223,6 +223,16 @@ class Projects extends Component
         if (($this->station['hostname'] ?? '') === 'cmprovision-{serial}') $this->station['hostname'] = '';
     }
 
+    public function updatedDevice($value): void
+    {
+        if ($value !== 'cm5') return;
+        $this->storage = '/dev/mmcblk0';
+        $this->verify = true;
+        $this->reprovision = false;
+        $this->mark_boots = 0;
+        $this->firmware = $this->eeprom_settings = '';
+    }
+
     /* Unticking the OS check drops what only it uses: its label moment, its packages and the first-boot scripts */
     public function updatedOsCheck($value)
     {
@@ -325,11 +335,14 @@ class Projects extends Component
     protected function validateWizardStep(#[\SensitiveParameter] array $secrets): void
     {
         $fields = match ($this->wizardStep) {
-            1 => ['name', 'stationEnabled'], 2 => ['image_id', 'storage'],
+            1 => ['name', 'stationEnabled'], 2 => ['image_id', 'device', 'storage'],
             3 => ['verify', 'os_check', 'split_image', 'reprovision', 'mark_boots', 'firmware', 'eeprom_settings'],
             4 => ['selectedScripts', 'selectedPackages'], 5 => ['label_id', 'label_moment'], default => [],
         };
         if ($fields) $this->validate(array_intersect_key(Definitions::projectRules(), array_flip($fields)));
+        if ($this->wizardStep === 2 && $this->device === 'cm5') {
+            $this->validate(['image_id' => 'required|integer|exists:images,id', 'storage' => 'in:/dev/mmcblk0']);
+        }
         $this->validateWizardReferences();
         if (in_array($this->wizardStep, [4, 5], true)) Definitions::project($this->projectInput(false));
         if ($this->wizardStep === 3 && $this->stationEnabled && !$this->verify) {

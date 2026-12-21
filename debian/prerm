@@ -112,6 +112,11 @@ if [ "$1" = "remove" ] || { [ "$1" = "upgrade" ] && [ -n "${2:-}" ] && dpkg --co
     deb-systemd-invoke stop cmprovision-switch-inventory.timer cmprovision-device-vault.socket cmprovision-device-vault.service >/dev/null || true
 fi
 
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    # Opt-in instances have no fixed unit names. PartOf also closes the active streams.
+    systemctl stop 'cmprovision-reverse-telnet@*.socket' >/dev/null || true
+fi
+
 #DEBHELPER#
 
 exit 0

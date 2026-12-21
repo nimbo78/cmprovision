@@ -4,7 +4,7 @@ These features are being prepared for 2.30.3. They do not install station or sen
 
 ## Storage
 
-Open **Settings → System → Storage**. Measurements load separately and are cached for one minute; **Refresh** requests a new measurement. The card shows free space and application data, uploads, OS/package backups, updater recovery/download files and full backups. Other OS files are outside these categories. An unreadable or timed-out category stays **Unknown**, rather than looking empty.
+Open **Settings → Storage & power**. Measurements load separately and are cached for one minute; **Refresh** requests a new measurement. The card shows free space and application data, uploads, OS/package backups, updater recovery/download files and full backups. Other OS files are outside these categories. An unreadable or timed-out category stays **Unknown**, rather than looking empty.
 
 The recovery estimate uses the updater's conservative space calculation. It is advisory: the updater repeats its own check after retention cleanup, so the required space or available space can change.
 

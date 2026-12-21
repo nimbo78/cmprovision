@@ -137,6 +137,24 @@ class SerialConsoleWebTest extends TestCase
         $this->getJson('/console/session/write?session='.self::LEASE)->assertStatus(405);
     }
 
+    public function test_reverse_telnet_opens_named_lines_without_accepting_network_destinations(): void
+    {
+        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $broker = Mockery::mock(SerialConsoleBroker::class);
+        $this->app->instance(SerialConsoleBroker::class, $broker);
+        $broker->shouldReceive('request')->once()->withArgs(fn (array $request) =>
+            $request['op'] === 'open' && $request['port'] === 'telnet/rack-a'
+            && $request['generation'] === self::GENERATION && !isset($request['address']))
+            ->andReturn(['ok' => true, 'session' => self::LEASE]);
+        $body = ['port' => 'telnet/rack-a', 'generation' => self::GENERATION,
+            'mode' => 'connect', 'baud' => 'auto', 'frame' => 'auto'];
+        $this->postJson('/console/session/open', $body)->assertOk()->assertJsonPath('session', self::LEASE);
+        foreach (['telnet/192.0.2.9:2033', 'telnet/../other', 'telnet/'] as $name) {
+            $this->postJson('/console/session/open', ['port' => $name] + $body)->assertJsonPath('error', 'invalid');
+        }
+        $this->postJson('/console/session/open', $body + ['address' => '192.0.2.9'])->assertJsonPath('error', 'invalid');
+    }
+
     public function test_wrong_shape_raw_path_or_cross_origin_never_reaches_the_broker(): void
     {
         $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);

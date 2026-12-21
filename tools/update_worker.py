@@ -56,12 +56,12 @@ class Worker:
             raise UpdateError('A prepared update file is missing or unreadable.') from error
         return path
 
-    def _idle(self):
+    def _idle(self, scheduled=False):
         admission = self.system.admission()
         if (type(admission) is not dict or type(admission.get('active')) is not list
                 or type(admission.get('reserved_jobs')) is not int):
             raise UpdateError('Could not verify whether the station is idle.')
-        if admission['active'] or admission['reserved_jobs']:
+        if admission['active'] or admission['reserved_jobs'] or (scheduled and admission.get('usb_prep') is not False):
             raise UpdateError('The station has active or unfinished provisioning/image work. Apply after it finishes.')
 
     def run(self, identity):
@@ -80,6 +80,9 @@ class Worker:
                 self._phase(identity, 'canceled', 'Update operation canceled before starting.')
                 return
             try:
+                if operation.get('schedule_window'):
+                    self.store.require_window(identity)
+                    self._idle(scheduled=True)
                 action = operation['action']
                 if action == 'check': self._check(identity, operation['request'])
                 elif action == 'install-fpms': self._install_fpms(identity)
@@ -178,6 +181,9 @@ class Worker:
         context = self.system.context()
         envelope = self.source.release(request['tag'], request['component'], context)
         value = self._verified(envelope, request['tag'])
+        expected = self.store.operation(identity).get('expected_candidate')
+        if expected and expected != envelope['id']:
+            raise UpdateError('The signed release changed after the automatic check.')
         if value['component'] != request['component']: raise UpdateError('Selected update component does not match.')
         self._compatible(value, context)
         self.store.cache_catalogue(envelope)
@@ -225,7 +231,8 @@ class Worker:
                 raise UpdateError('The installed FPMS package set differs from the selected recovery snapshot.')
 
     def _prepare(self, identity, component, selected=None, rollback=None):
-        self._idle()
+        scheduled = bool(self.store.operation(identity).get('schedule_window'))
+        self._idle(scheduled)
         self.system.conflicts()
         if rollback: self._check_rollback_station(rollback, self.system.context())
         space = None
@@ -235,14 +242,18 @@ class Worker:
             # A board can arrive during the directory walk. Retire an old point only for
             # a confirmed, still-idle operation. The worker lock protects the selected rollback.
             self.system.conflicts()
-            self._idle()
+            self._idle(scheduled)
+            if scheduled: self.store.require_window(identity)
+            # Keep the existing recovery point if even retiring it cannot
+            # make the new snapshot fit. Recheck actual capacity afterwards.
+            self.system.require_snapshot_space(space, reclaimable=True)
             self.system.prune(before_snapshot=True)
             self.system.require_snapshot_space(space)
         runner = self.system.retain_runner(identity)
         self.system.ensure_boot_guard()
         with self.system.admission_lock():
             self.system.conflicts()
-            self._idle()
+            self._idle(scheduled)
             services = self.system.capture_services()
             previous = self.system.context()
             self._check_rollback_station(rollback, previous)

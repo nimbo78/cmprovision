@@ -1,6 +1,6 @@
               <div class="mb-4">
                   <label class="inline-flex items-center">
-                    <input type="checkbox" id="verify" name="verify" wire:model="verify" class="form-checkbox h-6 w-6 text-accent">
+                    <input type="checkbox" id="verify" name="verify" wire:model="verify" @disabled($device === 'cm5') class="form-checkbox h-6 w-6 text-accent">
                     <span class="ml-3 text-sm">Verify that image was written correctly</span>
                   </label>
                   @error('verify') <span class="text-neg">{{ $message }}</span>@enderror
@@ -27,6 +27,7 @@
                   @endif
                   @error('split_image') <span class="text-neg">{{ $message }}</span>@enderror
               </div>
+              @if ($device !== 'cm5')
               <div class="mb-4">
                   <label class="inline-flex items-center">
                     <input type="checkbox" wire:model="reprovision" class="form-checkbox h-6 w-6 text-accent">
@@ -39,3 +40,4 @@
                   <p class="text-xs text-fg-muted mt-1">With re-provisioning on, the agent tells the switch for this many boots that this provisioner flashed the device, with a code that changes on every boot; then the mark removes itself. A provisioner with the same mark key (php artisan sensor:mark-key) recognises it on the Ports page. 0: no mark. The written system needs lldpd and openssl.</p>
                   @error('mark_boots') <span class="text-neg">{{ $message }}</span>@enderror
               </div>
+              @endif

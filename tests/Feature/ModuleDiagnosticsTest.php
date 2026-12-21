@@ -50,6 +50,14 @@ class ModuleDiagnosticsTest extends TestCase
             ."throttled=0x0\nreadonly=0\ncard_type=MMC\n[kernel]\n$kernel\n[partitions]\n1 0 4096 ram0\n[mmc_ios]\nclock: 400000 Hz\n";
     }
 
+    public function test_refusal_stages_are_preserved_while_unknown_values_are_dropped(): void
+    {
+        foreach (['target_refused', 'storage_refused', 'transport_refused', 'unknown'] as $stage) {
+            $text = str_replace('[kernel]', "network_stage=$stage\n[kernel]", $this->snapshot());
+            $this->assertSame($stage === 'unknown' ? '' : $stage, ModuleDiagnostics::parse($text)['facts']['network_stage']);
+        }
+    }
+
     protected function upload(string $text, ?string $token = null)
     {
         return $this->post('/scriptexecute?serial='.self::SERIAL.'&diagnostics=1', [

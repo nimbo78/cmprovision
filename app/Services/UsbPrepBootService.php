@@ -44,7 +44,7 @@ class UsbPrepBootService
     {
         $state = $this->state();
         if ($state['LoadState'] === 'masked') {
-            throw new RuntimeException('USB boot service is masked. Enable USB boot in the primary station role in Settings → Network.');
+            throw new RuntimeException('USB boot service is masked. Enable USB boot in the primary station role in Settings → Network → Ethernet & VLANs.');
         }
         if ($state['ActiveState'] === 'active') {
             return;
@@ -53,11 +53,15 @@ class UsbPrepBootService
             throw new RuntimeException('USB boot service is changing state. Try again shortly.');
         }
 
+        if (app(UtilityOs::class)->current(fresh: true) === null) {
+            throw new RuntimeException('Verify the selected Utility OS before starting a boot service.');
+        }
+
         // Record ownership before starting the unit, so a killed web request can be reconciled.
         if (!$this->owned()) $this->save($state['UnitFileState']);
         $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'start', self::UNIT], 'start');
         if ($this->state()['ActiveState'] !== 'active') {
-            throw new RuntimeException('USB boot service did not stay running. Check Settings → Status → Logs.');
+            throw new RuntimeException('USB boot service did not stay running. Check Settings → Services & logs.');
         }
     }
 
@@ -98,7 +102,7 @@ class UsbPrepBootService
         $state = parse_ini_string($output, false, INI_SCANNER_RAW);
         if (!is_array($state) || !isset($state['LoadState'], $state['UnitFileState'], $state['ActiveState'])
             || !in_array($state['LoadState'], ['loaded', 'masked'], true)) {
-            throw new RuntimeException('USB boot service is unavailable. Check Settings → Status.');
+            throw new RuntimeException('USB boot service is unavailable. Check Settings → Services & logs.');
         }
 
         return $state;
@@ -106,7 +110,7 @@ class UsbPrepBootService
 
     private function run(array $command, string $action): string
     {
-        $message = "Could not $action the USB boot service. Check Settings → Status → Logs.";
+        $message = "Could not $action the USB boot service. Check Settings → Services & logs.";
         try {
             $result = Process::timeout(8)->run($command);
         } catch (ProcessTimedOutException $error) {

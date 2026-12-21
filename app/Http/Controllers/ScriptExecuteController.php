@@ -411,12 +411,26 @@ exit 1
             && ($previous->isActive() || $previous->stoppedInTheWrite()))
             return response('', 403)->header('Cache-Control', 'no-store');
         $usbBoot = $req->query('bootmode') == 3;
+        $model = (string) $req->query('model');
+        $cm5 = (bool) preg_match('/\b(?:CM5|Compute Module 5)/i', $model);
+        if ($cm5 && ($req->query('bootmode') !== '2' || !self::utilityOsOf($req)
+            || !preg_match('/\A(?:Raspberry Pi )?(?:CM5|Compute Module 5)(?: Rev [0-9.]+)?\z/iD', $model)
+            || !preg_match('/\A[0-9a-f]{32}\z/iD', (string) $req->query('cid')))) {
+            return $this->failureScript($req, 'CM5 requires Ethernet boot, the 64-bit Utility OS and an eMMC identity.');
+        }
         $usb = app(UsbPrep::class);
         $prep = $usbBoot && $usb->active();
         $selected = $this->usbProjectForStart($req, $previous, $usb);
         if ($selected !== null && !($selected instanceof Project)) return $selected;
         if ($selected) $prep = false;
         else $selected = Project::getActive();
+        if (!$prep && $cm5 !== ($selected?->device === 'cm5')) {
+            return $this->failureScript($req, 'The active project and the CM5 target do not match.');
+        }
+        if ($cm5 && ($selected->storage !== '/dev/mmcblk0' || !$selected->image_id || !$selected->verify
+                || $selected->eeprom_firmware || $selected->eeprom_settings || $selected->reprovision)) {
+            return $this->failureScript($req, 'CM5 requires a verified eMMC image without Pi 4 EEPROM firmware.');
+        }
         if ($reason = ReprovisionIntent::guard($this->serial, $selected, $req->query('mac')))
             return $this->failureScript($req, $reason);
         if ($previous && (($previous->station_setup_required && $previous->isRunning())

@@ -19,6 +19,7 @@ class WifiSettings extends Component
     use ConfirmsPasswords;
 
     public $ssid = '', $security = 'mixed', $hidden = false;
+    public string $identity = '', $server = '';
     /** the form is open; editingUuid: the network in it, null for a new one */
     #[Locked]
     public $form = false;
@@ -38,11 +39,16 @@ class WifiSettings extends Component
         $wifi = app(WifiNetworks::class);
         $available = $wifi->available();
         $list = $available ? $wifi->list() : ['networks' => [], 'others' => []];
+        $strict = $this->form && $this->security === 'eap-tls-192';
+        $needsProbe = $strict || in_array('eap-tls-192', array_column($list['networks'], 'security'), true);
         return view('livewire.wifi-settings', [
             'available' => $available,
             'networks' => $list['networks'],
             'others' => $list['others'],
             'blocker' => $available ? $wifi->checkBlocker() : null,
+            'tls' => in_array($this->security, WifiNetworks::TLS_MODES, true),
+            'strict' => $strict,
+            'suiteBWarning' => $available && $needsProbe ? $wifi->suiteBWarning() : null,
             'securities' => WifiNetworks::SECURITY,
         ]);
     }
@@ -69,16 +75,16 @@ class WifiSettings extends Component
         $this->resetErrorBag();
     }
 
-    public function save($password = '')
+    public function save(#[\SensitiveParameter] $password = '', #[\SensitiveParameter] array $pem = [])
     {
         $this->ensurePasswordIsConfirmed();
-        $this->store((string) $password);
+        $this->store((string) $password, $pem);
     }
 
-    public function saveAndCheck($password = '')
+    public function saveAndCheck(#[\SensitiveParameter] $password = '', #[\SensitiveParameter] array $pem = [])
     {
         $this->ensurePasswordIsConfirmed();
-        $uuid = $this->store((string) $password);
+        $uuid = $this->store((string) $password, $pem);
         if ($uuid !== null)
             $this->runCheck($uuid);
     }
@@ -140,6 +146,8 @@ class WifiSettings extends Component
         $this->ssid = $network['ssid'];
         if (isset(WifiNetworks::SECURITY[$network['security']]))
             $this->security = $network['security'];
+        elseif ($network['security'] === 'enterprise' && $this->security !== 'eap-tls-192')
+            $this->security = 'eap-tls';
         $this->found = null;
     }
 
@@ -156,12 +164,16 @@ class WifiSettings extends Component
     }
 
     /* the form and the password to the helper; the saved profile's UUID, null when nothing was saved */
-    protected function store(string $password): ?string
+    protected function store(#[\SensitiveParameter] string $password, #[\SensitiveParameter] array $pem): ?string
     {
         $this->notice = null;
         if (!$this->form)
             return null;
         $new = $this->editingUuid === null;
+        $tls = in_array($this->security, WifiNetworks::TLS_MODES, true);
+        $personal = !$tls && $this->security !== 'owe';
+        if ($tls || $pem) abort_unless(request()->isSecure(), 403);
+        if (!$personal) $password = '';
         Validator::make(['ssid' => $this->ssid, 'security' => $this->security, 'password' => $password], [
             'ssid' => ['required', 'string', function ($attribute, $value, $fail) {
                 if (strlen($value) > 32 || preg_match('/[\x00-\x1F\x7F]/', $value) || !mb_check_encoding($value, 'UTF-8'))
@@ -169,7 +181,7 @@ class WifiSettings extends Component
             }],
             'security' => 'required|in:'.implode(',', array_keys(WifiNetworks::SECURITY)),
             // the helper's rule: 8-63 printable ASCII characters, or 64 hexadecimal digits but for WPA3; empty keeps the stored one
-            'password' => [$new ? 'required' : 'nullable', 'string', function ($attribute, $value, $fail) {
+            'password' => [$new && $personal ? 'required' : 'nullable', 'string', function ($attribute, $value, $fail) {
                 if (strlen($value) === 64 && ctype_xdigit($value) && $this->security !== 'wpa3')
                     return;
                 if (strlen($value) < 8 || strlen($value) > 63 || !preg_match('/^[\x20-\x7E]+$/', $value))
@@ -179,8 +191,27 @@ class WifiSettings extends Component
         ])->validate();
         $inUse = !$new && ($this->network($this->editingUuid)['devices'] ?? []) !== [];
         $ssid = $this->ssid;
-        $result = app(WifiNetworks::class)->save(['uuid' => $this->editingUuid, 'ssid' => $ssid, 'security' => $this->security,
-                                                 'hidden' => (bool) $this->hidden, 'password' => $password], $this->by());
+        $network = ['uuid' => $this->editingUuid, 'ssid' => $ssid, 'security' => $this->security,
+            'hidden' => (bool) $this->hidden, 'password' => $password];
+        if ($tls) {
+            $this->validate([
+                'identity' => ['required', 'regex:/\A[A-Za-z0-9_][A-Za-z0-9@._+-]{0,127}\z/D'],
+                'server' => ['required', 'max:253', 'regex:/\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?\z/iD'],
+            ]);
+            if ($new || $pem) {
+                foreach (['ca', 'client', 'key'] as $name) {
+                    $value = $pem[$name] ?? null;
+                    $type = $name === 'key' ? '(?:RSA |EC )?PRIVATE KEY' : 'CERTIFICATE';
+                    if (!is_string($value) || strlen($value) > 65536 || !preg_match('/\A-----BEGIN '.$type.'-----\r?\n/', $value)) {
+                        $this->addError('pem', 'Select all three PEM files, up to 64 KiB each. Use an unencrypted private key.');
+                        return null;
+                    }
+                }
+            }
+            $network += ['identity' => $this->identity, 'server' => strtolower($this->server),
+                'pem' => array_intersect_key($pem, array_flip(['ca', 'client', 'key']))];
+        }
+        $result = app(WifiNetworks::class)->save($network, $this->by());
         if ($result['error'])
         {
             $this->flash($result['error'], true);
@@ -248,6 +279,8 @@ class WifiSettings extends Component
         $this->editingUuid = $network['uuid'] ?? null;
         $this->ssid = $network['ssid'] ?? '';
         $this->security = $network['security'] ?? 'mixed';
+        $this->identity = $network['identity'] ?? '';
+        $this->server = $network['server'] ?? '';
         $this->hidden = $network['hidden'] ?? false;
     }
 

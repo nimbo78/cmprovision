@@ -12,6 +12,11 @@ class StationUpdatesPanel extends Component
 {
     use ConfirmsPasswords;
     public bool $applicationCheck = false, $utilityCheck = false, $open = false;
+    public bool $automatic = false;
+    public array $installParts = StationUpdates::COMPONENTS, $installDays = [1, 2, 3, 4, 5, 6, 7];
+    public string $startTime = '02:00', $endTime = '05:00';
+    #[Locked] public ?string $scheduleRevision = null;
+    #[Locked] public ?string $scheduleMessage = null;
     #[Locked] public string $component = 'application';
     #[Locked] public ?array $confirmation = null;
     public ?string $error = null;
@@ -20,6 +25,56 @@ class StationUpdatesPanel extends Component
         $preferences = app(StationUpdates::class)->preferences();
         $this->applicationCheck = $preferences['application'];
         $this->utilityCheck = $preferences['utility-os'];
+        $this->loadSchedule(app(StationUpdatesControl::class)->status());
+    }
+
+    private function loadSchedule(array $status): void
+    {
+        $this->scheduleRevision = $status['schedule_revision'] ?? null;
+        $schedule = $status['schedule'] ?? null;
+        $this->reset('automatic', 'installParts', 'installDays', 'startTime', 'endTime');
+        if ($schedule) {
+            $this->automatic = true;
+            $this->installParts = $schedule['components'];
+            $this->installDays = $schedule['days'];
+            $this->startTime = $schedule['start'];
+            $this->endTime = $schedule['end'];
+        }
+    }
+
+    public function saveSchedule(): void
+    {
+        $this->actor();
+        $this->ensurePasswordIsConfirmed();
+        $this->scheduleMessage = $this->error = null;
+        $this->resetValidation();
+        $policy = null;
+        if ($this->automatic) {
+            $this->validate([
+                'installParts' => 'required|array|list|min:1|max:2',
+                'installParts.*' => 'string|distinct|in:application,utility-os',
+                'installDays' => 'required|array|list|min:1|max:7',
+                'installDays.*' => 'integer|distinct|between:1,7',
+                'startTime' => 'required|date_format:H:i',
+                'endTime' => 'required|date_format:H:i',
+            ]);
+            $minutes = static fn (string $time) => (int) substr($time, 0, 2) * 60 + (int) substr($time, 3);
+            if (($minutes($this->endTime) - $minutes($this->startTime) + 1440) % 1440 < 30) {
+                $this->addError('endTime', 'Allow at least 30 minutes for the installation window.');
+                return;
+            }
+            $days = array_map('intval', array_values($this->installDays));
+            sort($days);
+            $policy = ['components' => array_values(array_intersect(StationUpdates::COMPONENTS, $this->installParts)),
+                'days' => $days, 'start' => $this->startTime, 'end' => $this->endTime, 'zone' => config('app.display_timezone')];
+        }
+        try {
+            $saved = app(StationUpdatesControl::class)->request(['action' => 'schedule', 'revision' => $this->scheduleRevision, 'policy' => $policy]);
+            $this->loadSchedule($saved);
+            logger()->notice('Station update schedule changed', ['user' => auth()->id(), 'schedule' => $policy]);
+            $this->scheduleMessage = $policy ? 'Schedule saved.' : 'Automatic installation disabled.';
+            $this->dispatch('schedule-saved');
+        } catch (\RuntimeException $error) { $this->error = $error->getMessage(); }
     }
     private function actor(): string
     {
@@ -97,6 +152,12 @@ class StationUpdatesPanel extends Component
     public function render()
     {
         $control = app(StationUpdatesControl::class);
-        return view('livewire.station-updates-panel', ['available' => $control->available(), 'status' => $control->status()]);
+        $status = $control->status();
+        if ($status && ($status['schedule_revision'] ?? null) !== $this->scheduleRevision) {
+            $this->loadSchedule($status);
+            $this->scheduleMessage = 'Schedule changed. Review the current settings.';
+            $this->dispatch('schedule-saved');
+        }
+        return view('livewire.station-updates-panel', ['available' => $control->available(), 'status' => $status]);
     }
 }

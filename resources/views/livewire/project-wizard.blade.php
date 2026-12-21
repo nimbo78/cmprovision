@@ -15,7 +15,9 @@
                 @case(2)
                     @include('livewire.project-fields.image')
                     @include('livewire.project-fields.storage')
-                    <p class="text-sm text-fg-muted">Use /dev/mmcblk0 for the CM4's eMMC. A project without an image can run scripts or update EEPROM.</p>
+                    @if ($device === 'cm4')
+                        <p class="text-sm text-fg-muted">Use /dev/mmcblk0 for the CM4's eMMC. A project without an image can run scripts or update EEPROM.</p>
+                    @endif
                     @break
                 @case(3)
                     @include('livewire.project-fields.checks')
@@ -38,6 +40,7 @@
                         <dt class="text-fg-muted">Project</dt><dd class="break-words">{{ $name }}</dd>
                         <dt class="text-fg-muted">Purpose</dt><dd>{{ $stationEnabled ? (($station['profile'] ?? 'station') === 'raspios' ? 'Sensor with configured SSH access' : 'Provisioner station') : 'Sensor' }}</dd>
                         <dt class="text-fg-muted">Image</dt><dd class="break-words">{{ $images->firstWhere('id', $image_id)?->filename ?? 'None' }}</dd>
+                        <dt class="text-fg-muted">Target</dt><dd>{{ $device === 'cm5' ? 'CM5 · Ethernet' : 'CM4 / Pi 4' }}</dd>
                         <dt class="text-fg-muted">Storage</dt><dd class="font-mono">{{ $storage }}</dd>
                         <dt class="text-fg-muted">Verify / OS check / Split</dt><dd>{{ $verify ? 'On' : 'Off' }} / {{ $os_check ? 'On' : 'Off' }} / {{ $split_image ? 'On' : 'Off' }}</dd>
                         <dt class="text-fg-muted">Re-provision / mark boots</dt><dd>{{ $reprovision ? 'On' : 'Off' }} / {{ $mark_boots }}</dd>

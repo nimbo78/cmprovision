@@ -17,9 +17,22 @@ class UtilityOs
     ];
     const MANAGED = '/var/lib/cmprovision-utility-os/releases';
 
-    /** How long a verified directory is taken as it was while no file of it changes size, time or inode. Hashing the files
-        (tens of megabytes) on every page load and every Livewire render took seconds; switching always hashes afresh. */
+    /** Operational callers recheck after an hour. Boot service starts and switches always verify afresh. */
     const VERIFIED_SECONDS = 3600;
+
+    private bool $displayOnly = false;
+    private bool $cachedOnly = false;
+
+    /** Settings may display the last verification while the inventory is unchanged.
+     * Keep this policy local to the view, even when the container shares a service instance.
+     */
+    public function forDisplay(bool $cachedOnly = false): static
+    {
+        $view = clone $this;
+        $view->displayOnly = true;
+        $view->cachedOnly = $cachedOnly;
+        return $view;
+    }
 
     public function link(): string
     {
@@ -115,15 +128,15 @@ class UtilityOs
                 || preg_match('#(?:^|/)\.{1,2}(?:/|$)#', $path))
                 return false;
             $file = $base.'/'.$path;
+            clearstatcache(true, $file);
             $real = realpath($file);
-            if ($real === false || !str_starts_with($real, $base.'/') || is_link($file) || !is_file($file)
-                || @filesize($file) !== $expected['size'])
+            if ($real === false || !str_starts_with($real, $base.'/') || is_link($file) || !is_file($file))
                 return false;
             $stat = @stat($file);
-            $stats[$path] = $stat ? [$stat['size'], $stat['mtime'], $stat['ino']] : null;
+            if (!$stat || $stat['size'] !== $expected['size'])
+                return false;
+            $stats[$path] = [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
         }
-        if (!$this->contentsMatch($dir, $files, $stats, $fresh))
-            return false;
         $actual = [];
         try
         {
@@ -147,23 +160,31 @@ class UtilityOs
         $listed = array_keys($files);
         sort($actual, SORT_STRING);
         sort($listed, SORT_STRING);
-        return $actual === $listed;
+        return $actual === $listed && $this->contentsMatch($base, $files, $stats, $fresh);
     }
 
-    /** The bytes: what the MANIFEST says, hashed once and then taken as it was while the files stay as they are (their
-        sizes, times and inodes, and the hashes the MANIFEST expects, make the key). $fresh hashes whatever the key says. */
-    protected function contentsMatch(string $dir, array $files, array $stats, bool $fresh): bool
+    /** Keep one successful result per directory. Reading Settings must never extend its operational lifetime. */
+    protected function contentsMatch(string $base, array $files, array $stats, bool $fresh): bool
     {
-        $key = 'utility-os-verified:'.$dir.':'.sha1(json_encode([$files, $stats]));
-        if (!$fresh && Cache::get($key) === true)
-            return true;
-        $base = realpath($this->path($dir));
+        $key = 'utility-os-verified-v2:'.hash('sha256', $base);
+        $fingerprint = hash('sha256', serialize([$files, $stats]));
+        if (!$fresh) {
+            $last = Cache::get($key);
+            if (($last['fingerprint'] ?? null) === $fingerprint) {
+                $age = now()->getTimestamp() - $last['at'];
+                if ($this->displayOnly || ($age >= 0 && $age < self::VERIFIED_SECONDS))
+                    return true;
+            }
+            if ($this->cachedOnly)
+                return false;
+        }
+
         foreach ($files as $path => $expected)
             if ($this->hash($base.'/'.$path) !== $expected['sha256']) {
-                if ($fresh) Cache::forget($key);
+                Cache::forget($key);
                 return false;
             }
-        Cache::put($key, true, self::VERIFIED_SECONDS);
+        Cache::forever($key, ['fingerprint' => $fingerprint, 'at' => now()->getTimestamp()]);
         return true;
     }
 
@@ -176,14 +197,19 @@ class UtilityOs
     /** The directory modules get now: where the link points, when that is an OS of the package */
     public function current(bool $fresh = false): ?string
     {
+        return $this->currentManifest($fresh)['dir'] ?? null;
+    }
+
+    public function currentManifest(bool $fresh = false): ?array
+    {
         $target = @readlink($this->link());
         if ($target === false)
             return null;
         foreach (self::DIRS as $dir)
-            if ($target === '../'.$dir && $this->manifest($dir, $fresh) !== null)
-                return $dir;
-        if (preg_match('#\A'.preg_quote(self::MANAGED, '#').'/([0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)/boot\z#D', $target, $m)
-            && $this->manifest('managed:'.$m[1], $fresh) !== null) return 'managed:'.$m[1];
+            if ($target === '../'.$dir)
+                return $this->manifest($dir, $fresh);
+        if (preg_match('#\A'.preg_quote(self::MANAGED, '#').'/([0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)/boot\z#D', $target, $m))
+            return $this->manifest('managed:'.$m[1], $fresh);
         return null;
     }
 

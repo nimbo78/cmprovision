@@ -69,7 +69,8 @@ class ModuleDiagnostics
             $facts['mac'] = '';
         else
             $facts['mac'] = strtolower($facts['mac']);
-        if (!in_array($facts['network_stage'] ?? '', ['waiting_interface', 'waiting_link', 'dhcp', 'script_download', 'script_running', 'script_ended'], true))
+        if (!in_array($facts['network_stage'] ?? '', ['waiting_interface', 'waiting_link', 'dhcp', 'script_download', 'script_running', 'script_ended',
+            'target_refused', 'storage_refused', 'transport_refused'], true))
             $facts['network_stage'] = '';
         foreach (['block', 'controller', 'ethernet'] as $key)
             if (!in_array($facts[$key] ?? '', ['present', 'missing', 'unknown'], true))

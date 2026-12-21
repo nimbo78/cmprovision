@@ -63,7 +63,7 @@ class Definitions
     {
         return [
             'name' => 'required|max:255',
-            'device' => 'required|in:cm4',
+            'device' => 'required|in:cm4,cm5',
             'storage' => 'required|max:255',
             'image_id' => ['bail', 'nullable', 'numeric', function ($attribute, $value, $fail) use ($existing) {
                 $image = $value ? Image::find($value) : null;
@@ -162,6 +162,17 @@ class Definitions
 
     private static function projectChecks(array $data, bool $firstboot, bool $packages): void
     {
+        if ($data['device'] === 'cm5') {
+            if ($data['storage'] !== '/dev/mmcblk0' || (empty($data['image_id']) && empty($data['image'])) || !$data['verify']) {
+                throw ValidationException::withMessages(['device' => 'CM5 network boot requires a verified image for /dev/mmcblk0.']);
+            }
+            if ($data['reprovision']) {
+                throw ValidationException::withMessages(['device' => 'CM5 projects do not support the CM4 re-provision agent.']);
+            }
+            if (!empty($data['firmware']) || !empty($data['eeprom_firmware']) || !empty($data['eeprom_settings'])) {
+                throw ValidationException::withMessages(['device' => 'Pi 4 EEPROM firmware cannot be used on a CM5.']);
+            }
+        }
         if ($data['os_check']) return;
         $errors = [];
         if ($data['label_moment'] === 'firstboot') $errors['label_moment'] = 'Printing after the OS check needs the OS check.';

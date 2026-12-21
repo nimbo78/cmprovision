@@ -26,7 +26,15 @@
             <button class="cmp-btn" :disabled="busy() || submitting || !status.password_configured">Create encrypted backup</button>
         </form>
         <p class="text-sm text-fg-muted">Runs only on an idle station. Backup settings require your account password again. Downloads expire after one hour. Full restore is an administrator operation over SSH.</p>
-        <template x-for="item in (status.profiles || [])" :key="item.id"><div class="border border-line rounded-lg p-3 flex flex-wrap items-center gap-2"><strong class="mr-auto" x-text="item.name + ' · ' + item.type.toUpperCase()"></strong><button type="button" class="cmp-btn cmp-btn-secondary" :disabled="busy()" x-on:click="edit(item)">Edit</button><button type="button" class="cmp-btn cmp-btn-secondary" :disabled="busy()" x-on:click="$wire.testProfile(item.id)">Test</button><button type="button" class="cmp-btn cmp-btn-secondary" :disabled="busy()" x-on:click="confirm('Remove this backup destination? Existing copies will remain.') && $wire.deleteProfile(item.id)">Remove</button></div></template>
+        <template x-for="item in (status.profiles || [])" :key="item.id">
+            <div class="cmp-row-actions border border-line rounded-lg p-3">
+                <strong class="mr-auto" x-text="item.name + ' · ' + item.type.toUpperCase()"></strong>
+                <button type="button" class="cmp-btn cmp-btn-secondary" :disabled="busy()" x-on:click="$wire.testProfile(item.id)">Test</button>
+                <x-row-action icon="edit" label="Edit destination" x-bind:aria-label="'Edit destination ' + item.name" x-bind:disabled="busy()" x-on:click="edit(item)" />
+                <x-row-action icon="delete" label="Remove destination" x-bind:aria-label="'Remove destination ' + item.name" x-bind:disabled="busy()"
+                    x-on:click="confirm('Remove this backup destination? Existing copies will remain.') && $wire.deleteProfile(item.id)" />
+            </div>
+        </template>
         <p class="text-sm text-fg-muted" x-text="status.schedule?.enabled ? 'Schedule: ' + status.schedule.frequency + ' at ' + status.schedule.time + ' · ' + (status.timezone || 'system time') : 'Scheduled backups are off.'"></p>
         <div class="space-y-2"><h4 class="font-semibold">Recent jobs</h4><template x-for="item in (status.history || [])" :key="item.id"><div class="border border-line rounded-lg p-3 text-sm space-y-1"><p><span class="mono" x-text="new Date(item.created_at * 1000).toLocaleString()"></span> · <strong x-text="item.state"></strong></p><p x-text="item.message"></p><template x-if="item.state === 'ready' && item.expires_at * 1000 > Date.now()"><a class="text-link" :href="@js(url('/settings/backups')) + '/' + item.id + '/download'">Download encrypted copy</a></template></div></template></div>
     </div>

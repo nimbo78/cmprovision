@@ -4,7 +4,7 @@
 
 [Operations](operations.md#the-settings-page) · [Backup and restore](upgrading.md)
 
-Open **Settings → System → Time and synchronization**. Set the station clock here and optionally offer its time to devices on the provisioning link.
+Open **Settings → Time & NTP**. Set the station clock here and optionally offer its time to devices on the provisioning link.
 
 ![Time and synchronization with a searchable time zone, NTP servers and live status](../assets/readme/screenshots/system-time.png)
 
@@ -12,7 +12,7 @@ Open **Settings → System → Time and synchronization**. Set the station clock
 
 ```mermaid
 flowchart LR
-    System["Settings → System"] --> Time["Time zone and NTP"]
+    System["Settings → Time & NTP"] --> Time["Time zone and NTP"]
     System --> Power["Restart / shut down"]
     System --> Displays["HDMI and FPMS"]
     System --> Backup["Backup and selective transfer"]
@@ -46,8 +46,8 @@ For a private source, enter its address, save, and refresh after it has answered
 
 ## Serve devices on the provisioning network
 
-1. On an idle station with managed chrony, confirm the provisioning interface or VLAN under **Settings → Network** and enable the station's own NTP synchronization.
-2. In **Settings → System → Time and synchronization**, enable **Serve time on the provisioning network** and save. Serving is initially off.
+1. On an idle station with managed chrony, confirm the provisioning interface or VLAN under **Settings → Ethernet & VLANs** and enable the station's own NTP synchronization.
+2. In **Settings → Time & NTP**, enable **Serve time on the provisioning network** and save. Serving is initially off.
 3. Check the displayed interface, IPv4 address, listener and DHCP status. On the primary station, clients requesting option 42 receive its address in their next DHCP lease. A secondary can serve on its own address when explicitly enabled. Its DHCP service stays off.
 4. From a stand device, query the displayed address. For example, on Cisco IOS configure `ntp server 172.20.0.1` and inspect `show ntp associations` and `show ntp status`. A sensor OS must support DHCP option 42 or use an explicitly configured server.
 

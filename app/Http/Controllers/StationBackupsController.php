@@ -19,7 +19,7 @@ class StationBackupsController extends Controller
                 && is_int($info['bytes'] ?? null) && $info['bytes'] > 0, 409);
             [$iterator, $first] = $control->download($id);
         } catch (\RuntimeException $error) {
-            return redirect()->route('settings', ['tab' => 'system', '#backup'])->with('backupError', $error->getMessage());
+            return redirect()->route('settings', ['tab' => 'backup'])->withFragment('backup')->with('backupError', $error->getMessage());
         }
         return response()->streamDownload(function () use ($iterator, $first) {
             echo $first;

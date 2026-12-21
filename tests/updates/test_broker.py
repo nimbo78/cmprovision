@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 import unittest
 import tempfile
 import os
@@ -9,7 +10,36 @@ from unittest.mock import Mock, patch
 from support import *
 from update_manifest import UpdateError
 from update_broker import Broker, decode_request, reconcile
-from update_store import UpdateStore
+from update_store import UpdateStore, schedule_window
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_local_weekday_and_repeated_hour_have_one_window_and_an_exclusive_end(self):
+        policy = dict(components=['application'], days=[7], start='02:00', end='03:00', zone='Europe/Berlin')
+        def window(day, hour):
+            return schedule_window(policy, datetime(2026, 10, day, hour, tzinfo=timezone.utc).timestamp())
+        self.assertIsNone(window(24, 0))
+        self.assertEqual(window(25, 0), '2026-10-25')
+        self.assertEqual(window(25, 1), '2026-10-25')
+        self.assertIsNone(window(25, 2))
+
+    def test_schedule_is_a_closed_policy_not_a_request_to_install_a_specific_package(self):
+        policy = dict(components=['application', 'utility-os'], days=[1, 7], start='23:45', end='00:15', zone='UTC')
+        def decode(value):
+            return decode_request(json.dumps(dict(action='schedule', policy=value, revision=None)).encode())
+        self.assertEqual(decode(policy)['policy'], policy)
+        self.assertIsNone(decode(None)['policy'])
+        for revision in ('unknown', [], 123):
+            with self.assertRaises(UpdateError):
+                decode_request(json.dumps(dict(action='schedule', policy=policy, revision=revision)).encode())
+        for edit in (dict(components=[]), dict(components=['fpms']), dict(components=['application']*2),
+                     dict(days=[True]), dict(days=[1, 1]), dict(days=[0]), dict(days=[]), dict(end='00:14'),
+                     dict(end='23:45'), dict(end='25:00'), dict(zone='../UTC'), dict(zone='Invalid/Zone'),
+                     dict(tag='v1.0.0'), dict(url='https://invalid.example')):
+            with self.subTest(edit=edit), self.assertRaises(UpdateError):
+                decode(dict(policy, **edit))
+        with self.assertRaises(UpdateError):
+            decode_request(b'{"action":"tick","force":true}')
 
 
 class RecoveryMigrationTest(unittest.TestCase):

@@ -1,3 +1,4 @@
+              @if ($device !== 'cm5')
               <div class="mb-4">
                   <label for="firmware" class="block text-fg text-sm font-bold mb-2">EEPROM firmware update to apply:</label>
                   <select id="firmware" name="firmware" wire:model.live="firmware" class="cmp-field w-full">
@@ -43,4 +44,5 @@
                   <textarea id="eeprom_settings" name="eeprom_settings" wire:model.live="eeprom_settings" class="h-28 cmp-field w-full font-mono"></textarea>
                   @error('eeprom_settings') <span class="text-neg">{{ $message }}</span>@enderror
               </div>
+              @endif
               @endif

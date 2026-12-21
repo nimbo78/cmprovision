@@ -277,7 +277,7 @@ class DataBackupTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()])->post('/settings/backup')
-            ->assertRedirect(route('settings', ['tab' => 'system']).'#backup')
+            ->assertRedirect(route('settings', ['tab' => 'backup']).'#backup')
             ->assertSessionHas('backupError', 'The database of this server is not a file that can be copied.');
     }
 
@@ -295,12 +295,12 @@ class DataBackupTest extends TestCase
             ->postJson('/settings/backup', ['download_id' => '../session'])->assertUnprocessable();
     }
 
-    public function test_the_status_tab_has_the_card_with_the_link_and_the_way_back()
+    public function test_backup_has_the_download_link_and_restore_instructions()
     {
         $this->app->instance(ServiceState::class, new FakeServiceState(['cmprovision-queue']));
         $this->actingAs(User::factory()->create());
 
-        $this->get('/settings?tab=system')->assertOk()
+        $this->get('/settings?tab=backup')->assertOk()
             ->assertSee('Backup')
             ->assertSeeHtml('href="'.route('settings.backup').'"')
             ->assertSee('Download backup')

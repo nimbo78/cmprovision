@@ -245,11 +245,12 @@ SH
         $this->assertStringContainsString("\tinstall -D -m 755 tools/wifi-networks debian/cmprovision4/usr/lib/cmprovision/wifi-networks\n",
             $this->file('debian/rules'));
         $sudoers = $this->file('debian/010_cmprovision');
-        foreach (['save', 'delete', 'order', 'check', 'scan'] as $command)
+        $commands = ['save', 'delete', 'order', 'check', 'scan', 'suite-b'];
+        foreach ($commands as $command)
             $this->assertStringContainsString("www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks $command\n", $sudoers);
         // the command alone: the input comes on stdin, and a wildcard would let anything through
         $this->assertStringNotContainsString('*', $sudoers);
-        $this->assertSame(6, substr_count($sudoers, 'NOPASSWD'), 'the dnsmasq restart and the five Wi-Fi commands');
+        $this->assertSame(1 + count($commands), substr_count($sudoers, 'NOPASSWD'), 'only the dnsmasq restart and the listed Wi-Fi commands');
         $this->assertStringEndsWith("\n", $sudoers);
     }
 

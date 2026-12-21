@@ -121,12 +121,15 @@ class StationTimeSettingsTest extends TestCase
             'ntp_available' => false, 'ntp_reason' => 'Unavailable controller.', 'ntp_active' => false, 'synchronized' => null]);
         Livewire::test(StationTimeSettings::class)->assertSee('NTP unknown')->assertDontSee('NTP inactive');
     }
-    public function test_system_groups_station_settings_and_status_remains_monitoring_only(): void
+    public function test_time_and_other_station_controls_have_independent_pages(): void
     {
         $this->login();
-        $this->get('/settings?tab=system')->assertOk()->assertSee('Time and synchronization')->assertSee('Station power')
-            ->assertSee('HDMI display')->assertSee('FPMS display')->assertSee('Download backup')->assertSee('Selective import / export')
+        $this->get('/settings?tab=time')->assertOk()->assertSee('Time and synchronization')
+            ->assertDontSee('Station power')->assertDontSee('HDMI display')->assertDontSee('Download backup')
             ->assertDontSee('id="services"', false);
+        $this->get('/settings?tab=storage')->assertOk()->assertSee('Station power');
+        $this->get('/settings?tab=displays')->assertOk()->assertSee('HDMI display')->assertSee('FPMS display');
+        $this->get('/settings?tab=backup')->assertOk()->assertSee('Download backup')->assertSee('Selective import / export');
         $this->get('/settings?tab=status')->assertOk()->assertSee('id="services"', false)->assertDontSee('Download backup')
             ->assertDontSee('Time and synchronization')->assertDontSee('Station power');
         $this->get('/settings?tab=provisioning')->assertOk()->assertDontSee('HDMI display')->assertDontSee('FPMS display');

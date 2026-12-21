@@ -248,8 +248,11 @@ class SystemTest(unittest.TestCase):
             system.admission = lambda: {'active': [], 'reserved_jobs': 0}
             system.conflicts = lambda: None
             system.plan_snapshot_space = lambda selected: {}
-            def no_space(plan):
-                self.assertFalse(old.exists(), 'retirement must precede the disk-space check')
+            def no_space(plan, *, reclaimable=False):
+                if reclaimable:
+                    self.assertTrue(old.exists(), 'estimate space before removing the old recovery point')
+                    return
+                self.assertFalse(old.exists(), 'retirement must precede the actual disk-space check')
                 raise UpdateError('Not enough free space')
             system.require_snapshot_space = no_space
             with self.assertRaisesRegex(UpdateError, 'Not enough free space'):

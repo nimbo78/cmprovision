@@ -16,7 +16,7 @@
                     <div class="sc-heading"><h2>USB cables</h2><span id="sc-count"></span></div>
                     <ul id="sc-list"></ul>
                 </aside>
-                <label class="sc-mobile">USB cable <select id="sc-port" class="cmp-field"></select></label>
+                <label class="sc-mobile">Console line <select id="sc-port" class="cmp-field"></select></label>
                 <section class="cmp-card sc-panel" aria-labelledby="sc-target">
                     <div class="sc-heading">
                         <div class="sc-target">

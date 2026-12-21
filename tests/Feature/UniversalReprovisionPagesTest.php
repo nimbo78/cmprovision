@@ -79,7 +79,7 @@ class UniversalReprovisionPagesTest extends TestCase
         $dialog=Livewire::test(ReprovisionDialog::class,['mac'=>'02:00:00:00:00:20'])->call('begin')->call('check')
             ->assertSee('Network boot could not be confirmed')
             ->assertSee('Could not read BOOT_ORDER')->assertSee('I can recover this module')
-            ->assertSee('href="'.route('settings',['tab'=>'provisioning']).'#usb-prep"',false);
+            ->assertSee('href="'.route('settings',['tab'=>'usb-prep']).'#usb-prep"',false);
         $dialog->call('wipe')->assertSee('Confirm the recovery risk');
         $this->assertSame(0,$this->shell->wipes());
         $challenge=$dialog->viewData('operation')->context['boot_challenge'];

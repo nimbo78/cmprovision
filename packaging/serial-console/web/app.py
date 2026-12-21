@@ -246,6 +246,8 @@ def create_app(database=None, broker=broker_request, control=control_request):
         attached = {}
         candidates = []
         for cable in inventory().get("ports", []):
+            if not cable["id"].startswith(("by-id/", "by-path/")):
+                continue
             aliases = cable.get("aliases", [cable["id"]])
             for alias in aliases:
                 attached[alias] = {**cable, "id": alias}

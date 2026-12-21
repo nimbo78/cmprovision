@@ -12,28 +12,58 @@ use App\Models\Host;
 use App\Models\Setting;
 use App\Services\ServiceLogs;
 use App\Services\ServiceState;
-use App\Services\UtilityOs;
 use Illuminate\Support\Facades\Validator;
 
 #[Title('Settings')]
 class Settings extends Component
 {
-    /** tab => name; each has its own address (/settings?tab=network) and reads only its own sections */
-    const TABS = [
-        'status' => 'Status',
-        'system' => 'System',
-        'network' => 'Network',
-        'provisioning' => 'Provisioning',
-        'notifications' => 'Notifications',
-        'updates' => 'Updates',
+    /** Stable URL keys, also the allowlist for the included view. */
+    const GROUPS = [
+        'Station' => [
+            'status' => 'Services & logs',
+            'system' => 'Access & console',
+            'time' => 'Time & NTP',
+            'displays' => 'Displays',
+            'storage' => 'Storage & power',
+        ],
+        'Network' => [
+            'network' => 'Wi-Fi',
+            'ethernet' => 'Ethernet & VLANs',
+            'switches' => 'Switches',
+            'dhcp' => 'DHCP reservations',
+        ],
+        'Provisioning' => [
+            'provisioning' => 'Utility OS',
+            'usb-prep' => 'USB Prep',
+            'reprovision' => 'Re-provision',
+        ],
+        'Maintenance' => [
+            'updates' => 'Updates',
+            'backup' => 'Backups & transfer',
+        ],
+        'Integrations' => [
+            'notifications' => 'Notifications',
+            'netbox' => 'NetBox',
+        ],
     ];
 
     use ConfirmsPasswords;
 
     const SERVICES = StationServices::SERVICES;
 
+    private const SERVICE_TITLES = [
+        'dnsmasq' => ['DHCP & TFTP', 'dnsmasq'],
+        'rpiboot' => ['USB boot', 'rpiboot'],
+        'usb-diagnostics' => ['USB diagnostics', 'Fallback receiver'],
+        'queue' => ['Provisioning queue', 'Boards, switch ports and notifications'],
+        'queue-images' => ['Image queue', 'Image checksums'],
+        'uplink-spare' => ['Wi-Fi failover', 'Built-in adapter · 5-minute timer'],
+        'laravel' => ['Web interface', 'Application log'],
+    ];
+
     #[Locked] public ?string $serviceNotice = null;
     #[Locked] public ?string $serviceError = null;
+    #[Locked] public int $bootCheck = 0;
 
     public function changeService(string $source, string $action): void
     {
@@ -41,6 +71,7 @@ class Settings extends Component
         $this->ensurePasswordIsConfirmed();
         $this->serviceNotice = null;
         $this->serviceError = app(StationServices::class)->change($source, $action);
+        if ($action === 'start' && in_array($source, ['dnsmasq', 'rpiboot'], true)) ++$this->bootCheck;
         if (!$this->serviceError) $this->serviceNotice = $action === 'start' ? 'Service started.' : 'Service stopped.';
     }
 
@@ -54,9 +85,10 @@ class Settings extends Component
     public function render()
     {
         // the property comes from the address and from the browser: ?tab[]=x makes it an array
-        $this->tab = is_string($this->tab) && array_key_exists($this->tab, self::TABS) ? $this->tab : 'status';
+        $tabs = array_merge(...array_values(self::GROUPS));
+        $this->tab = is_string($this->tab) && isset($tabs[$this->tab]) ? $this->tab : 'status';
 
-        $data = ['tabs' => self::TABS];
+        $data = ['groups' => self::GROUPS];
         if ($this->tab === 'status') {
             $state = app(ServiceState::class);
             $controls = app(StationServices::class);
@@ -69,6 +101,8 @@ class Settings extends Component
                 if ($reason) $data['serviceBlocks'][$reason][] = self::SERVICES[$source][2];
                 $data['services'][$source] = [
                     'label' => $label,
+                    'title' => self::SERVICE_TITLES[$source][0],
+                    'description' => self::SERVICE_TITLES[$source][1],
                     'action' => $unit === null ? null : ($status === 'running' ? 'stop' : 'start'),
                     'reason' => $reason,
                     'status' => $status,
@@ -76,11 +110,8 @@ class Settings extends Component
                     'method' => 'viewLog'.str_replace(' ', '', ucwords(str_replace('-', ' ', $source))),
                 ];
             }
-            $os = app(UtilityOs::class);
-            $current = $os->current();
-            $data['utilityOs'] = UtilityOs::label($current ? $os->manifest($current) : null);
         }
-        if ($this->tab === 'network') {
+        if ($this->tab === 'dhcp') {
             $data['hosts'] = Host::orderBy('ip')->get();
         }
 

@@ -137,7 +137,10 @@ class CmsPageTest extends TestCase
     public function test_the_delete_icon_is_readable()
     {
         $this->cms();
-        Livewire::test(Cms::class)->set('projectId', 0)->assertSeeHtml('class="text-fg-muted hover:text-neg" title="Delete"');
+        Livewire::test(Cms::class)->set('projectId', 0)
+            ->assertSeeHtml('cmp-btn cmp-row-action cmp-btn-danger')
+            ->assertSeeHtml('aria-label="Delete CM ')
+            ->assertSeeHtml('wire:confirm="Delete CM ');
     }
 
     public function test_delete_asks_first()

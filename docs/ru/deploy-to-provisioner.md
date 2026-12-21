@@ -127,7 +127,7 @@ ssh bench-station 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovisi
 
 ## 4. Проверить
 
-- Открыть веб-интерфейс провижинера и глянуть **Settings → Status**: два
+- Открыть веб-интерфейс провижинера и глянуть **Settings → Services & logs**: два
   воркера очереди и dnsmasq должны быть зелёными.
 - Версия: `ssh bench-station 'dpkg-query -W cmprovision4'`.
 - Журнал, последние 50 строк:

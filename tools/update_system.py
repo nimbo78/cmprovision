@@ -118,9 +118,9 @@ class LinuxSystem:
         from update_space import estimate
         return estimate(self.store, selected=selected)
 
-    def require_snapshot_space(self, plan):
+    def require_snapshot_space(self, plan, *, reclaimable=False):
         from update_space import measure
-        report = measure(plan, reclaimable=False)
+        report = measure(plan, reclaimable=reclaimable)
         if not report['sufficient']:
             missing = [f"{(row['shortfall']+1048575)//1048576} MiB on {row['location']}"
                        for row in report['volumes'] if row['shortfall'] > 0]

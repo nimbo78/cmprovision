@@ -44,6 +44,36 @@ class ScriptExecuteRobustnessTest extends TestCase
         return $project;
     }
 
+    public function test_cm5_accepts_only_an_explicit_verified_network_project_and_matching_hardware(): void
+    {
+        $project = $this->activeProject();
+        $url = '/scriptexecute?'.http_build_query([
+            'serial' => self::SERIAL, 'model' => 'Raspberry Pi Compute Module 5 Rev 1.0',
+            'storagesize' => '62500000', 'cid' => str_repeat('b', 32), 'mac' => '02:00:00:00:00:05',
+            'bootmode' => '2', 'uos' => '2026.12',
+        ]);
+        $refusal = $this->get($url)->assertOk()->assertSee('do not match')->assertDontSee('Writing image from');
+        $this->assertStringStartsWith('# cmprovision-refused ', explode("\n", $refusal->getContent())[2]);
+        $project->device = 'cm5';
+        $project->save();
+        $this->get($url)->assertOk()->assertSee('verified eMMC image');
+        $project->image->uncompressed_sha256 = str_repeat('f', 64);
+        $project->image->save();
+        $project->verify = true;
+        $project->save();
+        $this->get(self::QUERY)->assertOk()->assertSee('do not match');
+        foreach (['bootmode=3', 'model=Compute+Module+5+Lite', 'cid=', 'uos='] as $bad) {
+            $this->get($url.'&'.$bad)->assertOk()->assertSee('CM5 requires Ethernet boot')->assertDontSee('Writing image from');
+        }
+        $this->assertSame(0, Cm::count());
+        $script = $this->get($url)->assertOk()->getContent();
+        $this->assertStringContainsString('# cmprovision-target cm5-network-emmc-v1', $script);
+        $this->assertStringContainsString('Writing image from', $script);
+        $this->assertStringContainsString('/sys/class/block/mmcblk0/device/type', $script);
+        $this->assertLessThan(strpos($script, 'Writing image from'), strpos($script, 'CM5 network boot and eMMC identity'));
+        $this->assertStringNotContainsString('Flash EEPROM firmware', $script);
+    }
+
     public function test_unreachable_snmp_switch_does_not_stop_provisioning()
     {
         if (! function_exists('snmp2_real_walk')) {

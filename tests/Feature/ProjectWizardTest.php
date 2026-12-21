@@ -31,6 +31,27 @@ class ProjectWizardTest extends TestCase
         Livewire::test(Projects::class)->call('create')->assertSet('wizardMode', false)->assertSet('active', true)->assertSet('verify', false);
     }
 
+    public function test_selecting_cm5_requires_a_real_image_and_removes_cm4_specific_options(): void
+    {
+        Livewire::test(Projects::class)->call('createWizard')->set('name', 'Network eMMC')
+            ->call('nextWizardStep')->assertSee('CM5 with eMMC')
+            ->set('storage', '/dev/sda')->set('verify', false)->set('reprovision', true)
+            ->set('eeprom_settings', 'BOOT_ORDER=0xf21')->set('device', 'cm5')
+            ->assertSet('storage', '/dev/mmcblk0')->assertSet('verify', true)
+            ->assertSet('reprovision', false)->assertSet('eeprom_settings', '')
+            ->call('nextWizardStep')->assertHasErrors('image_id')->assertSet('wizardStep', 2);
+    }
+
+    public function test_downgrading_does_not_silently_change_a_cm5_project_into_a_cm4_project(): void
+    {
+        Project::create(['name' => 'CM5 network', 'device' => 'cm5', 'storage' => '/dev/mmcblk0',
+            'label_moment' => 'never', 'verify' => true]);
+        $migration = require database_path('migrations/2026_12_20_000000_allow_cm5_network_projects.php');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Remove CM5 projects');
+        $migration->down();
+    }
+
     public function test_each_step_checks_its_fields_and_back_keeps_input(): void
     {
         $component = Livewire::test(Projects::class)->call('createWizard')->call('nextWizardStep')
@@ -50,6 +71,18 @@ class ProjectWizardTest extends TestCase
         $component->call('store')->assertHasNoErrors()->assertSet('isOpen', false);
         $this->assertSame(1, Project::count());
         $this->assertNull(Project::getActiveId());
+    }
+
+    public function test_project_icons_name_the_target_and_confirm_deletion(): void
+    {
+        $name = 'Lab "A" & B';
+        $project = Project::create(['name' => $name, 'device' => 'cm4', 'storage' => '/dev/mmcblk0', 'label_moment' => 'postinstall']);
+        Livewire::test(Projects::class)
+            ->assertSeeHtml('aria-label="Edit project '.e($name).'"')
+            ->assertSeeHtml('aria-label="Copy project '.e($name).' with wizard"')
+            ->assertSeeHtml('aria-label="Delete project '.e($name).'"')
+            ->assertSeeHtml('wire:confirm="Delete project '.e($name).'?"')
+            ->assertSeeHtml('wire:click="delete('.$project->id.')"');
     }
 
     public function test_copy_creates_a_new_project_with_its_dependencies(): void

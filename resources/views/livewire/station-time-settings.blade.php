@@ -14,7 +14,7 @@
             <div><dt class="text-fg-muted">Current server</dt><dd class="mono break-all">{{ $status['server_name'] ?? 'None reported' }}@if ($status['server_address']) · {{ $status['server_address'] }}@endif</dd></div>
         </dl>
         @if ($error)<p class="cmp-flash text-sm" role="alert">{{ $error }}</p>@endif
-        @if ($notice)<div class="cmp-flash text-sm" role="status"><p>{{ $notice }}</p><a class="text-link hover:underline" href="{{ route('settings', ['tab' => 'system']) }}#time">Reload page</a></div>@endif
+        @if ($notice)<div class="cmp-flash text-sm" role="status"><p>{{ $notice }}</p><a class="text-link hover:underline" href="{{ route('settings', ['tab' => 'time']) }}#time">Reload page</a></div>@endif
         @if (!$status['available'])<p class="text-sm text-fg-muted">{{ $status['reason'] }}</p>@endif
         @if (config('app.display_timezone_override') && !\App\Support\SystemTimezone::isValid(config('app.display_timezone_override')))
             <p class="cmp-flash text-sm">APP_DISPLAY_TIMEZONE is invalid and is ignored. Displays follow the system time zone.</p>

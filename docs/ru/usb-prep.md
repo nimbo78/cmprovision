@@ -60,7 +60,7 @@ CM4 загружает утилитарную ОС в оперативную п�
 
 <a href="../assets/guides/usb-prep-start.png"><img src="../assets/guides/usb-prep-start.png" width="500" alt="Карточка USB prep с выносками к Bootloader only и Bootloader settings"></a>
 
-**1 — Bootloader only** запускает подготовку. **2 — Bootloader settings** открывает прошивку и настройки EEPROM в **Settings → Provisioning → USB prep**.
+**1 — Bootloader only** запускает подготовку. **2 — Bootloader settings** открывает прошивку и настройки EEPROM в **Settings → Provisioning → USB Prep**.
 
 На карточке появятся **Bootloader only**, оставшееся время в минутах и **Connect a board over USB**. Если кнопка недоступна, прочитайте причину и сначала добавьте или выберите прошивку EEPROM.
 

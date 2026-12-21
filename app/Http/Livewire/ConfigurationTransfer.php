@@ -177,7 +177,7 @@ class ConfigurationTransfer extends Component
         $row = $this->owned();
         abort_unless($row->status === 'applied' && isset($row->options['drafts'][$ref]), 404);
         session()->put('configuration_transfer_draft', ['operation' => $row->id, 'ref' => $ref]);
-        return redirect()->route('settings', ['tab' => 'network'])->withFragment('network-profiles');
+        return redirect()->route('settings', ['tab' => 'ethernet'])->withFragment('network-profiles');
     }
 
     public function applyDisplayPreferences(): void

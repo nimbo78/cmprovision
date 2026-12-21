@@ -213,7 +213,7 @@ class NetBoxExportTest extends TestCase
         $this->app->instance(ServiceState::class, new FakeServiceState([]));
         $this->app->instance(WifiNetworks::class, new FakeWifiNetworks);
         $this->actingAs(User::factory()->create());
-        $this->get('/settings?tab=provisioning')->assertOk()->assertSee('NetBox export')->assertSee('Device type (model)');
+        $this->get('/settings?tab=netbox')->assertOk()->assertSee('NetBox export')->assertSee('Device type (model)');
 
         Livewire::test(NetboxSettings::class)
             ->assertSet('site', 'Default')->assertSet('interface', 'eth0')->assertSet('mac_style', 'objects')

@@ -106,6 +106,7 @@ class WifiNetworksTest extends TestCase
             .' WIFI_NETWORKS_RUNTIME='.escapeshellarg($this->dir.'/elsewhere')
             .' WIFI_NETWORKS_RUN='.escapeshellarg($this->dir.'/run')
             .' WIFI_NETWORKS_SYS='.escapeshellarg($this->dir.'/sys')
+            .' WIFI_NETWORKS_CERTS='.escapeshellarg($this->dir.'/certs')
             .' WIFI_NETWORKS_SPARE='.escapeshellarg($this->dir.'/bin/uplink-spare')
             .' WIFI_NETWORKS_WAIT=1';
     }
@@ -211,6 +212,88 @@ class WifiNetworksTest extends TestCase
         $this->assertArrayNotHasKey('route-metric', $k['ipv4'], 'the device gives the metric (conf.d)');
         $this->assertSame('office-pass-1', $k['wifi-security']['psk']);
         $this->assertSame("-t cmprovision-wifi anna added 'office' ($label)\n", $this->journal());
+    }
+
+    public function test_owe_has_required_pmf_and_no_password_even_after_editing(): void
+    {
+        $data = ['ssid=lab', 'security=owe', 'hidden=no'];
+        $this->assertSame(1, $this->runHelper('save', [...$data, 'password=test-password']));
+        $this->assertSame(0, $this->runHelper('save', $data), $this->output);
+        $uuid = $this->answer()['uuid'];
+        $this->assertSame(0, $this->runHelper('save', [...$data, 'uuid='.$uuid]), $this->output);
+        $security = $this->keyfile($uuid)['wifi-security'];
+        $this->assertSame('owe', $security['key-mgmt']);
+        $this->assertSame('3', $security['pmf']);
+        $this->assertArrayNotHasKey('psk', $security);
+    }
+
+    private function tlsFiles(): array
+    {
+        $key = openssl_pkey_new(['private_key_bits' => 2048]);
+        $csr = openssl_csr_new(['commonName' => 'client.example.test'], $key);
+        openssl_x509_export(openssl_csr_sign($csr, null, $key, 1), $cert);
+        openssl_pkey_export($key, $private);
+        return ['ca='.base64_encode($cert), 'client='.base64_encode($cert), 'key='.base64_encode($private)];
+    }
+
+    public function test_tls_credentials_are_private_match_the_client_and_follow_the_profile(): void
+    {
+        $data = ['ssid=lab', 'security=eap-tls', 'identity=device@example.test', 'server=radius.example.test'];
+        $files = $this->tlsFiles();
+        $this->assertSame(1, $this->runHelper('save', [...$data, $files[0], $files[1], $this->tlsFiles()[2]]));
+        $this->assertSame([], glob($this->dir.'/certs/*'));
+        $this->assertSame([], $this->changes());
+        $this->assertSame(0, $this->runHelper('save', [...$data, ...$files]), $this->output);
+        $uuid = $this->answer()['uuid'];
+        $network = $this->keyfile($uuid);
+        $this->assertSame('wpa-eap', $network['wifi-security']['key-mgmt']);
+        $this->assertSame('tls', $network['802-1x']['eap']);
+        $this->assertSame('radius.example.test', $network['802-1x']['domain-match']);
+        $key = $network['802-1x']['private-key'];
+        $this->assertSame(0600, fileperms($key) & 0777);
+        $this->assertSame(0700, fileperms(dirname($key)) & 0777);
+        $this->assertStringNotContainsString(substr($files[2], 4, 50), implode(' ', $this->changes()).$this->output.$this->journal());
+        $this->assertSame(0, $this->runHelper('save', ['uuid='.$uuid, ...$data]), $this->output);
+        $this->assertFileExists($key);
+        $this->assertSame(0, $this->runHelper('save', ['uuid='.$uuid, ...$data, ...$this->tlsFiles()]), $this->output);
+        $this->assertFileDoesNotExist($key);
+        $this->assertSame(0, $this->runHelper('delete', ['uuid='.$uuid]), $this->output);
+        $this->assertSame([], glob($this->dir.'/certs/*'));
+    }
+
+    public function test_suite_b_profile_is_strict_and_only_tests_on_a_capable_spare(): void
+    {
+        $this->spare('standby');
+        $data = ['ssid=lab', 'identity=station@example.test', 'server=radius.example.test'];
+        $this->assertSame(0, $this->runHelper('save', [...$data, 'security=eap-tls-192', ...$this->tlsFiles()]), $this->output);
+        $uuid = $this->answer()['uuid'];
+        $k = $this->keyfile($uuid);
+        $this->assertSame('wpa-eap-suite-b-192', $k['wifi-security']['key-mgmt']);
+        $this->assertSame('3', $k['wifi-security']['pmf']);
+        $this->assertSame('tls', $k['802-1x']['eap']);
+        $this->assertArrayNotHasKey('psk', $k['wifi-security']);
+        $this->stub('wpa_cli', 'echo WPA-EAP WPA-EAP-SUITE-B');
+        $this->assertSame(0, $this->runHelper('suite-b', []));
+        $this->assertSame('unsupported', $this->answer()['spare']);
+        $this->assertSame(0, $this->runHelper('check', ['uuid='.$uuid]));
+        $this->assertSame('busy', $this->answer()['result']);
+        $this->assertStringContainsString('GCMP-256', $this->answer()['detail']);
+        $this->assertStringNotContainsString('connection up', $this->calls());
+        $this->stub('wpa_cli', 'exit 1');
+        $this->runHelper('suite-b', []);
+        $this->assertSame('unknown', $this->answer()['spare']);
+        $this->stub('wpa_cli', 'case "$4" in key_mgmt) echo WPA-EAP-SUITE-B-192;; pairwise|group) echo "CCMP GCMP-256";; group_mgmt) echo BIP-GMAC-256;; esac');
+        $this->assertSame(0, $this->runHelper('suite-b', []));
+        $this->assertSame('supported', $this->answer()['spare']);
+        $this->assertSame(0, $this->runHelper('check', ['uuid='.$uuid]), $this->output);
+        $this->assertStringContainsString('connection up', $this->calls());
+        foreach (['eap-tls' => 'wpa-eap', 'eap-tls-192' => 'wpa-eap-suite-b-192'] as $mode => $akm) {
+            $this->assertSame(0, $this->runHelper('save', ['uuid='.$uuid, ...$data, 'security='.$mode]), $this->output);
+            $this->assertSame($akm, $this->keyfile($uuid)['wifi-security']['key-mgmt']);
+            $this->assertSame($k['802-1x']['private-key'], $this->keyfile($uuid)['802-1x']['private-key']);
+        }
+        $this->assertSame(0, $this->runHelper('delete', ['uuid='.$uuid]));
+        $this->assertSame([], glob($this->dir.'/certs/*'));
     }
 
     public function test_a_hidden_network_is_looked_for_by_name()

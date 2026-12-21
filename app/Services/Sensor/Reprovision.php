@@ -10,6 +10,7 @@ use RuntimeException;
 class Reprovision
 {
     private const LOCK_SECONDS = 300;
+    private const NETWORK_BOOT_ONLY = 'CM5 projects require a direct network boot. Re-provision cannot erase this module.';
     public function __construct(private ReprovisionTarget $targets, private SensorShell $shell,
         private ReprovisionAgent $agent, private Credentials $credentials, private SavedAccounts $accounts,
         private TargetInspection $inspection, private NetworkChangeGate $gate) {}
@@ -19,6 +20,8 @@ class Reprovision
         if (!preg_match('/^[a-f0-9]{16}$/Di', $cm->serial) || $cm->serial === str_repeat('0',16)) return 'The module has no valid hardware serial.';
         if ($cm->isRunning()) return 'The module is being provisioned or its first boot is being checked.';
         if (!(($project = Project::getActive()) && $project->image)) return 'Select an active project with an OS image first.';
+        if ($project->device === 'cm5' || preg_match('/\b(?:CM5|Compute Module 5)/i', (string) $cm->model))
+            return self::NETWORK_BOOT_ONLY;
         return $this->usbBlocker($cm->serial);
     }
 
@@ -249,6 +252,7 @@ class Reprovision
     {
         $p = Project::getActive();
         if (!$p?->image) throw new RuntimeException('Select an active project with an OS image first.');
+        if ($p->device === 'cm5') throw new RuntimeException(self::NETWORK_BOOT_ONLY);
         if ($why = $p->image->notReadyReason()) throw new RuntimeException($why);
         if ($p->verify && !$p->image->uncompressed_sha256) throw new RuntimeException('Wait for the uncompressed image checksum before re-provisioning.');
         return $p;

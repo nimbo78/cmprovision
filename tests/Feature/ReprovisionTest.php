@@ -25,6 +25,27 @@ class ReprovisionTest extends TestCase
     private User $user;
     private FakeSensorShell $shell;
     private string $leases;
+
+    public function test_a_cm5_network_project_cannot_trigger_an_erase_on_an_existing_cm4()
+    {
+        $this->project->update(['device' => 'cm5']);
+        $this->assertStringContainsString('direct network boot', app(Reprovision::class)->blocker($this->cm));
+        $this->assertDatabaseCount('reprovision_operations', 0);
+    }
+
+    public function test_a_saved_cm5_is_protected_even_with_a_cm4_project_and_a_legacy_agent(): void
+    {
+        $op = $this->check();
+        $this->cm->update(['model' => 'Raspberry Pi Compute Module 5 Rev 1.0']);
+        $this->assertStringContainsString('direct network boot', app(Reprovision::class)->blocker($this->cm));
+        $this->expectExceptionMessage('direct network boot');
+        try {
+            $this->wipe($op);
+        } finally {
+            $this->assertSame(0, $this->shell->wipes());
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

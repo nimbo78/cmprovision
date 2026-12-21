@@ -122,6 +122,54 @@ class UtilityOsTest extends TestCase
         $this->assertSame($first, $os->hashes, 'a page load must not read the files again');
     }
 
+    public function test_settings_reuse_a_check_after_an_hour_but_operational_reads_still_expire(): void
+    {
+        $os = $this->counting();
+        $display = $os->forDisplay();
+        $this->assertSame('scriptexecute64', $display->current());
+        $first = $display->hashes;
+        $this->assertGreaterThan(0, $first);
+        $this->travel(2)->days();
+        $display->systems();
+        $this->assertSame('scriptexecute64', $display->current());
+        $this->assertSame($first, $display->hashes);
+        $this->assertSame('scriptexecute64', $os->current());
+        $this->assertSame($first, $os->hashes);
+        $this->assertSame('scriptexecute64', $display->current(fresh: true));
+        $this->assertSame(2 * $first, $display->hashes);
+    }
+
+    public function test_checking_the_cached_label_does_not_read_boot_files_or_refresh_the_check(): void
+    {
+        $os = $this->counting();
+        $cached = $os->forDisplay(cachedOnly: true);
+        $this->assertNull($cached->currentManifest());
+        $this->assertSame(0, $cached->hashes);
+        $os->current();
+        $this->travel(2)->days();
+        $this->assertSame('2026.10', $cached->currentManifest()['version']);
+        $this->assertSame(0, $cached->hashes);
+        \Illuminate\Support\Facades\Cache::flush();
+        $this->assertNull($cached->currentManifest());
+        $this->assertSame(0, $cached->hashes);
+    }
+
+    public function test_settings_recheck_changed_files_and_forget_a_failed_fresh_check(): void
+    {
+        $display = $this->counting()->forDisplay();
+        $display->current();
+        $first = $display->hashes;
+        $file = $this->tree.'/scriptexecute64/kernel8.img';
+        touch($file, time() + 10);
+        $this->assertSame('scriptexecute64', $display->current());
+        $this->assertSame(2 * $first, $display->hashes);
+        $time = filemtime($file);
+        file_put_contents($file, 'KERNEL OF SCRIPTEXECUTE64');
+        touch($file, $time);
+        $this->assertNull($display->current(fresh: true));
+        $this->assertNull($display->current());
+    }
+
     public function test_a_replaced_file_is_hashed_again_and_a_damaged_one_is_refused()
     {
         $os = $this->counting();

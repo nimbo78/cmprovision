@@ -5,3 +5,4 @@ www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks delete
 www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks order
 www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks check
 www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks scan
+www-data ALL=(root) NOPASSWD: /usr/lib/cmprovision/wifi-networks suite-b

@@ -39,7 +39,7 @@
     function panelState(status) {
         // These values drive the server-rendered version, release and action buttons.
         // Byte progress belongs to Alpine and should not trigger a Livewire render.
-        return JSON.stringify([status.operation?.id, status.operation?.state, status.pending?.id,
+        return JSON.stringify([status.operation?.id, status.operation?.state, status.pending?.id, status.schedule_revision,
             status.installed, ['application', 'utility-os'].map(part => {
                 var check = status.checks?.[part];
                 return [check?.id, check?.checked_at, check?.verified_at, check?.error, check?.incompatible];
@@ -78,7 +78,7 @@
                 var action = { check: 'Check', download: 'Download', apply: 'Install', activate: 'Switch', rollback: 'Restore' }[operation.action] || 'Update';
                 var components = operation.component ? [operation.component] : (operation.components || []);
                 var names = components.map(part => ({ application: 'Application', 'utility-os': 'Utility OS' }[part])).filter(Boolean);
-                return action + ' · ' + (names.join(' + ') || 'Station') + (operation.version ? ' ' + operation.version : '');
+                return (operation.scheduled ? 'Scheduled · ' : '') + action + ' · ' + (names.join(' + ') || 'Station') + (operation.version ? ' ' + operation.version : '');
             },
             phaseLabel: function (operation) {
                 if (!operation) return '';

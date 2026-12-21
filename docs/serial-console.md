@@ -75,6 +75,21 @@ sudo -u www-data php artisan auth:serial-console engineer@example.com --revoke
 
 Running the command with the email alone shows the current permission. The terminal assets are bundled locally with the station package. [xterm.js](https://xtermjs.org/)
 
+## Cisco reverse Telnet
+
+On a 2911 or 1721 with a suitable async or AUX port, use `show line` to identify the **absolute TTY number**. Configure the serial speed and format on IOS. Use a dedicated line with reverse Telnet enabled and the EXEC shell disabled. Allow connections only from the station on an isolated management network. The Cisco leg carries plaintext, including anything typed in the terminal.
+
+A system administrator registers one line per file. For example, line 33 uses TCP port 2033 (2000 plus 33). Replace the documentation address and number. Run as root on the station or standalone console host.
+
+```sh
+install -d -m 0700 /etc/cmprovision/console-lines
+umask 077
+printf '%s\n' '{"address":"192.0.2.9","line":33}' > /etc/cmprovision/console-lines/rack-a.json
+systemctl enable --now cmprovision-reverse-telnet@rack-a.socket
+```
+
+In **Console**, choose **rack-a** and connect. The station opens an outgoing connection for the session. No additional public port is required. Automatic serial detection and saved password entry are disabled on these lines. Disconnect before editing the file. To withdraw the line, run `systemctl disable --now cmprovision-reverse-telnet@rack-a.socket`.
+
 ## Select the physical port
 
 ```sh
@@ -85,7 +100,7 @@ Copy a complete `by-id/…` or `by-path/…` identifier from the output. The lis
 
 ## Connect from a PC over TCP
 
-Open **Console → Remote access** or **Settings → System → Remote console access**. Under **Console ports**, choose **Add port** and select a USB cable. On first setup, enter the management address and allowed clients. Choose **SSH** and set a password, add Ed25519 public keys, or configure both. Once saved, the port row includes the connection command and a **Copy** button. Use **Edit** on that row to change one port. **Edit network** groups the management address, allowed clients and controls for starting or stopping all listeners.
+Open **Console → Remote access** or **Settings → Access & console → Remote console access**. Under **Console ports**, choose **Add port** and select a USB cable. On first setup, enter the management address and allowed clients. Choose **SSH** and set a password, add Ed25519 public keys, or configure both. Once saved, the port row includes the connection command and a **Copy** button. Use **Edit** on that row to change one port. **Edit network** groups the management address, allowed clients and controls for starting or stopping all listeners.
 
 **Allowed client IPv4 addresses** applies to all SSH and Raw TCP console ports. Enter up to 32 entries separated by
 commas or new lines. You can mix a single IP (`192.0.2.10`), a network prefix (`192.0.2.0/24`) and an inclusive

@@ -26,6 +26,17 @@ class StationUpdates
         $components ??= self::COMPONENTS;
         return $this->control->request(['action' => 'check', 'nonce' => bin2hex(random_bytes(32)), 'components' => $components]);
     }
+    public function timer(): void
+    {
+        if (!$this->control->available() || $this->control->pending() || app(StationBackupsControl::class)->pending()) return;
+        if (!empty($this->control->status()['schedule'])) {
+            $tick = $this->control->request(['action' => 'tick']);
+            if (isset($tick['id']) || !empty($tick['waiting'])) return;
+        }
+        // Keep cleanup hourly even though the installation window needs a finer timer.
+        if (Cache::add('station-updates-hourly', true, 3600)) $this->scheduled();
+    }
+
     public function scheduled(): void
     {
         if (!$this->control->available() || $this->control->pending() || app(StationBackupsControl::class)->pending()) return;

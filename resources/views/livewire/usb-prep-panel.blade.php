@@ -20,7 +20,7 @@
             @elseif ($choosing)
                 <button type="button" wire:click="cancelProject" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Cancel</button>
             @else
-                <a href="{{ route('settings', ['tab' => 'provisioning']) }}#usb-prep" class="text-sm text-link hover:underline">Bootloader settings</a>
+                <a href="{{ route('settings', ['tab' => 'usb-prep']) }}#usb-prep" class="text-sm text-link hover:underline">Bootloader settings</a>
             @endif
         </div>
         <div class="mt-1 text-sm" aria-live="polite">
@@ -66,12 +66,14 @@
                         @if ($activeProject)
                             Active project · <strong class="text-fg">{{ $activeProject->name }}</strong>
                         @else
-                            No active project
+                            No active project for USB
                         @endif
                     </p>
                     <div class="cmp-usb-actions">
-                        <button type="button" class="cmp-btn" wire:click="chooseProject" wire:loading.attr="disabled">{{ $activeProject ? 'Flash active project' : 'Choose project' }}</button>
-                        <button type="button" wire:key="usb-prep-toggle" wire:click="start" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Bootloader only"
+                        <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:click="chooseProject" wire:loading.attr="disabled"
+                            title="{{ $activeProject ? 'Flash active project' : 'Choose project' }}"
+                            aria-label="USB → ETH · {{ $activeProject ? 'Flash active project' : 'Choose project' }}">USB → ETH</button>
+                        <button type="button" wire:key="usb-prep-toggle" wire:click="start" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small" aria-label="Bootloader only"
                             @disabled($problem !== null) @if ($problem) aria-describedby="usb-prep-note" @endif>Bootloader only</button>
                     </div>
                 </div>
@@ -127,7 +129,7 @@
                 @endif
             @elseif (!$latest && $silentWrites->isEmpty())
                 <p>Connect a board over USB</p>
-                <p class="text-fg-muted">Waiting for a board · <a href="{{ route('settings', ['tab' => 'provisioning']) }}#usb-prep" class="text-link hover:underline">Settings</a></p>
+                <p class="text-fg-muted">Waiting for a board · <a href="{{ route('settings', ['tab' => 'usb-prep']) }}#usb-prep" class="text-link hover:underline">Settings</a></p>
             @elseif ($latest)
                 <p>
                     @if ($latest->phase === 'done')

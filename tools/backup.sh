@@ -169,10 +169,19 @@ if [ -e /run/cmprovision-network/pending ] || [ -e /var/lib/cmprovision-network/
     echo "Confirm or recover the pending network change before making a backup." >&2; exit 1
 fi
 if command -v cmprovision_time_snapshot >/dev/null 2>&1; then cmprovision_time_snapshot "$OUT"; fi
+# NetworkManager profiles may refer to a certificate generation that a
+# concurrent Wi-Fi edit retires. Hold the same lock through the small tar.
+WIFI_LOCK=/run/cmprovision/wifi-networks.lock
+[ -d /run/cmprovision ] || (umask 022; mkdir -p /run/cmprovision)
+[ ! -L "$WIFI_LOCK" ] && { [ ! -e "$WIFI_LOCK" ] || [ -f "$WIFI_LOCK" ]; } || {
+    echo "The Wi-Fi guard is unavailable." >&2; exit 1
+}
+exec 7>> "$WIFI_LOCK"
+flock -w 10 7 || { echo "A Wi-Fi change is in progress. Try the backup again." >&2; exit 1; }
 set -- /etc/nginx/sites-available/cmprovision
 for config in /etc/php/*/fpm/php.ini \
     /etc/sudoers.d/010_cmprovision /etc/dhcpcd.conf /etc/NetworkManager/system-connections \
-    /var/lib/cmprovision-network/vlans \
+    /etc/NetworkManager/certs/cmprovision /var/lib/cmprovision-network/vlans \
     /etc/systemd/system/cmprovision-dnsmasq.service /etc/systemd/system/cmprovision-rpiboot.service \
     /etc/systemd/system/multi-user.target.wants/cmprovision-dnsmasq.service \
     /etc/systemd/system/multi-user.target.wants/cmprovision-rpiboot.service \
@@ -189,6 +198,8 @@ if [ "$STRICT" = 1 ]; then
 else
     tar czf "$OUT/system-config.tar.gz" --ignore-failed-read "$@" 2>/dev/null || true
 fi
+flock -u 7
+exec 7>&-
 # The absence of a mask or WantedBy link is part of the saved role too.
 printf '%s\n' 1 > "$OUT/boot-services.saved"
 if [ "$NETWORK_LOCKED" = 1 ]; then flock -u 9; exec 9<&-; fi

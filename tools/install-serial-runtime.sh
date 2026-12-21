@@ -9,6 +9,8 @@ runtime="$root/usr/lib/cmprovision/serial-web"
 install -d "$runtime" "$root/usr/sbin"
 install -D -m 755 tools/serial-console.py "$root/usr/bin/cmprovision-console"
 install -m 644 -t "$runtime" tools/serial_web_broker.py tools/serial_transfer.py tools/serial_ssh.py tools/serial_binding.py
+install -m 644 -t "$runtime" tools/reverse_telnet.py
+install -D -m 644 -t "$root/lib/systemd/system" debian/cmprovision-reverse-telnet@.socket debian/cmprovision-reverse-telnet@.service
 install -m 644 -t "$runtime" tools/serial_saved_login.py tools/switch_inventory_reader.py tools/vault_socket.py tools/vault_memory.py
 if [ "$profile" = station ]; then
     install -m 644 -t "$runtime" tools/device_vault.py tools/device_inventory.py tools/device_vault_envelope.py

@@ -183,6 +183,18 @@ test('the journal waits for the updated installed-version labels before showing 
     assert.equal(state.blocked(), false);
 });
 
+test('a change to the schedule alone refreshes an idle tab once', async (t) => {
+    const status = { schema: 1, schedule_revision: 'new' };
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => status }));
+    const state = api.create('/status', { schema: 1, schedule_revision: 'old' });
+    state.destroyed = true;
+    let refreshes = 0;
+    state.$wire = { $refresh: () => { refreshes++; } };
+    await state.poll();
+    await state.poll();
+    assert.equal(refreshes, 1);
+});
+
 test('an open tab refreshes again when the installed version and prepared files catch up', async (t) => {
     const operation = { id: 'same-install', state: 'succeeded', action: 'apply', component: 'application' };
     const projection = { schema: 1, operation, installed: { application: '2.30.5' },

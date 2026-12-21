@@ -17,7 +17,8 @@ class SerialTcpSettingsController extends Controller
         $inventory = $broker->ports();
         return response()->view('serial-tcp-settings', [
             'status' => $status,
-            'adapters' => $inventory['ports'] ?? [],
+            'adapters' => array_values(array_filter($inventory['ports'] ?? [], static fn ($port) =>
+                str_starts_with($port['id'], 'by-id/') || str_starts_with($port['id'], 'by-path/'))),
         ])->header('Cache-Control', 'no-store, private')->header('X-Frame-Options', 'DENY');
     }
 

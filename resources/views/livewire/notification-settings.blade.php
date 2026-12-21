@@ -31,7 +31,7 @@
         <button wire:click="newBatch()" class="cmp-btn cmp-btn-secondary {{ $small }}" title="Close the current batch; bots open a new thread for the next module">Start a new batch</button>
     </div>
 
-    <div class="cmp-card-scroll">
+    <div class="cmp-card-scroll cmp-action-list">
         <table class="cmp-table text-sm">
             <thead>
                 <tr>
@@ -57,12 +57,12 @@
                             <span class="text-fg-muted">nothing sent yet</span>
                         @endif
                     </td>
-                    <td >
+                    <td><div class="cmp-row-actions">
                         <button wire:click="test({{ $c->id }})" class="cmp-btn cmp-btn-secondary {{ $small }}">Test</button>
-                        <button wire:click="edit({{ $c->id }})" class="cmp-btn cmp-btn-secondary {{ $small }}">Edit</button>
                         <button wire:click="toggle({{ $c->id }})" class="cmp-btn cmp-btn-secondary {{ $small }}">{{ $c->enabled ? 'Turn off' : 'Turn on' }}</button>
-                        <button wire:click="delete({{ $c->id }})" onclick="confirm('Delete {{ addslashes($c->name) }}?') || event.stopImmediatePropagation()" class="cmp-btn cmp-btn-danger {{ $small }}">Delete</button>
-                    </td>
+                        <x-row-action icon="edit" :label="'Edit channel '.$c->name" wire:click="edit({{ $c->id }})" />
+                        <x-row-action icon="delete" :label="'Delete channel '.$c->name" wire:click="delete({{ $c->id }})" wire:confirm="Delete channel {{ $c->name }}?" />
+                    </div></td>
                 </tr>
             @empty
                 <tr><td class="text-fg-muted" colspan="5">No channels. Add Mattermost, Telegram or a webhook to hear about every module.</td></tr>

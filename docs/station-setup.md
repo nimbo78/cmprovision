@@ -4,7 +4,7 @@
 
 [Deployment options](deployment-options.md) · [Project wizard](creation-wizards.md) · [Network profiles](provisioner-network.md)
 
-Open **Settings → System → Open setup wizard**. A new, unconfigured station also offers **Set up station** on its dashboard. After **Complete setup**, the wizard card disappears from Settings for everyone. To review the setup later, sign in and open `/settings/setup`.
+Open **Settings → Access & console → Open setup wizard**. A new, unconfigured station also offers **Set up station** on its dashboard. After **Complete setup**, the wizard card disappears from Settings for everyone. To review the setup later, sign in and open `/settings/setup`.
 
 ![Overview with the management uplink, station role, provisioning interface and active project](assets/guides/station-setup.png)
 
@@ -60,13 +60,13 @@ Overview opens with a diagram of the management uplink, this station and the pro
 
 On Access, open **Web account**, **Station SSH** or **Sensor accounts** to edit that group. Review lists blockers first. **Other checks** shows interfaces, addresses and the current web login.
 
-**Back** changes steps. To pause initial setup, save or cancel any open edits and select **Save and leave**. Select **Resume station setup** in **Settings → System** to return to the same step in this browser session. Reloading the page shows the saved configuration. Existing working stations are never redirected into setup automatically.
+**Back** changes steps. To pause initial setup, save or cancel any open edits and select **Save and leave**. Select **Resume station setup** in **Settings → Access & console** to return to the same step in this browser session. Reloading the page shows the saved configuration. Existing working stations are never redirected into setup automatically.
 
 The primary check verifies image preparation/files, required hashes and split copy, and matches prepared EEPROM against the selected project's firmware/settings. A stale active-project setting is insufficient. Unknown network/service state is not treated as intentionally disabled.
 
 ## Station SSH access
 
-The same form is in **Settings → System → Station access**.
+The same form is in **Settings → Access & console → Station access**.
 
 1. Choose an existing Linux administrator, or select **Create administrator** and enter a new username. A new account joins the `sudo` group and needs a Linux password, a public SSH key, or both. Give it a password if the operator will use sudo.
 2. For a backup login without a key, enter a Linux password and select **Allow SSH password login for this user**. This adds a rule for the selected user. **Enable SSH service** starts the installed OpenSSH server if needed.
