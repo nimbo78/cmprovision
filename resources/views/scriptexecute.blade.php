@@ -5,6 +5,9 @@
 @else
 {{ $server === \App\Support\ModuleTransport::ENROLLED ? '# cmprovision-transport spki-v1' : '' }}
 @endif
+@if (($project->device ?? null) === 'cm5')
+# cmprovision-target cm5-network-emmc-v1
+@endif
 @php($endpoint = \App\Support\ModuleTransport::endpoint($server))
 @php($requestCommand = \App\Support\ModuleTransport::command($endpoint))
 set -o pipefail
@@ -117,6 +120,19 @@ exec 8>> "$USB_BATCH_LOCK" || exit 1
 flock -x 8 || finish fail
 @endif
 led_init
+
+@if (($project->device ?? null) === 'cm5')
+# Reject a wrong carrier, Lite module or SD card locally before running any project script.
+LOCAL_BOOT_MODE=$(od -An -tu1 -j3 -N1 /proc/device-tree/chosen/bootloader/boot-mode 2>/dev/null | tr -d ' \n')
+if [ "$LOCAL_BOOT_MODE" != 2 ] || ! tr -d '\000' </proc/device-tree/model | grep -Eq '^Raspberry Pi Compute Module 5( Rev [0-9.]+)?$' \
+    || [ "$(tr -d '\000' </proc/device-tree/serial-number)" != "$SERIAL" ] \
+    || [ "$(cat /sys/class/block/mmcblk0/device/type)" != MMC ] \
+    || [ "$(cat /sys/class/block/mmcblk0/device/cid)" != {!! escapeshellarg(strtolower($cm->cid)) !!} ]; then
+    echo 'CM5 network boot and eMMC identity could not be confirmed.' >/tmp/storage-preflight.log
+    report -F 'log=@/tmp/storage-preflight.log' "{{ $endpoint }}?serial={{ $cm->serial }}&retcode=1&phase=storage"
+    finish fail
+fi
+@endif
 
 @if (!empty($usbProject))
 # USB Prep project: check the physical module and distinguish eMMC from a CM4 Lite microSD.

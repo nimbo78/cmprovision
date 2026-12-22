@@ -18,10 +18,17 @@ class UsbPrepPanel extends Component
     #[Locked]
     public ?array $review = null;
 
+    private function activeUsbProject(): ?Project
+    {
+        $project = Project::getActive();
+        return $project?->device === 'cm4' && $project->storage === '/dev/mmcblk0' && $project->image_id
+            && $project->getRawOriginal('station_setup') === null ? $project : null;
+    }
+
     public function chooseProject(): void
     {
         $this->choosing = true;
-        $this->projectId = Project::getActive()?->id;
+        $this->projectId = $this->activeUsbProject()?->id;
         $this->review = null;
         $this->error = null;
         if ($this->projectId !== null) {
@@ -123,11 +130,12 @@ class UsbPrepPanel extends Component
 
         return view('livewire.usb-prep-panel', [
             'batch' => $batch,
-            'activeProject' => !$active && !$this->choosing ? Project::getActive() : null,
+            'activeProject' => !$active && !$this->choosing ? $this->activeUsbProject() : null,
             'batchBoards' => $batch ? $prep->boards($batch['id']) : [],
             'silentWrites' => $prep->silentWrites($writes),
             'verifying' => $writes->filter(fn ($board) => $board->module->phase === 'verify'),
-            'projects' => $this->choosing && !$this->review ? Project::whereNotNull('image_id')->orderBy('name')->get(['id', 'name']) : [],
+            'projects' => $this->choosing && !$this->review ? Project::where('device', 'cm4')->whereNull('station_setup')
+                ->where('storage', '/dev/mmcblk0')->whereNotNull('image_id')->orderBy('name')->get(['id', 'name']) : [],
             'active' => $active,
             'minutes' => $minutes,
             'problem' => !$active && !$this->choosing ? $prep->problem() : null,

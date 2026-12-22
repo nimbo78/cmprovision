@@ -12,7 +12,7 @@
 
 1. Sign in at the station's management address. Open **Dashboard** to check the active project and batch progress before connecting a module.
 2. Go to **Ports** and select the physical switch port. Check the device name or MAC, link state and PoE. Open the device card from the port or find the device under **CMs**.
-3. If a run stalls or fails, read its last reported step and the diagnostic message in the device card. Use **Settings → Status** to check station services. [Provisioning workflow](operations.md#provisioning-workflow) · [Module diagnostics](module-diagnostics.md)
+3. If a run stalls or fails, read its last reported step and the diagnostic message in the device card. Use **Settings → Services & logs** to check station services. [Provisioning workflow](operations.md#provisioning-workflow) · [Module diagnostics](module-diagnostics.md)
 4. Open **Console** to use an attached USB serial adapter. The tab appears when the station sees an adapter and your account has console access. Follow [Connect to a cable](#connect-to-a-cable).
 
 For a new station, see [Station setup](station-setup.md). For updates use **Settings → Updates**. [Update and recovery guide](updates.md)

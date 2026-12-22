@@ -13,6 +13,7 @@ use App\Services\Switch\Stand;
 use App\Support\PortLinks;
 use App\Support\StandMap;
 use App\Support\SwitchCard;
+use App\Support\SwitchDisplayOrder;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
@@ -68,7 +69,9 @@ class Ports extends Component
     public function render()
     {
         $stand = Stand::current();
-        $disabled = EthernetSwitch::where('enabled', false)->orderBy('id')->get(['id', 'host', 'sys_name']);
+        $ranks = SwitchDisplayOrder::ranks();
+        $disabled = EthernetSwitch::where('enabled', false)->orderBy('id')->get(['id', 'host', 'sys_name'])
+            ->sort(static fn ($a, $b) => SwitchDisplayOrder::compare($ranks, $a->id, $b->id))->values();
         if (!$stand)
             return view('livewire.ports', ['configured' => false, 'disabled' => $disabled]);
         // a port left off that its switch shows switched on again was switched on at the switch
@@ -82,6 +85,7 @@ class Ports extends Component
             $switches[] = self::block($id, $state, $stand['map']['switches'][$id] ?? null, $now,
                 $state['same_as'] ? $stand['switches'][$state['same_as']] : null);
         usort($switches, static fn ($a, $b) => ($a['offline'] !== null) <=> ($b['offline'] !== null)
+            ?: SwitchDisplayOrder::compare($ranks, $a['id'], $b['id'])
             ?: strnatcasecmp($a['name'], $b['name']) ?: $a['id'] <=> $b['id']);
         $tile = $stand['map']['tiles'][$this->selected] ?? null;
         if ($tile && !Stand::answering($stand['switches'][$tile['switch_id']]))

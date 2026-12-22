@@ -31,6 +31,20 @@ class PolicyTest(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_managed_eap_tls_credentials_are_part_of_the_network_snapshot(self):
+        directory = 'etc/NetworkManager/certs/cmprovision/profile-test/'
+        profile = '[802-1x]\n'
+        files = {'ca-cert': 'ca.pem', 'client-cert': 'client.pem', 'private-key': 'client.key'}
+        for field, name in files.items():
+            self.put(directory+name, b'fixture')
+            profile += f'{field}=/{directory}{name}\n'
+        self.put('etc/NetworkManager/system-connections/eap.nmconnection', profile.encode())
+        entries, _ = self.module.inventory(self.root, images=False, packages=False)
+        self.assertTrue({'system/'+directory+name for name in files.values()} <= {item.name for item in entries})
+        (self.root/directory/'client.key').unlink()
+        with self.assertRaisesRegex(UpdateError, 'missing'):
+            self.module.inventory(self.root, images=False, packages=False)
+
     def test_payload_options_and_os_configuration_are_separate_from_runtime(self):
         self.put('var/lib/cmprovision/storage/app/firmware.bin', b'firmware')
         self.put('var/lib/cmprovision/storage/app/upload-tmp/temporary', b'omit')

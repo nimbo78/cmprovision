@@ -31,7 +31,7 @@ class StationBackupMaintenance
 
     private function busy()
     {
-        return response('A station backup is being created. Open Settings → System → Backup for progress or cancellation.', 503)
+        return response('A station backup is being created. Open Settings → Backups & transfer for progress or cancellation.', 503)
             ->header('Retry-After', '5')->header('Content-Type', 'text/plain')
             ->header('X-Cmprovision-Maintenance', 'station-backup');
     }

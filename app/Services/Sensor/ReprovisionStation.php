@@ -17,7 +17,7 @@ class ReprovisionStation
         $stand = $this->profiles->stand($this->profiles->active());
         $state = $this->changes->roleState();
         if (!$stand || !($state['ok'] ?? false))
-            throw new RuntimeException('The current provisioning interface and service role could not be verified. Check Settings → Network.');
+            throw new RuntimeException('The current provisioning interface and service role could not be verified. Check Settings → Network → Ethernet & VLANs.');
         $binding = trim((string) @file_get_contents($this->bindingPath ?? '/etc/default/cmprovision-stand-interface'));
         return $stand + ['binding' => $binding, 'dhcp' => $state['result']['dhcp'] ?? [],
             'usb' => $state['result']['usb'] ?? []];

@@ -20,7 +20,7 @@
             @if($isOpen)
                 @include($wizardMode ? 'livewire.project-wizard' : 'livewire.editproject')
             @endif
-            <div class="cmp-card-scroll">
+            <div class="cmp-card-scroll cmp-action-list">
                 <table class="cmp-table w-full">
                     <thead>
                         <tr>
@@ -38,10 +38,12 @@
                             </td>
                             <td>@if ($p->image) {{ $p->image->filename }} @else - @endif</td>
                             <td>
-                                <button wire:click="edit({{ $p->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Edit</button>
-                                <button type="button" wire:click="createWizard({{ $p->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Copy with wizard</button>
-                                <button wire:click="setActive({{ $p->id }})" class="cmp-btn cmp-btn-small">Set active</button>
-                                <button wire:click="delete({{ $p->id }})" class="cmp-btn cmp-btn-danger cmp-btn-small">Delete</button>
+                                <div class="cmp-row-actions">
+                                    <button type="button" wire:click="setActive({{ $p->id }})" class="cmp-btn cmp-btn-small cmp-set-active mr-1">Set active</button>
+                                    <x-row-action icon="edit" :label="'Edit project '.$p->name" wire:click="edit({{ $p->id }})" />
+                                    <x-row-action icon="copy" :label="'Copy project '.$p->name.' with wizard'" title="Copy with wizard" wire:click="createWizard({{ $p->id }})" />
+                                    <x-row-action icon="delete" :label="'Delete project '.$p->name" wire:click="delete({{ $p->id }})" wire:confirm="Delete project {{ $p->name }}?" />
+                                </div>
                             </td>
                         </tr>
                         @empty

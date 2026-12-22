@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from update_manifest import UpdateError
-from update_store import ID_RE, matches, validate_request
+from update_store import ID_RE, matches, validate_request, validate_schedule
 
 
 def decode_request(raw):
@@ -20,6 +20,12 @@ def decode_request(raw):
     except (ValueError, RecursionError) as error: raise UpdateError('Invalid update request JSON.') from error
     if type(value) is not dict: raise UpdateError('Expected a bounded update request object.')
     if value.get('action') == 'status' and set(value) == {'action'}: return value
+    if value.get('action') == 'tick' and set(value) == {'action'}: return value
+    if value.get('action') == 'schedule' and set(value) == {'action', 'policy', 'revision'}:
+        if value['revision'] is not None and not matches(ID_RE, value['revision']):
+            raise UpdateError('Invalid update schedule revision.')
+        validate_schedule(value['policy'])
+        return value
     if value.get('action') == 'space':
         if ((set(value) == {'action', 'candidate'} and matches(r'[0-9a-f]{64}', value['candidate']))
                 or (set(value) == {'action', 'operation'} and matches(ID_RE, value['operation']))):
@@ -83,6 +89,9 @@ class Broker:
 
     def request(self, request):
         action = request['action']
+        if action == 'schedule':
+            self.store.set_schedule(request['policy'], request['revision'])
+            return self.store.snapshot()
         if action == 'space':
             status = self.store.snapshot()
             if status['pending']: raise UpdateError('Wait for maintenance to finish before reviewing another update.')
@@ -109,7 +118,17 @@ class Broker:
             return self.store.snapshot()
         if os.path.lexists(self.store.runtime.with_name('cmprovision-backups')/'pending.json'):
             raise UpdateError('A station backup is being created. Wait for it to finish before checking or changing updates.')
-        operation, created = self.store.begin(request)
+        if action == 'tick':
+            task = self.store.scheduled_request()
+            if not task: return {}
+            from update_system import LinuxSystem
+            admission = LinuxSystem(self.store).admission()
+            if (admission.get('active') != [] or admission.get('reserved_jobs') != 0
+                    or admission.get('usb_prep') is not False):
+                return {'waiting': True}
+            operation, created = self.store.begin(task[0], schedule=task)
+        else:
+            operation, created = self.store.begin(request)
         if created:
             try: self.launcher(operation['id'])
             except UpdateError:

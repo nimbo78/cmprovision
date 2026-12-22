@@ -22,7 +22,7 @@ class StationServices
     ];
 
     private const MAINTENANCE = 'Station maintenance or a network change is in progress. Try again shortly.';
-    private const ROLE = 'Check the primary role and boot services in Settings → Network.';
+    private const ROLE = 'Check the primary role and boot services in Settings → Network → Ethernet & VLANs.';
     private const FAILURE = 'Could not confirm the requested state. Check the service log and refresh.';
 
     public function __construct(private ServiceState $state, private NetworkChangeGate $gate) {}

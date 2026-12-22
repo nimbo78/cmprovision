@@ -1,5 +1,5 @@
 [Unit]
-Description=Expire idle recovery snapshots and check enabled cmprovision updates when due
+Description=Check cmprovision updates and advance opt-in installation windows
 After=network-online.target cmprovision-updates-recover.service
 Wants=network-online.target
 
@@ -8,7 +8,7 @@ Type=oneshot
 User=www-data
 Group=www-data
 WorkingDirectory=/var/lib/cmprovision
-ExecStart=/usr/bin/php /var/lib/cmprovision/artisan updates:check
+ExecStart=/usr/bin/php /var/lib/cmprovision/artisan updates:check --timer
 Nice=10
 TimeoutStartSec=60
 # This fixed command needs the narrow sudo broker; NoNewPrivileges would prevent it.

@@ -71,7 +71,7 @@ target storage before enabling USB boot.
 1. In **Settings → Utility OS**, choose the OS to serve. Since 2.7.0 the package
    offers both the new 64-bit OS and legacy. The selected row says **modules get
    this one**. Change it only while no target is booting.
-2. In **Settings → Status**, check **rpiboot (USB file server)** and open
+2. In **Settings → Services & logs**, check **USB boot** (rpiboot) and open
    its **View log**. Waiting for a device before it is connected is normal.
 3. Fully power off the target: unplug USB and remove or disable its other power
    sources. For the diagram above, disable PoE on its switch port but keep the
@@ -113,7 +113,7 @@ This ordinary boot does not turn a completed USB run's **OS check: skipped** int
 
 To change the boot order without writing an OS image, use the separate [illustrated USB prep guide](usb-prep.md). It covers the stages, M4+ jumpers, Dashboard states and expected results.
 
-**Bootloader only** prepares EEPROM. **Flash active project** opens the image and EEPROM review for a batch. Use **Change project** to choose a different project for this batch. After confirmation, each newly connected CM4 downloads the image over Ethernet, writes eMMC and verifies it in the same USB boot. **Stop** closes intake. Boards already writing finish their runs.
+**Bootloader only** prepares EEPROM. **USB → ETH** opens the image and EEPROM review for a batch. Use **Change project** to choose a different project for this batch. After confirmation, each newly connected CM4 downloads the image over Ethernet, writes eMMC and verifies it in the same USB boot. **Stop** closes intake. Boards already writing finish their runs.
 
 ## Troubleshooting
 

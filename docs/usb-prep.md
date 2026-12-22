@@ -60,7 +60,7 @@ On **Dashboard**, find **USB prep** and select **Bootloader only**. Below 1440 p
 
 <a href="assets/guides/usb-prep-start.png"><img src="assets/guides/usb-prep-start.png" width="500" alt="USB prep tile with numbered callouts for Bootloader only and Bootloader settings"></a>
 
-**1 — Bootloader only** starts preparation. **2 — Bootloader settings** opens the firmware and EEPROM configuration under **Settings → Provisioning → USB prep**.
+**1 — Bootloader only** starts preparation. **2 — Bootloader settings** opens the firmware and EEPROM configuration under **Settings → Provisioning → USB Prep**.
 
 The card shows **Bootloader only**, the remaining minutes and **Connect a board over USB**. If the button is disabled, read the reason and add or select EEPROM firmware first.
 

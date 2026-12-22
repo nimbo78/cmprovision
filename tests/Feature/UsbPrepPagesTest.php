@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 use Tests\TestCase;
 
-/** The button on the Dashboard, the list of the boards it prepared, and its card in Settings → Provisioning */
+/** The button on the Dashboard, the list of the boards it prepared, and its card in Settings → USB Prep */
 class UsbPrepPagesTest extends TestCase
 {
     use RefreshDatabase;
@@ -60,7 +60,7 @@ class UsbPrepPagesTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $page = $this->get('/dashboard')->assertOk()->assertSeeLivewire(UsbPrepPanel::class)->assertSee('No active project')
-            ->assertSeeHtml('href="'.route('settings', ['tab' => 'provisioning']).'#usb-prep"');
+            ->assertSeeHtml('href="'.route('settings', ['tab' => 'usb-prep']).'#usb-prep"');
         $this->assertButton('Bootloader only', 'Bootloader only', $page->getContent());
         $page->assertSee('Choose project')->assertDontSee('Flash active project');
 
@@ -120,6 +120,34 @@ class UsbPrepPagesTest extends TestCase
         return UsbPrepBoard::create(['batch_id' => $batch['id'], 'project_id' => $batch['project_id'],
             'serial' => $serial, 'mac' => $mac, 'cid' => $cid, 'hostname' => $hostname, 'state' => $state, 'attempt' => 1,
             'image_sha' => $batch['image_sha'], 'origin' => 'https://provisioner.example.test', 'run' => hash('sha256', $serial)]);
+    }
+
+    public function test_usb_chooser_skips_the_active_cm5_project(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        $network = $project->replicate();
+        $network->name = 'Network only';
+        $network->device = 'cm5';
+        $network->save();
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => (string) $network->id]);
+        Livewire::test(UsbPrepPanel::class)->assertSee('Choose project')->assertDontSee($network->name)
+            ->call('chooseProject')->assertSet('projectId', null)->assertSee($project->name)->assertDontSee($network->name);
+        $this->assertSame([], $this->rpibootActions);
+    }
+
+    public function test_usb_chooser_skips_station_setup_projects_even_when_active(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $project = $this->project();
+        $station = $project->replicate();
+        $station->name = 'Station setup only';
+        $station->station_setup = ['hostname' => 'station-a'];
+        $station->save();
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => (string) $station->id]);
+        Livewire::test(UsbPrepPanel::class)->assertSee('Choose project')->assertDontSee($station->name)
+            ->call('chooseProject')->assertSet('projectId', null)->assertSee($project->name)->assertDontSee($station->name);
+        $this->assertSame([], $this->rpibootActions);
     }
 
     public function test_active_project_opens_review_and_can_be_changed_before_any_write(): void
@@ -335,7 +363,7 @@ class UsbPrepPagesTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
 
-        $this->get('/settings?tab=provisioning')->assertOk()->assertSeeLivewire(UsbPrepSettings::class)->assertSee('USB prep');
+        $this->get('/settings?tab=usb-prep')->assertOk()->assertSeeLivewire(UsbPrepSettings::class)->assertSee('USB prep');
         Livewire::test(UsbPrepSettings::class)
             ->assertSet('firmware', 'default/pieeprom-2026-09-23.bin')
             ->assertSee('BOOT_ORDER=0xf12');

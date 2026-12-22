@@ -14,12 +14,17 @@ class WifiNetworks
     /** the name of the copy of a profile that Check now brings up for a few seconds (tools/wifi-networks) */
     const CHECK_ID = 'cmprovision-check';
     /** the security of a network as the helper takes it => as the page names it */
-    const SECURITY = ['wpa2' => 'WPA2-Personal', 'mixed' => 'WPA2/WPA3 (mixed)', 'wpa3' => 'WPA3-Personal'];
+    const SECURITY = ['wpa2' => 'WPA2-Personal', 'mixed' => 'WPA2/WPA3 (mixed)', 'wpa3' => 'WPA3-Personal',
+        'eap-tls' => 'Enterprise (802.1X · EAP-TLS)', 'eap-tls-192' => 'WPA3-Enterprise 192-bit · EAP-TLS',
+        'owe' => 'Enhanced Open (OWE)'];
+    const TLS_MODES = ['eap-tls', 'eap-tls-192'];
+    private const TLS_AKMS = ['wpa-eap', 'wpa-eap-suite-b-192'];
     /** what is read of a profile, from nmcli's terse detail view (name:value lines, not escaped) */
     const FIELDS = [
         'connection.id' => 'id', '802-11-wireless.ssid' => 'ssid', '802-11-wireless.mode' => 'mode',
         '802-11-wireless.hidden' => 'hidden', '802-11-wireless-security.key-mgmt' => 'key_mgmt',
         '802-11-wireless-security.pmf' => 'pmf', 'connection.autoconnect-priority' => 'priority',
+        '802-1x.eap' => 'eap', '802-1x.ca-cert' => 'ca', '802-1x.identity' => 'identity', '802-1x.domain-match' => 'server',
     ];
 
     private $run;
@@ -74,7 +79,7 @@ class WifiNetworks
     }
 
     /**
-     * @return array networks: [uuid (the profile that stays), uuids, ssid, security (wpa2, mixed, wpa3), hidden, priority,
+     * @return array networks: [uuid (the profile that stays), uuids, ssid, security (key in SECURITY), hidden, priority,
      *               devices (device => "M.2 card (wlan1)")], the preferred first; others: [name, ssid, why] of the Wi-Fi
      *               profiles left to other tools
      */
@@ -118,15 +123,30 @@ class WifiNetworks
             }
             $networks[] = [
                 'uuid' => $keep['uuid'], 'uuids' => array_column($group, 'uuid'), 'ssid' => (string) $ssid,
-                'security' => $keep['key_mgmt'] === 'sae' ? 'wpa3' : ($keep['pmf'] === '1' ? 'wpa2' : 'mixed'),
+                'security' => match ($keep['key_mgmt']) {
+                    'sae' => 'wpa3', 'owe' => 'owe', 'wpa-eap' => 'eap-tls',
+                    'wpa-eap-suite-b-192' => 'eap-tls-192',
+                    default => $keep['pmf'] === '1' ? 'wpa2' : 'mixed',
+                },
                 'hidden' => $keep['hidden'] === 'yes', 'priority' => (int) $keep['priority'], 'devices' => $devices,
-            ];
+            ] + (in_array($keep['key_mgmt'], self::TLS_AKMS, true) ? ['identity' => $keep['identity'], 'server' => $keep['server']] : []);
         }
         usort($networks, function ($a, $b) {
             return $b['priority'] <=> $a['priority'] ?: strcmp($a['ssid'], $b['ssid']);
         });
 
         return ['networks' => $networks, 'others' => $others];
+    }
+
+    /** The built-in radio is also the only one used for Check now. */
+    public function suiteBWarning(): ?string
+    {
+        return match ($this->helper('suite-b', [], 5)['spare'] ?? null) {
+            'supported' => null,
+            'unsupported' => 'The built-in adapter does not support WPA3-Enterprise 192-bit (GCMP-256). This network cannot serve as a Wi-Fi backup.',
+            'absent' => 'There is no built-in Wi-Fi adapter for backup.',
+            default => 'Could not verify WPA3-Enterprise 192-bit (GCMP-256) on the built-in adapter. Wi-Fi backup may be unavailable.',
+        };
     }
 
     /** why Check now cannot run: it needs the built-in Wi-Fi idle in the cold spare; null when it can */
@@ -154,7 +174,7 @@ class WifiNetworks
      *
      * @return array uuid of the saved profile, error (null when saved)
      */
-    public function save(array $network, string $by): array
+    public function save(#[\SensitiveParameter] array $network, string $by): array
     {
         $pairs = [];
         if (!empty($network['uuid'])) {
@@ -162,6 +182,13 @@ class WifiNetworks
         }
         array_push($pairs, ['ssid', $network['ssid']], ['security', $network['security']],
             ['hidden', !empty($network['hidden']) ? 'yes' : 'no'], ['password', (string) ($network['password'] ?? '')], ['by', $by]);
+        if (in_array($network['security'], self::TLS_MODES, true)) {
+            $pairs[] = ['identity', $network['identity']];
+            $pairs[] = ['server', $network['server']];
+            foreach (['ca', 'client', 'key'] as $name) {
+                if (isset($network['pem'][$name])) $pairs[] = [$name, base64_encode($network['pem'][$name])];
+            }
+        }
         $result = $this->helper('save', $pairs, 30);
 
         return ['uuid' => $result['uuid'] ?? null, 'error' => $result['error'] ?? null];
@@ -295,13 +322,15 @@ class WifiNetworks
         if (!in_array($p['mode'], ['', 'infrastructure'], true)) {
             return 'not a client of an access point';
         }
-        if (in_array($p['key_mgmt'], ['wpa-eap', 'wpa-eap-suite-b-192', 'ieee8021x'], true)) {
+        $stationTls = in_array($p['key_mgmt'], self::TLS_AKMS, true) && $p['eap'] === 'tls'
+            && preg_match('~\A/etc/NetworkManager/certs/cmprovision/'.preg_quote($p['uuid'], '~').'-[A-Za-z0-9]{12}/ca\.pem\z~D', $p['ca']);
+        if (!$stationTls && in_array($p['key_mgmt'], ['wpa-eap', 'wpa-eap-suite-b-192', 'ieee8021x'], true)) {
             return 'Enterprise (802.1X)';
         }
-        if (in_array($p['key_mgmt'], ['', 'owe'], true)) {
+        if ($p['key_mgmt'] === '') {
             return 'open network';
         }
-        if (!in_array($p['key_mgmt'], ['wpa-psk', 'sae'], true)) {
+        if (!$stationTls && !in_array($p['key_mgmt'], ['wpa-psk', 'sae', 'owe'], true)) {
             return $p['key_mgmt'] === 'none' ? 'WEP' : $p['key_mgmt'];
         }
         if ($p['ssid'] === '' || strlen($p['ssid']) > 32 || preg_match('/[\x00-\x1F\x7F]/', $p['ssid']) || !mb_check_encoding($p['ssid'], 'UTF-8')) {
@@ -403,6 +432,9 @@ class WifiNetworks
     /** nmcli's SECURITY of a scanned network as the form takes it */
     private static function scanned(string $security): string
     {
+        if (preg_match('/\bOWE\b/', $security)) {
+            return 'owe';
+        }
         if (strpos($security, '802.1X') !== false) {
             return 'enterprise';
         }

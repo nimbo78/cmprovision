@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Process;
 
 trait FakesUsbPrepBootService
 {
+    use UtilityOsTree;
+
     protected string $rpibootActive = 'inactive';
     protected string $rpibootEnabled = 'disabled';
     protected string $rpibootLoad = 'loaded';
@@ -17,6 +19,7 @@ trait FakesUsbPrepBootService
 
     protected function fakeRpiboot(string $directory): void
     {
+        $this->makeTree();
         config(['cmprovision.usb_prep_runtime_dir' => $directory]);
         Process::fake(function (PendingProcess $process) {
             $command = $process->command;

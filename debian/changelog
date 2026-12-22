@@ -1,3 +1,19 @@
+cmprovision4 (2.31.4) trixie; urgency=medium
+
+  * Schedule signed application and Utility OS updates on idle stations.
+    Respect cancellation and check available space before retiring a
+    recovery point. Disable scheduled installation after rollback.
+  * Add OWE and EAP-TLS, including WPA3 Enterprise 192-bit. Isolate
+    certificate sets by profile and preserve them in station backups.
+  * Group settings by task, reduce repeated boot file checks and use
+    compact actions on the dashboard and in lists.
+  * Order switches consistently across web, HDMI and FPMS. Allow
+    configured Cisco reverse Telnet lines in the web console.
+  * Bundle Utility OS 2026.12.2 for experimental CM5 eMMC network
+    provisioning. Keep CM5 out of USB and sensor erase workflows.
+
+ -- cmprovision contributors <cmprovision@localhost>  Tue, 22 Dec 2026 02:28:00 +0300
+
 cmprovision4 (2.31.3) trixie; urgency=medium
 
   * Retry the scheduled NTP check for up to one second when the

@@ -106,13 +106,24 @@ if [ -r "$PROC/device-tree/chosen/bootloader/boot-mode" ]; then
     BOOTMODE=$(od -An -tu1 -j3 -N1 "$PROC/device-tree/chosen/bootloader/boot-mode" | tr -d ' \n')
 fi
 JUMPER=
-if [ -n "$READJUMPER" ]; then
+MODEL=$(text "$PROC/device-tree/model")
+CM5=no
+case "$MODEL" in
+    *"Compute Module 5"*)
+        CM5=yes
+        if [ "$BOOTMODE" != 2 ] || [ "$(text "$SYS/block/mmcblk0/device/type")" != MMC ]; then
+            diag_stage storage_refused
+            say "CM5 requires network boot and eMMC on mmcblk0"
+            exit 0
+        fi ;;
+esac
+if [ "$CM5" = no ] && [ -n "$READJUMPER" ]; then
     for gpio in 5 13 21; do JUMPER=$JUMPER$(level $gpio); done
     case "$JUMPER" in [01][01][01]) ;; *) JUMPER= ;; esac
 fi
 
 fill serial "$SERIAL"
-fill model "$(text "$PROC/device-tree/model" | tr ' ' '+')"
+fill model "$(printf '%s' "$MODEL" | tr ' ' '+')"
 fill temp "$TEMP"
 fill storagesize "$(text "$SYS/block/mmcblk0/size")"
 fill cid "$(text "$SYS/block/mmcblk0/device/cid")"
@@ -152,6 +163,13 @@ while :; do
 done
 if [ "$protected" -eq 1 ] && [ "$(sed -n '2p' "$TMP/script")" != '# cmprovision-transport spki-v1' ]; then
     transport_failure 'the station did not return the authenticated provisioning protocol'
+fi
+if [ "$CM5" = yes ] && ! head -n 4 "$TMP/script" | grep -qx '# cmprovision-target cm5-network-emmc-v1'; then
+    diag_stage target_refused
+    # A refusal is data only. Never run a script for an unapproved target.
+    reason=$(sed -n '3s/^# cmprovision-refused //p;3q' "$TMP/script" | LC_ALL=C tr -cd ' -~' | cut -c1-200)
+    say "${reason:-station did not authorize a CM5 network eMMC project}"
+    exit 0
 fi
 diag_stage script_running
 say "executing the script"

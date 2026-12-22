@@ -158,8 +158,10 @@ class StationServicesTest extends TestCase
         $mtime = filemtime($kernel);
         file_put_contents($kernel, str_repeat('x', filesize($kernel)));
         touch($kernel, $mtime);
-        foreach (['rpiboot', 'dnsmasq'] as $source)
-            $page->call('changeService', $source, 'start')->assertSee('Verify the selected Utility OS');
+        $page->assertSet('bootCheck', 1);
+        foreach (['rpiboot', 'dnsmasq'] as $index => $source)
+            $page->call('changeService', $source, 'start')->assertSee('Verify the selected Utility OS')
+                ->assertSet('bootCheck', $index + 2);
         $this->assertNull(app(\App\Services\UtilityOs::class)->current(), 'Discard the cached success after a failed fresh check.');
         $this->assertSame('../scriptexecute64', readlink($this->tree.'/etc/boot'));
         Process::assertNothingRan();

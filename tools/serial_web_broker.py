@@ -34,6 +34,7 @@ protocol = sibling("cmprovision_serial_transfer", "serial_transfer.py")
 # These shared modules import from the same root-owned install directory under -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from serial_saved_login import SavedLogin
+import reverse_telnet
 from switch_inventory_reader import complete_inventory
 from vault_socket import request as vault_request
 from vault_memory import protect_process
@@ -139,6 +140,7 @@ class Lease:
     def __init__(self, broker, line, port, mode, baud, frame, key, wake):
         self.broker = broker
         self.line, self.port = line, port
+        self.external = line.driver == reverse_telnet.DRIVER
         self.identify = mode == "identify"
         self.wake = wake
         self.last_poll = None
@@ -293,7 +295,8 @@ class Lease:
     def run(self):
         try:
             self.verify()
-            with self.broker.claim(self.line, self.refresh, not self.identify) as fd:
+            claim = reverse_telnet.claim if self.external else self.broker.claim
+            with claim(self.line, self.refresh, not self.identify) as fd:
                 try:
                     if self.identify:
                         self.audit("identifying")
@@ -370,7 +373,11 @@ class Lease:
 
     def run_fd(self, fd):
         direct = not self.identify and self.wake is not None
-        if direct:
+        if self.external:
+            # The terminal server owns the UART. Never probe or wake a remote line.
+            direct = True
+            choice = None, None, b""
+        elif direct:
             choice = self.listen_on_connect(fd)
             sample = choice[2]
             if (self.baud == "auto" or self.frame == "auto") and sample and garbled(sample):
@@ -532,7 +539,7 @@ class Lease:
         data = self.rx[:32768]
         return dict(state=self.state, message=self.message, hostname=self.hostname, seen_at=self.seen_at,
                     device_serial=(self.saved_login.result or {}).get("device_serial") or (self.engine.device_serial if self.engine else None),
-                    saved_offer=self.saved_login.offer(time.monotonic()) if self.state == "connected" and not self.identify else None,
+                    saved_offer=self.saved_login.offer(time.monotonic()) if self.state == "connected" and not self.identify and not self.external else None,
                     saved_busy=bool(self.saved_login.stage), inventory=self.saved_login.result,
                     read_inventory_ready=bool(self.engine and self.engine.inventory_prompt and not self.saved_login.stage),
                     platform=self.platform, baud=self.baud, frame=self.frame,
@@ -569,6 +576,7 @@ class Lease:
             require(self.state == "connected" and not self.identify, "conflict")
             require(not self.saved_login.stage, "busy")
             if op in ("saved_start", "inventory_start"):
+                require(not self.external or op == "inventory_start", "invalid")
                 family = body.get("family", "auto")
                 require(family in ("auto", "ios", "huawei"))
                 require(self.fd is not None and not self.pending and not self.engine.snapshot()
@@ -673,7 +681,7 @@ class Broker:
         self.observed_lock = threading.Lock()
 
     def inventory(self):
-        return self.remote_ids.resolve(self.read_inventory())
+        return self.remote_ids.resolve(self.read_inventory()) + list(reverse_telnet.inventory(cli.Line))
 
     @staticmethod
     def hint_key(line):
@@ -735,8 +743,11 @@ class Broker:
                         occupied |= not lease.released.is_set()
             with self.observed_lock:
                 host, seen, device_serial = self.observed.get(gen, (None, None, None))[:3]
-            ports.append(dict(id=aliases[0], aliases=aliases, generation=gen, wake_scope=self.wake_scope if line.by_id else gen,
-                              usb=Path(line.usb_path).name, driver=line.driver, busy=occupied or self.busy(line),
+            external = line.driver == reverse_telnet.DRIVER
+            ports.append(dict(id=aliases[0], aliases=aliases, generation=gen,
+                              wake_scope=None if external else (self.wake_scope if line.by_id else gen),
+                              usb="" if external else Path(line.usb_path).name, driver=line.driver,
+                              busy=occupied or (not external and self.busy(line)),
                               hostname=host, seen_at=seen, device_serial=device_serial))
         return {"ports": ports}
 
@@ -752,6 +763,8 @@ class Broker:
         require(frame == "auto" or isinstance(frame, str) and re.fullmatch("[5-8][neo][12]", frame))
         line = cli.select_line(self.inventory(), port)
         require(generation(line) == gen, "unavailable")
+        if line.driver == reverse_telnet.DRIVER:
+            require(mode == "connect" and not wake and baud == frame == "auto")
         require(frame == "auto" or line.driver != "ftdi_sio" or frame[0] in "78")
         with self.lock:
             require(owner not in self.revoked and time.monotonic() >= self.revoke_overflow_until, "expired")

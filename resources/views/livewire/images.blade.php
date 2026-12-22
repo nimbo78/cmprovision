@@ -3,7 +3,7 @@
         <div class="cmp-title">
             <h1>Images</h1>
             @if ($unusedCount)
-            <button wire:click="deleteUnused()" wire:confirm="Delete {{ $unusedCount }} unused {{ $unusedCount === 1 ? 'image' : 'images' }} ({{ \App\Models\Image::size($unusedSize) }})? Images a project uses stay." class="cmp-btn cmp-btn-secondary ml-auto">Delete unused images ({{ $unusedCount }}, {{ \App\Models\Image::size($unusedSize) }})</button>
+            <button wire:click="deleteUnused()" wire:confirm="Delete {{ $unusedCount }} unused {{ $unusedCount === 1 ? 'image' : 'images' }} ({{ \App\Models\Image::size($unusedSize) }})? Images a project uses stay." class="cmp-btn cmp-btn-danger cmp-btn-soft ml-auto">Delete unused images ({{ $unusedCount }}, {{ \App\Models\Image::size($unusedSize) }})</button>
             <button wire:click="openSources()" class="cmp-btn cmp-btn-secondary">Add from the internet</button>
             @else
             <button wire:click="openSources()" class="cmp-btn cmp-btn-secondary ml-auto">Add from the internet</button>
@@ -39,7 +39,7 @@
             @endif
             <p class="text-sm text-fg-muted mb-3">Free disk space for images: {{ \App\Models\Image::size((int) $imageSpace) }}.</p>
             <p wire:loading wire:target="checkUpdate" class="text-sm text-fg-muted mb-3" role="status">Checking release source…</p>
-            <div class="cmp-card-scroll">
+            <div class="cmp-card-scroll cmp-action-list">
                 <table class="cmp-table min-w-full">
                     <thead>
                         <tr>
@@ -83,7 +83,7 @@
                                 @endif
                                 @endif
                             </td>
-                            <td class="break-all">
+                            <td class="break-all" data-label="SHA256">
                                 @if (!$i->isReady())
                                 —
                                 @else
@@ -91,7 +91,7 @@
                                 {{ $i->uncompressed_sha256 ? $i->uncompressed_sha256 : "" }}
                                 @endif
                             </td>
-                            <td>
+                            <td><div class="cmp-row-actions cmp-wrap-actions">
                                 @if ($i->source_type === 'github')
                                     <button type="button" wire:click="checkUpdate({{ $i->id }})" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">Check for newer image</button>
                                     @if (($imageUpdates[$i->id]['state'] ?? null) === 'available')
@@ -101,13 +101,13 @@
                                 @if ($i->download_state === 'failed')
                                 <button wire:click="retry({{ $i->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Retry</button>
                                 @endif
-                                <button wire:click="delete({{ $i->id }})" wire:confirm="Delete this image and its files? Images used by projects or current runs stay protected." class="cmp-btn cmp-btn-danger cmp-btn-small">Delete</button>
                                 @if (($i->split_filename || $i->split_error) && !$i->splitPreparing() && !$i->splitNeeded())
-                                <button wire:click="removeSplit({{ $i->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Remove pieces</button>
+                                <button wire:click="removeSplit({{ $i->id }})" wire:confirm="Remove the pieces of {{ $i->filename }}? The original image will stay." class="cmp-btn cmp-btn-danger cmp-btn-soft cmp-btn-small">Remove pieces</button>
                                 @elseif (!$i->splitReady() && !$i->splitPreparing() && $i->splitNeeded())
                                 <button wire:click="retrySplit({{ $i->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Retry pieces</button>
                                 @endif
-                            </td>
+                                <x-row-action icon="delete" :label="'Delete image '.$i->filename" wire:click="delete({{ $i->id }})" wire:confirm="Delete this image and its files? Images used by projects or current runs stay protected." />
+                            </div></td>
                         </tr>
                         @empty
                         <tr><td colspan="4">No entries</td></tr>

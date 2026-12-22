@@ -1,6 +1,5 @@
 /*
- * Settings (2.9): the sections moved to tabs, and the old links (#wifi, #reprovision-key, #utility-os, #hdmi-display) point at
- * sections that are no longer on the page they open. This takes such a link to the tab that holds the section.
+ * Follow settings links saved before sections had their own URLs.
  * Plain script (no build step): the browser runs it, node tests require() it.
  */
 (function (root, factory) {
@@ -21,29 +20,33 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    /* the section (its id) => the tab that holds it; the same table as Settings::TABS and the views */
+    /* the section (its id) => the tab that holds it; the same table as Settings::GROUPS and the views */
     var TAB_OF = {
         'updates': 'updates',
         'services': 'status',
-        'backup': 'system',
-        'station-power': 'system',
+        'backup': 'backup',
+        'station-power': 'storage',
         'station-setup': 'system',
         'station-access': 'system',
         'remote-console': 'system',
-        'time': 'system',
-        'storage': 'system',
+        'time': 'time',
+        'storage': 'storage',
         'wifi': 'network',
         'rescue-wifi': 'network',
-        'switches': 'network',
-        'dhcp': 'network',
+        'network-profiles': 'ethernet',
+        'network-role-form': 'ethernet',
+        'reprovision-primary': 'ethernet',
+        'vlan': 'ethernet',
+        'switches': 'switches',
+        'dhcp': 'dhcp',
         'utility-os': 'provisioning',
-        'usb-prep': 'provisioning',
-        'netbox': 'provisioning',
-        'reprovision': 'provisioning',
-        'reprovision-key': 'provisioning',
-        'reprovision-accounts': 'provisioning',
-        'hdmi-display': 'system',
-        'fpms-display': 'system',
+        'usb-prep': 'usb-prep',
+        'netbox': 'netbox',
+        'reprovision': 'reprovision',
+        'reprovision-key': 'reprovision',
+        'reprovision-accounts': 'reprovision',
+        'hdmi-display': 'displays',
+        'fpms-display': 'displays',
         'notifications': 'notifications'
     };
 

@@ -40,14 +40,24 @@
                         </div>
                         @if ($s['enabled'])<div class="text-sm text-fg-muted">{{ $s['state'] }}</div>@endif
                     </div>
-                    <div class="switch-actions" role="group" aria-label="Actions for {{ $s['name'] }}">
+                    @if (count($switches) > 1)
+                        <div class="switch-order" role="group" aria-label="Display order for {{ $s['name'] }}">
+                            @foreach ([-1 => 'up', 1 => 'down'] as $step => $direction)
+                                @php($adjacent = $switches[$loop->parent->index + $step]['id'] ?? null)
+                                <x-row-action :icon="$direction" :label="'Move '.$s['name'].' '.$direction" :title="'Move '.$direction.' on Ports and station screens'"
+                                    :disabled="!$adjacent" wire:loading.attr="disabled"
+                                    wire:click="moveSwitch({{ $s['id'] }}, {{ $adjacent ?? 0 }}, {{ $step }})" />
+                            @endforeach
+                        </div>
+                    @endif
+                    <div class="switch-actions cmp-row-actions" role="group" aria-label="Actions for {{ $s['name'] }}">
                         @if ($s['enabled'])
                             <button type="button" wire:click="testSwitch({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Test</button>
                             <button type="button" wire:click="checkSwitch({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Check write access</button>
                         @endif
-                        <button type="button" wire:click="edit({{ $s['id'] }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Edit</button>
-                        <button type="button" wire:click="delete({{ $s['id'] }})" wire:confirm="Remove {{ $s['name'] }} ({{ $s['host'] }}) from the stand? Its modules keep their boards."
-                                class="cmp-btn cmp-btn-secondary cmp-btn-small">Delete</button>
+                        <x-row-action icon="edit" :label="'Edit switch '.$s['name']" wire:click="edit({{ $s['id'] }})" />
+                        <x-row-action icon="delete" :label="'Delete switch '.$s['name']" wire:click="delete({{ $s['id'] }})"
+                            wire:confirm="Remove {{ $s['name'] }} ({{ $s['host'] }}) from the stand? Its modules keep their boards." />
                     </div>
                     <button type="button" class="switch-polling cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled"
                             wire:click="setEnabled({{ $s['id'] }}, {{ $s['enabled'] ? 'false' : 'true' }})"
@@ -183,7 +193,7 @@
         @endif
         @if (($stored['write_community'] ?? false) || $writeUser !== '')
             <button type="button" wire:click="forgetWrite" wire:confirm="Remove the write access? PoE restarts stop working."
-                    class="cmp-btn cmp-btn-secondary cmp-btn-small mt-3">Remove write access</button>
+                    class="cmp-btn cmp-btn-danger cmp-btn-soft cmp-btn-small mt-3">Remove write access</button>
         @endif
     </div>
 

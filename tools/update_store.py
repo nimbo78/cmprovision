@@ -1,6 +1,8 @@
 """Root-owned durable updater state. Web-visible data is a bounded, read-only projection."""
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import copy
 import errno
 import fcntl
@@ -44,6 +46,39 @@ def offered_release(envelope, context):
 
 def matches(pattern, value):
     return type(value) is str and re.fullmatch(pattern, value) is not None
+
+
+def validate_schedule(policy):
+    if policy is None: return
+    if type(policy) is not dict or set(policy) != {'components', 'days', 'start', 'end', 'zone'}:
+        raise UpdateError('Invalid update schedule.')
+    parts, days = policy['components'], policy['days']
+    if (type(parts) is not list or not 1 <= len(parts) <= 2 or not all(type(p) is str and p in COMPONENTS for p in parts)
+            or len(parts) != len(set(parts)) or type(days) is not list or not 1 <= len(days) <= 7
+            or not all(type(d) is int and 1 <= d <= 7 for d in days) or len(days) != len(set(days))):
+        raise UpdateError('Choose components and weekdays for automatic updates.')
+    if not all(matches(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', policy[k]) for k in ('start', 'end')):
+        raise UpdateError('Use 24-hour times for the installation window.')
+    def minutes(t): return int(t[:2])*60 + int(t[3:])
+    if (minutes(policy['end']) - minutes(policy['start'])) % 1440 < 30:
+        raise UpdateError('Allow at least 30 minutes for the installation window.')
+    if not matches(r'[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+){0,3}', policy['zone']):
+        raise UpdateError('Invalid station time zone.')
+    try: ZoneInfo(policy['zone'])
+    except (ValueError, KeyError) as error: raise UpdateError('Unknown station time zone.') from error
+
+
+def schedule_window(policy, now):
+    """Local start date owns an overnight window, including a repeated clock hour."""
+    if not policy: return None
+    local = datetime.fromtimestamp(now, ZoneInfo(policy['zone']))
+    start, end, clock = policy['start'], policy['end'], local.strftime('%H:%M')
+    day = local.date()
+    if start < end:
+        if not start <= clock < end: return None
+    elif clock < end: day -= timedelta(days=1)
+    elif clock < start: return None
+    return day.isoformat() if day.isoweekday() in policy['days'] else None
 
 
 def safe_text(value, limit=600):
@@ -195,6 +230,7 @@ class UpdateStore:
                 'downloaded', 'total', 'message', 'cancel_requested', 'diagnostic', 'recovery_diagnostic', 'recovery_expires_at'}
         if not history: keys |= {'log'}
         result = {key: copy.deepcopy(value) for key, value in operation.items() if key in keys}
+        if operation.get('schedule_window'): result['scheduled'] = True
         previous = operation.get('previous', {})
         if previous:
             result['previous_version'] = safe_text(previous.get('cmprovision') if operation.get('component') == 'application'
@@ -260,7 +296,8 @@ class UpdateStore:
         return {'schema': 1, 'installed': {'application': context.get('cmprovision'),
                  'fpms': context.get('fpms_version'), 'utility-os': context.get('utility_os_label', context.get('utility_os_version')),
                  'utility_selector': context.get('utility_selector')}, 'source': state['source'], 'checks': checks,
-                'ready': ready, 'pending': copy.deepcopy(critical),
+                'ready': ready, 'pending': copy.deepcopy(critical), 'schedule': copy.deepcopy(state.get('schedule')),
+                'schedule_revision': state.get('schedule_revision'),
                 'recoveries': [display(op, history=True) for op in sorted(state['recoveries'].values(),
                     key=lambda item: item['sequence'], reverse=True)],
                 'operation': display(current) if current else None,
@@ -308,10 +345,64 @@ class UpdateStore:
             if value is None: raise UpdateError('Update operation was not found.')
             return copy.deepcopy(value)
 
-    def begin(self, request):
+    def set_schedule(self, policy, revision):
+        validate_schedule(policy)
+        def action(state):
+            if state['critical']: raise UpdateError('Wait for maintenance to finish before changing the schedule.')
+            if revision != state.get('schedule_revision'):
+                raise UpdateError('The update schedule changed. Review the current schedule before saving again.')
+            if policy != state.get('schedule'):
+                state['schedule'] = policy
+                state['schedule_revision'] = uuid.uuid4().hex
+                state['schedule_runs'] = {}
+        self._mutate(action)
+
+    def _scheduled(self, state):
+        policy = state.get('schedule')
+        day = schedule_window(policy, self.clock())
+        if not day or state['critical']: return None
+        current = state['operations'].get(state['current'])
+        if current and current['state'] not in TERMINAL: return None
+        for part in ('application', 'utility-os'):
+            if part not in policy['components']: continue
+            run = state.get('schedule_runs', {}).get(part, {})
+            if run.get('day') != day:
+                task = {'action': 'check', 'components': [part]}
+            else:
+                op = state['operations'].get(run['id'])
+                if not op or op.get('cancel_requested') or op['state'] not in ('succeeded', 'ready') or op['action'] == 'apply': continue
+                check = state['checks'].get(part, {})
+                candidate = check.get('id')
+                release = offered_release(state['catalogues'].get(candidate), state['context'])
+                if not release or check.get('error') or check.get('incompatible'): continue
+                if op['action'] == 'check':
+                    task = {'action': 'download', 'component': part, 'tag': release['tag']}
+                else:
+                    receipt = state['ready'].get(candidate)
+                    if not receipt or run.get('candidate') != candidate or op['state'] != 'ready': continue
+                    task = {'action': 'apply', 'candidate': candidate, 'receipt': receipt['fingerprint']}
+            task['nonce'] = hashlib.sha256(':'.join((state['schedule_revision'], day, part, task['action'])).encode()).hexdigest()
+            return task, part, day
+
+    def scheduled_request(self):
+        with self.lock('control'): return self._scheduled(self._load())
+
+    def _require_window(self, state, operation):
+        if operation.get('schedule_window') and (operation['schedule_revision'] != state.get('schedule_revision')
+                or schedule_window(state.get('schedule'), self.clock()) != operation['schedule_window']):
+            raise UpdateError('The automatic update window ended or the schedule changed.')
+
+    def require_window(self, identity):
+        with self.lock('control'):
+            state = self._load()
+            self._require_window(state, state['operations'][identity])
+
+    def begin(self, request, *, schedule=None):
         validate_request(request)
         digest = hashlib.sha256(canonical_bytes(request)).hexdigest()
         def action(state):
+            if schedule and (request != schedule[0] or self._scheduled(state) != schedule):
+                raise UpdateError('The scheduled operation changed. Wait for the next timer check.')
             previous = state['requests'].get(request['nonce'])
             if previous:
                 if previous['hash'] != digest: raise UpdateError('Update nonce was used for a different request.')
@@ -332,6 +423,12 @@ class UpdateStore:
                          'sequence': state['sequence'], 'downloaded': 0, 'total': 0, 'log': [], 'cancel_requested': False}
             for key in ('component', 'components'):
                 if key in request: operation[key] = request[key]
+            if schedule:
+                _, part, day = schedule
+                operation.update(component=part, schedule_window=day, schedule_revision=state['schedule_revision'])
+                candidate = state['checks'].get(part, {}).get('id')
+                if request['action'] == 'download': operation['expected_candidate'] = candidate
+                state['schedule_runs'][part] = {'id': identity, 'day': day, 'candidate': candidate}
             state['operations'][identity] = operation
             state['requests'][request['nonce']] = {'hash': digest, 'id': identity, 'sequence': state['sequence']}
             state['current'] = identity
@@ -355,10 +452,19 @@ class UpdateStore:
         def action(state):
             operation = state['operations'].get(identity)
             if operation is None: raise UpdateError('Update operation was not found.')
-            if changes.get('state') == 'applying' and operation['action'] == 'install-fpms' and operation['cancel_requested']:
-                raise UpdateError('Display package installation canceled.')
+            # cancel() shares this lock. An accepted request must win the race with
+            # completion, scheduled follow-up, and the first non-cancelable step.
+            if operation['cancel_requested'] and changes.get('state') in ('ready', 'succeeded', 'preparing', 'applying'):
+                raise UpdateError('Update operation canceled.')
             completed = operation.get('updated_at') if operation['state'] == 'succeeded' else int(self.clock())
             operation.update(changes, updated_at=int(self.clock()))
+            # Never undo an operator's rollback or retry a rolled-back package every night.
+            if state.get('schedule') and (changes.get('state') == 'rolled-back' or
+                    (changes.get('state') == 'succeeded' and operation['action'] == 'rollback')):
+                state['schedule'] = None
+                state['schedule_revision'] = uuid.uuid4().hex
+                state['schedule_runs'] = {}
+                operation['message'] = safe_text('Automatic installation disabled after rollback. '+operation.get('message', ''))
             if operation['downloaded'] > operation['total']: raise UpdateError('Update progress exceeds its total.')
             if operation['state'] == 'succeeded' and (operation.get('backup') or operation.get('previous')):
                 if type(completed) is int and completed >= 0:
@@ -384,6 +490,8 @@ class UpdateStore:
                 raise UpdateError('Only the current update may enter maintenance.')
             if state['critical'] and state['critical']['id'] != identity:
                 raise UpdateError('Another update is already in maintenance.')
+            # Boot recovery must remain possible after the installation window ends.
+            if not state['critical']: self._require_window(state, state['operations'][identity])
             state['critical'] = {'id': identity, 'at': int(self.clock()), 'schema': 1}
             return state['critical']
         pending = self._mutate(action)

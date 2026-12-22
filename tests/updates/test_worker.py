@@ -1,6 +1,7 @@
 import base64
 import copy
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import errno
 import hashlib
 import os
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from support import CONTEXT, REPOSITORY, manifest, signed
+from update_broker import Broker
 from update_manifest import UpdateError
 from update_store import UpdateStore
 from update_worker import Worker
@@ -53,7 +55,8 @@ class System:
                          'cmprovision-queue': {'enabled': 'enabled', 'active': True}}
 
     def context(self): return copy.deepcopy(self.current)
-    def admission(self): return {'active': self.active, 'reserved_jobs': self.reserved}
+    def admission(self):
+        return {'active': self.active, 'reserved_jobs': self.reserved, 'usb_prep': getattr(self, 'usb_prep', False)}
     def conflicts(self):
         if self.conflict: raise UpdateError('A network or power operation is pending.')
     def download_space(self, size):
@@ -66,8 +69,8 @@ class System:
     def plan_snapshot_space(self, selected=None):
         self.calls.append(('size', selected))
         return {'selected': selected}
-    def require_snapshot_space(self, plan):
-        self.calls.append(('check-space',))
+    def require_snapshot_space(self, plan, *, reclaimable=False):
+        self.calls.append(('estimate-space' if reclaimable else 'check-space',))
     def retain_runner(self, identity): return {'directory': str(self.root/'runner'/identity), 'hashes': {}}
     def ensure_boot_guard(self): self.calls.append(('boot-guard',))
     def check_boot_services(self, services, *, role_only=False):
@@ -140,6 +143,139 @@ class WorkerTest(unittest.TestCase):
         operation, _ = self.store.begin({'action': action, 'nonce': f'{self.number:064x}', **arguments})
         self.worker.run(operation['id'])
         return self.store.operation(operation['id'])
+
+    def schedule(self, parts=('application', 'utility-os')):
+        self.store.clock = lambda: datetime(2026, 1, 6, 0, 10, tzinfo=timezone.utc).timestamp()
+        broker = Broker(self.store, launcher=self.worker.run)
+        station = patch('update_system.LinuxSystem', return_value=self.system)
+        station.start()
+        self.addCleanup(station.stop)
+        broker.request({'action': 'schedule', 'revision': self.store.snapshot().get('schedule_revision'), 'policy': {
+            'components': list(parts), 'days': [1], 'start': '23:00', 'end': '01:00', 'zone': 'UTC'}})
+        return lambda: broker.request({'action': 'tick'})
+
+    def test_stale_schedule_cannot_reenable_installations(self):
+        self.schedule()
+        before = self.store.snapshot()
+        self.store.set_schedule(None, before['schedule_revision'])
+        with self.assertRaisesRegex(UpdateError, 'schedule changed'):
+            self.store.set_schedule(before['schedule'], before['schedule_revision'])
+        self.assertIsNone(self.store.snapshot()['schedule'])
+
+    def test_cancel_during_remote_check_stops_scheduled_download(self):
+        tick = self.schedule(('application',))
+        check = self.source.check
+        def cancel_check(*args):
+            self.store.cancel(self.store.snapshot()['operation']['id'])
+            return check(*args)
+        with patch.object(self.source, 'check', side_effect=cancel_check):
+            self.assertEqual('canceled', tick()['operation']['state'])
+        self.assertEqual({}, tick())
+
+    def test_cancel_during_package_simulation_keeps_stand_online(self):
+        tick = self.schedule(('application',))
+        tick()
+        tick()
+        plan = self.system.plan_install
+        def cancel_plan(*args):
+            self.store.cancel(self.store.snapshot()['operation']['id'])
+            return plan(*args)
+        with patch.object(self.system, 'plan_install', side_effect=cancel_plan):
+            self.assertEqual('canceled', tick()['operation']['state'])
+        self.assertEqual({}, tick())
+        self.assertFalse(any(c[0] in ('retire', 'pause', 'backup', 'install') for c in self.system.calls))
+
+    def test_automatic_install_keeps_old_recovery_when_even_reclaimable_space_is_insufficient(self):
+        tick = self.schedule(('application',))
+        tick()
+        tick()
+        with patch.object(self.system, 'require_snapshot_space', side_effect=UpdateError('Insufficient space on temporary storage.')) as space:
+            self.assertEqual('failed', tick()['operation']['state'])
+        self.assertTrue(space.call_args.kwargs['reclaimable'])
+        self.assertFalse(any(c[0] in ('retire', 'pause', 'backup', 'install') for c in self.system.calls))
+
+    def test_schedule_serializes_work_across_midnight_and_installs_once(self):
+        self.assertIsNone(self.store.scheduled_request())
+        tick = self.schedule()
+        for action in ('check', 'download', 'apply', 'check'):
+            status = tick()
+            self.assertEqual(status['operation']['action'], action)
+            self.assertTrue(status['operation']['scheduled'])
+            self.assertIn(status['operation']['state'], ('succeeded', 'ready'), status['operation'])
+        self.assertEqual(self.system.current['cmprovision'], '2.28.0')
+        self.assertEqual(tick(), {})
+        self.assertEqual([x for x in self.source.calls if x[0] == 'check'],
+                         [('check', 'application'), ('check', 'utility-os')])
+
+    def test_the_same_window_can_install_both_releases_when_utility_needs_the_new_application(self):
+        tick = self.schedule()
+        for _ in range(3):
+            tick()
+        self.assertEqual(self.system.current['cmprovision'], '2.28.0')
+        value = manifest('utility-os')
+        value['compatibility']['min_cmprovision'] = '2.28.0'
+        asset = value['assets'][0]
+        payload = b'test boot archive'
+        self.source.payloads[asset['name']] = payload
+        asset.update(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        raw, signature, self.source.key = signed(self.root/'utility-signing', value)
+        envelope = dict(id=hashlib.sha256(raw).hexdigest(), manifest=value,
+                        raw=base64.b64encode(raw).decode(), signature=base64.b64encode(signature).decode(),
+                        incompatible=None)
+        self.source.envelope = envelope
+        self.system.prepare_utility = lambda release, archive, store: {'selector': 'test-utility', 'files': [archive.name]}
+        def activate(selector):
+            self.system.current.update(utility_os_version=value['version'], utility_selector=selector)
+        self.system.activate_utility = activate
+        self.system.utility_health = lambda selector: self.assertEqual('test-utility', selector)
+        with patch.object(self.source, 'check', return_value=envelope) as check:
+            for state in ('succeeded', 'ready', 'succeeded'):
+                op = tick()['operation']
+                self.assertEqual(op['state'], state, op.get('message'))
+            check.assert_called_once()
+            self.assertEqual(check.call_args.args[1]['cmprovision'], '2.28.0')
+        self.assertEqual(self.system.current['utility_os_version'], value['version'])
+        self.assertEqual(tick(), {})
+
+    def test_schedule_waits_for_usb_prep_boards_and_jobs_and_respects_component_selection(self):
+        tick = self.schedule(('utility-os',))
+        for key, value in [('active', [1]), ('reserved', 1), ('usb_prep', True), ('usb_prep', None)]:
+            with patch.object(self.system, key, value, create=True):
+                self.assertEqual(tick(), {'waiting': True})
+        self.assertEqual(self.source.calls, [])
+        self.assertEqual(tick()['operation']['state'], 'succeeded')
+        self.assertEqual(tick(), {})
+        self.assertEqual(self.source.calls, [('check', 'utility-os')])
+
+    def test_queued_install_loses_approval_after_window_closes(self):
+        tick = self.schedule()
+        tick()
+        tick()
+        task = self.store.scheduled_request()
+        op, _ = self.store.begin(task[0], schedule=task)
+        self.assertEqual(op['action'], 'apply')
+        self.store.clock = lambda: datetime(2026, 1, 6, 1, 0, tzinfo=timezone.utc).timestamp()
+        self.worker.run(op['id'])
+        self.assertIn('window', self.store.operation(op['id'])['message'])
+        self.assertNotIn(('retire',), self.system.calls)
+        self.assertEqual(tick(), {})
+
+    def test_failed_automatic_check_does_not_apply_a_cached_download(self):
+        self.download()
+        tick = self.schedule(('application',))
+        with patch.object(self.source, 'check', side_effect=UpdateError('offline')):
+            self.assertEqual(tick()['operation']['state'], 'failed')
+        self.assertEqual(tick(), {})
+        self.assertEqual(self.system.current, self.system.original)
+
+    def test_auto_recovery_turns_off_scheduled_installs(self):
+        tick = self.schedule()
+        tick()
+        tick()
+        self.system.fail_health = True
+        self.assertEqual(tick()['operation']['state'], 'rolled-back')
+        self.assertIsNone(self.store.snapshot()['schedule'])
+        self.assertEqual(tick(), {})
 
     def download(self):
         operation = self.run_operation('download', component='application', tag='v2.28.0')
@@ -291,7 +427,7 @@ class WorkerTest(unittest.TestCase):
             result = self.apply(ready)
         self.assertEqual('failed', result['state'])
         self.assertIn('86 MiB', result['message'])
-        self.assertIn(('retire',), self.system.calls)
+        self.assertNotIn(('retire',), self.system.calls)
         pending.assert_not_called()
         self.assertFalse(any(c[0] in ('pause', 'resume', 'backup', 'install') for c in self.system.calls))
 
@@ -303,8 +439,8 @@ class WorkerTest(unittest.TestCase):
             events.append('lock')
             try: yield
             finally: events.append('unlock')
-        def measure(plan):
-            events.append('measure')
+        def measure(plan, *, reclaimable=False):
+            events.append('forecast' if reclaimable else 'measure')
             if 'lock' in events: raise UpdateError('Space filled during preparation.')
         with patch.object(self.system, 'admission_lock', admission), \
              patch.object(self.system, 'plan_snapshot_space', side_effect=lambda selected: events.append('size') or {}), \
@@ -312,7 +448,7 @@ class WorkerTest(unittest.TestCase):
              patch.object(self.system, 'require_snapshot_space', side_effect=measure):
             result = self.apply(ready)
         self.assertEqual('failed', result['state'])
-        self.assertEqual(['size', 'retire', 'measure', 'lock', 'measure', 'unlock'], events)
+        self.assertEqual(['size', 'forecast', 'retire', 'measure', 'lock', 'measure', 'unlock'], events)
         self.assertFalse(any(c[0] in ('pause', 'backup', 'install') for c in self.system.calls))
         self.assertIsNone(self.store.snapshot()['pending'])
 
@@ -368,7 +504,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_journal_reserve_is_counted_once_and_must_fit_before_pausing(self):
         ready = self.download()
-        def at_estimated_limit(plan):
+        def at_estimated_limit(plan, *, reclaimable=False):
             if (self.store.private/'journal.reserve').exists():
                 raise UpdateError('Journal reserve counted twice.')
         with patch.object(self.system, 'require_snapshot_space', side_effect=at_estimated_limit), \

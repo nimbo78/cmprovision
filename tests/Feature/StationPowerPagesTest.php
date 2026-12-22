@@ -46,7 +46,7 @@ class StationPowerPagesTest extends TestCase
     public function test_system_has_controls_and_other_settings_tabs_do_not_duplicate_them(): void
     {
         $this->login();
-        $this->get('/settings?tab=system')->assertOk()->assertSee('Station power')->assertSee('Restart station')->assertSee('Shut down station');
+        $this->get('/settings?tab=storage')->assertOk()->assertSee('Station power')->assertSee('Restart station')->assertSee('Shut down station');
         $this->get('/settings?tab=status')->assertOk()->assertDontSee('Restart station');
         $this->get('/settings?tab=network')->assertOk()->assertDontSee('Restart station');
     }

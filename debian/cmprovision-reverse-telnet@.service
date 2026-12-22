@@ -1,0 +1,24 @@
+[Unit]
+Description=Cisco reverse Telnet relay for %i
+Requires=cmprovision-reverse-telnet@%i.socket
+After=cmprovision-reverse-telnet@%i.socket
+PartOf=cmprovision-reverse-telnet@%i.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/serial-web/reverse_telnet.py
+LoadCredential=line:/etc/cmprovision/console-lines/%i.json
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryMax=48M
+MemorySwapMax=0
+LimitCORE=0

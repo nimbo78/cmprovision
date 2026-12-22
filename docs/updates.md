@@ -28,7 +28,15 @@ flowchart LR
 2. Select **Application** or **Utility OS** in the component list. Read its available version, expandable **What’s new** notes and compatibility result. Old unsigned releases, drafts, prereleases and pull requests are not installation candidates.
 3. Select **Download and verify**. Download progress shows received bytes. Verification, package configuration and health checks show their current stage without a fabricated percentage.
 
-The two **Check daily** switches are independent and initially off. The timer checks enabled components approximately daily, with scheduling jitter. It never installs anything automatically. The selective configuration transfer can move these preferences; it does not transfer publisher keys, operation state or recovery snapshots.
+The two **Check daily** switches are independent and initially off. They check for new releases about once a day. They do not authorize installation.
+
+### Automatic installation
+
+Open **Settings → Updates → Automatic installation**, enable installation, select **Application**, **Utility OS** or both, and choose the days and hours. Save the schedule and confirm your password. This is off by default. The station stores the schedule locally with the time zone shown when saving. Save it again after changing that zone. A window can cross midnight and belongs to the day it starts. Allow at least 30 minutes.
+
+Every three minutes the timer can start one step. The station checks for the latest signed stable release, downloads it, verifies it and installs it. Application runs first and includes FPMS Lite if already installed. Utility OS follows with a fresh check. No version selection or daily check is required. An incompatible or failed check skips that component for this window. A rollback switches automatic installation off. Review the history before enabling it again.
+
+Active boards, USB prep, running jobs and backups delay the next step. A missed window does not trigger a late installation. Work already in maintenance finishes normally. Expect a brief service interruption. The usual disk space, signature and recovery rules apply. Selective configuration transfer can move daily check preferences. It excludes the installation schedule, publisher keys, operation state and recovery snapshots.
 
 The journal shows the selected component’s next action, current operation and recent history. An operation on the other component remains visible with **View operation**; switching the view never starts an update. Recent events come from the station’s existing history, with up to ten operations. Times use the station’s configured timezone. Release notes, operation logs and recovery tools are collapsed until needed.
 

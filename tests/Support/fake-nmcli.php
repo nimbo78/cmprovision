@@ -11,6 +11,10 @@
  */
 
 const PROPERTIES = [
+    '802-1x.eap' => ['802-1x', 'eap'], '802-1x.identity' => ['802-1x', 'identity'],
+    '802-1x.domain-match' => ['802-1x', 'domain-match'], '802-1x.ca-cert' => ['802-1x', 'ca-cert'],
+    '802-1x.client-cert' => ['802-1x', 'client-cert'], '802-1x.private-key' => ['802-1x', 'private-key'],
+    '802-1x.private-key-password-flags' => ['802-1x', 'private-key-password-flags'],
     'connection.id' => ['connection', 'id'], 'con-name' => ['connection', 'id'],
     'connection.uuid' => ['connection', 'uuid'],
     'connection.interface-name' => ['connection', 'interface-name'],

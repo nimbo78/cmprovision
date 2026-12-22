@@ -316,6 +316,21 @@ class RestoreTest(unittest.TestCase):
         plan = {'install': [], 'system': names, 'remove': [], 'accounts': [], 'groups': []}
         system.apply_restore(SimpleNamespace(manifest={'options': {'images': False, 'packages': False}}), plan, stage)
 
+    def test_wifi_profile_and_restored_certificate_set_retain_private_permissions(self):
+        stage = self.root/'stage'
+        directory = Path('etc/NetworkManager/certs/cmprovision/profile-test')
+        names = ['etc/NetworkManager/system-connections/eap.nmconnection']
+        names.extend(str(directory/name) for name in ('ca.pem', 'client.pem', 'client.key'))
+        for name in names:
+            path = stage/'system'/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture')
+        self.apply_staged_settings(stage, names)
+        for folder in (directory.parent, directory):
+            self.assertEqual(0o700, (self.root/folder).stat().st_mode & 0o777)
+        for name in names:
+            self.assertEqual(0o600, (self.root/name).stat().st_mode & 0o777)
+
     def test_restored_public_display_and_ntp_settings_are_readable_but_secrets_stay_private(self):
         public = ['etc/default/cmprovision-fpms.json', 'etc/default/cmprovision-wallboard.json',
                   'etc/systemd/timesyncd.conf', 'etc/systemd/timesyncd.conf.d/90-cmprovision.conf']

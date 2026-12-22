@@ -2,7 +2,7 @@
 
 [Русский](ru/backups.md) · [Data-only backups and upgrades](upgrading.md) · [Selective transfer](configuration-transfer.md)
 
-Open **Settings → System → Backup** to create an encrypted station copy, configure remote storage and enable a schedule. Full restoration is an administrator command over SSH.
+Open **Settings → Backups & transfer** to create an encrypted station copy, configure remote storage and enable a schedule. Full restoration is an administrator command over SSH.
 
 A destination with management HTTPS keeps its existing `/etc/nginx/sites-available/cmprovision` during full and classic snapshot restores. Its TLS listeners and access rules belong to that station. The web restore group still covers the saved PHP configuration.
 

@@ -43,7 +43,7 @@ class SettingsTabsTest extends TestCase
 
     protected function tab(?string $tab)
     {
-        if (in_array($tab, ['system', 'network'], true)) $this->actingAs(User::factory()->create());
+        if (!auth()->check()) $this->actingAs(User::factory()->create());
         return Livewire::withQueryParams($tab === null ? [] : ['tab' => $tab])->test(Settings::class);
     }
 
@@ -94,29 +94,39 @@ class SettingsTabsTest extends TestCase
             'notifications' => ['notifications'], 'updates' => ['updates'], 'system' => ['system']];
     }
 
-    public function test_the_network_tab_holds_wifi_switches_and_static_addresses()
+    public function test_network_sections_load_independently()
     {
-        $this->tab('network')
-            ->assertSeeLivewire(WifiSettings::class)
-            ->assertSeeLivewire(SwitchSettings::class)
-            ->assertSee('DHCP static addresses')
-            ->assertSee('Add new assignment')
-            ->assertDontSeeLivewire(NotificationSettings::class)
-            ->assertDontSeeLivewire(UtilityOsSettings::class)
-            ->assertDontSeeHtml('id="services"');
+        $this->tab('network')->assertSeeLivewire(WifiSettings::class)
+            ->assertDontSeeLivewire(SwitchSettings::class)->assertDontSeeLivewire(\App\Http\Livewire\NetworkSettings::class)
+            ->assertDontSee('DHCP static addresses');
+        $this->tab('ethernet')->assertSeeLivewire(\App\Http\Livewire\NetworkSettings::class)
+            ->assertSeeLivewire(\App\Http\Livewire\VlanStatus::class)->assertDontSeeLivewire(WifiSettings::class);
+        $this->tab('switches')->assertSeeLivewire(SwitchSettings::class)
+            ->assertDontSeeLivewire(WifiSettings::class)->assertDontSeeLivewire(\App\Http\Livewire\NetworkSettings::class);
+        $this->tab('dhcp')->assertSee('DHCP static addresses')->assertSee('Add new assignment')
+            ->assertDontSeeLivewire(SwitchSettings::class)->assertDontSeeLivewire(WifiSettings::class);
     }
 
-    public function test_the_provisioning_tab_holds_utility_os_and_sensor_reprovisioning()
+    public function test_provisioning_sections_do_not_load_unrelated_settings()
     {
-        $this->tab('provisioning')
-            ->assertSeeLivewire(UtilityOsSettings::class)
-            ->assertSeeLivewire(\App\Http\Livewire\UsbPrepSettings::class)
-            ->assertSeeLivewire(ReprovisionKey::class)
-            ->assertSeeLivewire(ReprovisionAccounts::class)
-            ->assertDontSeeLivewire(WallboardSettings::class)
-            ->assertDontSeeLivewire(\App\Http\Livewire\FpmsSettings::class)
-            ->assertDontSeeLivewire(WifiSettings::class)
-            ->assertDontSeeLivewire(NotificationSettings::class);
+        $this->tab('provisioning')->assertSeeLivewire(UtilityOsSettings::class)
+            ->assertDontSeeLivewire(\App\Http\Livewire\UsbPrepSettings::class)
+            ->assertDontSeeLivewire(ReprovisionAccounts::class);
+        $this->tab('usb-prep')->assertSeeLivewire(\App\Http\Livewire\UsbPrepSettings::class)
+            ->assertDontSeeLivewire(UtilityOsSettings::class);
+        $this->tab('reprovision')->assertSeeLivewire(ReprovisionKey::class)
+            ->assertSeeLivewire(ReprovisionAccounts::class)->assertDontSeeLivewire(UtilityOsSettings::class);
+        $this->tab('netbox')->assertSeeLivewire(\App\Http\Livewire\NetboxSettings::class);
+    }
+
+    public function test_display_polling_is_limited_to_displays()
+    {
+        foreach (['system', 'storage', 'time', 'backup'] as $tab) {
+            $this->tab($tab)->assertDontSeeLivewire(WallboardSettings::class)
+                ->assertDontSeeLivewire(\App\Http\Livewire\FpmsSettings::class);
+        }
+        $this->tab('displays')->assertSeeLivewire(WallboardSettings::class)
+            ->assertSeeLivewire(\App\Http\Livewire\FpmsSettings::class)->assertDontSee('Download backup');
     }
 
     public function test_the_notifications_tab_holds_the_channels_only()
@@ -140,10 +150,13 @@ class SettingsTabsTest extends TestCase
         $this->get('/settings?tab[]=x')->assertOk()->assertSee('dnsmasq (DHCP server)');
     }
 
-    public function test_the_tab_bar_links_to_every_tab_and_marks_the_current_one()
+    public function test_both_navigation_controls_link_to_all_sections_and_mark_the_current_one()
     {
         $page = $this->tab('network');
-        foreach (['status', 'system', 'network', 'provisioning', 'notifications', 'updates'] as $tab) {
+        $page->assertSeeHtml('aria-label="Settings sections"')->assertSeeHtml('aria-label="Settings section"');
+        foreach (['status', 'system', 'time', 'displays', 'storage', 'network', 'ethernet', 'switches', 'dhcp',
+            'provisioning', 'usb-prep', 'reprovision', 'updates', 'backup', 'notifications', 'netbox'] as $tab) {
+            $page->assertSeeHtml('value="'.route('settings', ['tab' => $tab]).'"');
             $page->assertSeeHtml('href="'.route('settings', ['tab' => $tab]).'"');
         }
         $html = $page->html();
@@ -171,6 +184,10 @@ class SettingsTabsTest extends TestCase
     public function test_status_keeps_a_log_button_for_every_service()
     {
         $page = $this->tab('status');
+        $page->assertSeeHtml('aria-label="Stop dnsmasq (DHCP server)"')
+            ->assertSeeHtml('aria-label="View log for dnsmasq (DHCP server)"')
+            ->assertSeeHtml('title="Stop dnsmasq (DHCP server)"')
+            ->assertDontSeeHtml('>Stop</button>')->assertDontSeeHtml('>View log</button>');
         foreach (['Dnsmasq', 'Rpiboot', 'UsbDiagnostics', 'Queue', 'QueueImages', 'UplinkSpare', 'Laravel'] as $log) {
             $page->assertSeeHtml('wire:click="viewLog'.$log.'()"');
         }
@@ -183,7 +200,7 @@ class SettingsTabsTest extends TestCase
         return [
             'status' => ['status', []],
             'network' => ['network', ['Add network']],
-            'system' => ['system', ['Save display settings']],
+            'displays' => ['displays', ['Save display settings']],
             'provisioning' => ['provisioning', []],
             'notifications' => ['notifications', ['Add channel']],
             'updates' => ['updates', ['Check for updates']],
@@ -213,6 +230,7 @@ class SettingsTabsTest extends TestCase
 
     public function test_the_web_interface_row_has_its_log_and_the_utility_os_row_none()
     {
-        $this->tab('status')->assertSee('utility OS:')->assertSeeHtml('wire:click="viewLogLaravel()"');
+        $this->tab('status')->assertSeeLivewire(\App\Http\Livewire\UtilityOsStatus::class)
+            ->assertSeeHtml('wire:click="viewLogLaravel()"');
     }
 }

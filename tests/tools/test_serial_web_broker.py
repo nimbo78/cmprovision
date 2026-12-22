@@ -94,6 +94,65 @@ class BrokerTest(unittest.TestCase):
             self.until(lease, "busy")
         self.assertEqual(self.claims, 1)
 
+    def test_reverse_telnet_line_is_exclusive_and_never_uses_usb_or_saved_passwords(self):
+        telnet = web.reverse_telnet
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.settimeout(3)
+        path = self.root / (telnet.PREFIX + "rack-a.sock")
+        server.bind(str(path))
+        server.listen(1)
+        path.chmod(0o666)
+        self.assertFalse(list(telnet.inventory(web.cli.Line, self.root, os.getuid())))
+        path.chmod(0o600)
+        self.ports = list(telnet.inventory(web.cli.Line, self.root, os.getuid()))
+        port, = self.request("ports")["ports"]
+        self.assertEqual(port["id"], "telnet/rack-a")
+        self.assertIsNone(port["wake_scope"])
+        opts = dict(baud="auto", frame="auto")
+        self.assertEqual(self.open(**opts, wake=True)["error"], "invalid")
+        self.assertEqual(self.open(**opts, mode="identify")["error"], "invalid")
+        self.assertEqual(self.open()["error"], "invalid")
+        lease = self.open(**opts)["session"]
+        relay = self.enterContext(server.accept()[0])
+        relay.settimeout(3)
+        peer, switch = socket.socketpair()
+        self.enterContext(peer)
+        self.enterContext(switch)
+        switch.settimeout(3)
+        worker = threading.Thread(target=telnet.bridge, args=(relay, peer), daemon=True)
+        worker.start()
+        self.until(lease, "connected")
+        self.assertEqual(self.open(**opts)["error"], "busy")
+        self.assertEqual(self.claims, 0)
+        switch.sendall(b"\xff\xfb\x01Password:")
+        self.assertEqual(switch.recv(3), b"\xff\xfd\x01")
+        for _ in range(80):
+            data = self.request("poll", session=lease, cursor=0)
+            if data["data"]: break
+            time.sleep(.015)
+        self.assertEqual(base64.b64decode(data["data"]), b"Password:")
+        self.assertIsNone(data["saved_offer"])
+        raw = base64.b64encode(b"\xff\r").decode()
+        self.assertTrue(self.request("write", session=lease, seq=1, data=raw)["ok"])
+        self.assertEqual(switch.recv(4), b"\xff\xff\r\x00")
+        self.assertTrue(self.request("close", session=lease)["ok"])
+        worker.join(timeout=3)
+        self.assertFalse(worker.is_alive())
+
+    def test_reverse_telnet_framing_survives_fragmented_suboptions(self):
+        telnet = web.reverse_telnet
+        self.assertEqual(telnet.endpoint('{"address":"192.0.2.9","line":33}'), ("192.0.2.9", 2033))
+        for bad in (dict(address="example.test", line=4), dict(address="192.0.2.9", line=True),
+                    dict(address="192.0.2.9", line=1000), dict(address="192.0.2.9", port=22)):
+            with self.assertRaises(ValueError):
+                telnet.endpoint(json.dumps(bad))
+        protocol = telnet.Telnet()
+        self.assertEqual(protocol.receive(b"hi\xff\xfa\x18\xff"), (b"hi", b""))
+        self.assertEqual(protocol.receive(b"\xff\xe9\xff\xf0\r"), (b"\r", b""))
+        self.assertEqual(protocol.receive(b"\x00\xff\xff\xff\xfd"), (b"\xff", b""))
+        self.assertEqual(protocol.receive(b"\x18\xff\xfd\x00"), (b"", b"\xff\xfc\x18\xff\xfb\x00"))
+        self.assertEqual(protocol.encode(b"\r\xff"), b"\r\xff\xff")
+
     def test_real_duplex_bytes_exclusion_cursor_sequence_and_owner(self):
         lease = self.open()["session"]
         self.until(lease, "connected")
@@ -619,7 +678,7 @@ class BrokerTest(unittest.TestCase):
         src = Path(web.__file__).parent
         shutil.copyfile(src / "serial-console.py", commands / "cmprovision-console")
         (lib / "serial-console.py").symlink_to("../../../bin/cmprovision-console")
-        for name in ("serial_web_broker.py", "serial_transfer.py", "serial_saved_login.py",
+        for name in ("serial_web_broker.py", "serial_transfer.py", "serial_saved_login.py", "reverse_telnet.py",
                      "switch_inventory_reader.py", "vault_socket.py", "vault_memory.py"):
             shutil.copyfile(src / name, lib / name)
         (self.root / "serial_transfer.py").write_text("raise RuntimeError('unexpected import')")

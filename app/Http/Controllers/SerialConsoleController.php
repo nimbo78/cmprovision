@@ -16,7 +16,7 @@ use Illuminate\Validation\Rule;
 class SerialConsoleController extends Controller
 {
     private const KEY = ['required', 'string', 'regex:/\A[0-9a-f]{64}\z/'];
-    private const PORT = ['required', 'string', 'regex:~\Aby-(?:path|id)/(?!\.{1,2}\z)[\x20-\x2e\x30-\x7e]{1,255}\z~'];
+    private const PORT = ['required', 'string', 'regex:~\A(?:by-(?:path|id)/(?!\.{1,2}\z)[\x20-\x2e\x30-\x7e]{1,255}|telnet/[a-zA-Z0-9][a-zA-Z0-9_-]{0,39})\z~'];
     private const SEQUENCE = 'required|integer:strict|min:1|max:2147483647';
 
     public function index(Request $request, SerialConsoleBinding $binding)

@@ -126,7 +126,7 @@ ssh bench-station 'sudo systemctl restart php8.4-fpm cmprovision-queue cmprovisi
 
 ## 4. Verification
 
-- Open the provisioner web interface and check **Settings → Status**: both queue workers
+- Open the provisioner web interface and check **Settings → Services & logs**: both queue workers
   and dnsmasq should be green.
 - Check package version: `ssh bench-station 'dpkg-query -W cmprovision4'`.
 - Inspect recent logs (last 50 lines):

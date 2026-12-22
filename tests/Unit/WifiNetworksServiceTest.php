@@ -86,6 +86,36 @@ class WifiNetworksServiceTest extends TestCase
         $this->assertSame([], $list['others'], 'Ethernet is no Wi-Fi profile at all');
     }
 
+    public function test_suite_b_is_managed_only_for_our_tls_bundle_and_keeps_its_security(): void
+    {
+        $this->answers['nmcli -t -f UUID,TYPE,DEVICE,FILENAME connection show'] = [0,
+            self::M2.':802-11-wireless::'.self::KEYFILES."lab.nmconnection\n"];
+        $profile = $this->details('lab', 'lab', 'wpa-eap-suite-b-192', '3', '10')
+            ."802-1x.eap:tls\n802-1x.identity:station\n802-1x.domain-match:radius.example.test\n";
+        $this->shows(self::M2, $profile."802-1x.ca-cert:/other/ca.pem\n");
+        $this->assertSame([], $this->wifi()->list()['networks']);
+        $this->shows(self::M2, $profile.'802-1x.ca-cert:/etc/NetworkManager/certs/cmprovision/'.self::M2."-aaBB1234ccDD/ca.pem\n");
+        $network = $this->wifi()->list()['networks'][0];
+        $this->assertSame('eap-tls-192', $network['security']);
+        $this->assertSame('radius.example.test', $network['server']);
+        $this->assertSame('station', $network['identity']);
+        $this->answers['sudo -n '.$this->dir.'/helper save'] = [0, 'uuid='.self::M2."\n"];
+        $this->wifi()->save($network, 'user');
+        $input = end($this->commands)['input'];
+        $this->assertStringContainsString("security=eap-tls-192\n", $input);
+        $this->assertStringContainsString("identity=station\nserver=radius.example.test\n", $input);
+    }
+
+    public function test_suite_b_distinguishes_unknown_and_unsupported_spares(): void
+    {
+        $cmd = 'sudo -n '.$this->dir.'/helper suite-b';
+        $this->assertStringContainsString('Could not verify', $this->wifi()->suiteBWarning());
+        $this->answers[$cmd] = [0, 'spare=unsupported'];
+        $this->assertStringContainsString('does not support', $this->wifi()->suiteBWarning());
+        $this->answers[$cmd] = [0, 'spare=supported'];
+        $this->assertNull($this->wifi()->suiteBWarning());
+    }
+
     public function test_profiles_left_to_other_tools_are_listed_with_the_reason()
     {
         $this->answers['nmcli -t -f UUID,TYPE,DEVICE,FILENAME connection show'] = [0,

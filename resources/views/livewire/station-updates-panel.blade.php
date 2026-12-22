@@ -14,7 +14,7 @@
          data-initial-status="{{ json_encode($status, JSON_THROW_ON_ERROR) }}" data-timezone="{{ config('app.display_timezone') }}"
          x-on:station-update-started.window="track($event.detail.id)">
         <header class="cmp-updates-heading">
-            <div><h2>Updates</h2><p>Signed stable releases · Installation is always manual · This station only</p></div>
+            <div><h2>Updates</h2><p>Signed stable releases · This station only</p></div>
             <button type="button" wire:click="check" wire:loading.attr="disabled" @class(['cmp-btn', 'cmp-btn-secondary' => $hasNext]) :disabled="blocked() || !@js($available)">Check for updates</button>
         </header>
         @if ($error)<p class="cmp-updates-alert text-neg bg-neg-bg" role="alert">{{ $error }}</p>@endif
@@ -54,7 +54,7 @@
                         <label class="cmp-updates-autocheck"><x-checkbox wire:model.live="{{ $key === 'application' ? 'applicationCheck' : 'utilityCheck' }}" />Check daily<span class="sr-only"> · {{ $name }}</span></label>
                     </div>
                 @endforeach
-                <p class="cmp-updates-rail-note">Background checks only. Updates are never installed automatically.</p>
+                <p class="cmp-updates-rail-note">Daily checks only look for releases. Set an installation window below to apply them automatically.</p>
             </aside>
             <div class="cmp-updates-journal" aria-label="Update journal">
                 <section x-show="operation && operationFor($wire.component) && showOperation()" x-cloak class="cmp-updates-current cmp-card" aria-label="Current update operation" aria-live="polite">
@@ -74,7 +74,7 @@
                     <div class="flex flex-wrap items-center gap-3 mt-4">
                         <button x-show="canCancel()" type="button" class="cmp-btn cmp-btn-secondary" x-on:click="$wire.cancel(operation.id)" wire:loading.attr="disabled">Cancel operation</button>
                         <a x-show="!blocked()" href="{{ route('settings', ['tab' => 'updates']) }}" class="text-link hover:underline text-sm">Refresh details</a>
-                        <a x-show="['preparing', 'snapshot-writing', 'snapshot-verifying'].includes(operation?.diagnostic?.phase)" href="{{ route('settings', ['tab' => 'system']) }}#storage" class="text-link hover:underline text-sm">Review storage</a>
+                        <a x-show="['preparing', 'snapshot-writing', 'snapshot-verifying'].includes(operation?.diagnostic?.phase)" href="{{ route('settings', ['tab' => 'storage']) }}#storage" class="text-link hover:underline text-sm">Review storage</a>
                     </div>
                     <div class="cmp-updates-operation-details" x-data="{ details: false }">
                         <button type="button" class="cmp-updates-disclosure" x-on:click="details = !details" :aria-expanded="details" aria-controls="updates-operation-details">Operation details and diagnostics <span aria-hidden="true" x-text="details ? '⌃' : '⌄'"></span></button>
@@ -141,6 +141,7 @@
                         <p class="text-sm text-fg-muted mt-3">Check for updates to find a compatible signed stable release.</p>
                     @endif
                 </section>
+                @include('livewire.partials.update-schedule')
                 <ol class="cmp-updates-history" aria-label="Recent operations" wire:ignore>
                     <template x-for="entry in historyFor($wire.component, !showOperation())" :key="entry.id">
                         <li class="cmp-updates-event">
@@ -180,7 +181,7 @@
                         </div>
                     @endif
                 </div>
-                <p class="text-xs text-fg-muted">Publisher: {{ $status['source']['repository'] ?? 'Not initialized' }} · Checks and downloads can run while boards are flashing. Apply is allowed only on an idle station. No automatic installation or station reboot.</p>
+                <p class="text-xs text-fg-muted">Publisher: {{ $status['source']['repository'] ?? 'Not initialized' }} · Manual checks and downloads can run while boards are flashing. Installation requires an idle station. No automatic station reboot.</p>
             </div>
         </div>
         @if ($open && $confirmation)

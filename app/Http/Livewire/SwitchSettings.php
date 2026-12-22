@@ -13,6 +13,7 @@ use App\Services\Switch\PoeRestart;
 use App\Services\Switch\SnapshotCache;
 use App\Services\Switch\SwitchSnapshot;
 use App\Services\SwitchPortFinder;
+use App\Support\SwitchDisplayOrder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Locked;
@@ -39,7 +40,7 @@ class SwitchSettings extends Component
     public function render()
     {
         $switches = $byMac = [];
-        foreach (EthernetSwitch::orderBy('id')->get() as $switch)
+        foreach (SwitchDisplayOrder::all() as $switch)
         {
             $config = $switch->config();
             $last = (new SnapshotCache($switch->host, function () { return null; }))->last();
@@ -99,6 +100,16 @@ class SwitchSettings extends Component
         } finally {
             $lock->release();
         }
+    }
+
+    public function moveSwitch(int $id, int $neighbor, int $step): void
+    {
+        abort_unless(auth()->check(), 403);
+        if (!SwitchDisplayOrder::move($id, $neighbor, $step)) {
+            $this->flash('The switch list changed. Check the order and try again.', true);
+            return;
+        }
+        $this->flash('Display order saved for Ports and the station screens.');
     }
 
     public function add()

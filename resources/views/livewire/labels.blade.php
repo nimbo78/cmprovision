@@ -20,7 +20,7 @@
             @if($isOpen)
                 @include($wizardMode ? 'livewire.label-wizard' : 'livewire.editlabel')
             @endif
-            <div class="cmp-card-scroll">
+            <div class="cmp-card-scroll cmp-action-list">
                 <table class="cmp-table min-w-full">
                     <thead>
                         <tr>
@@ -37,9 +37,11 @@
                             <td>{{ $l->printer_type }}</td>
                             <td>@if ($l->printer_type == "ftp"){{ $l->ftp_hostname }}@else N/A @endif</td>
                             <td>
-                                <button wire:click="edit({{ $l->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Edit</button>
-                                <button type="button" wire:click="createWizard({{ $l->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Copy with wizard</button>
-                                <button wire:click="delete({{ $l->id }})" class="cmp-btn cmp-btn-danger cmp-btn-small">Delete</button>
+                                <div class="cmp-row-actions">
+                                    <x-row-action icon="edit" :label="'Edit label '.$l->name" wire:click="edit({{ $l->id }})" />
+                                    <x-row-action icon="copy" :label="'Copy label '.$l->name.' with wizard'" title="Copy with wizard" wire:click="createWizard({{ $l->id }})" />
+                                    <x-row-action icon="delete" :label="'Delete label '.$l->name" wire:click="delete({{ $l->id }})" wire:confirm="Delete label {{ $l->name }}?" />
+                                </div>
                             </td>
                         </tr>
                         @empty

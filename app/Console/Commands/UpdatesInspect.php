@@ -20,7 +20,8 @@ class UpdatesInspect extends Command
             'utility_os_version' => $current ? ($utility->manifest($current)['version'] ?? '0') : '0',
             'utility_os_label' => $current ? ($utility->manifest($current)['version'] ?? 'unknown') : 'none',
             'admission' => ['active' => Cm::whereIn('phase', Cm::ACTIVE_PHASES)->orderBy('id')->get(['id', 'phase'])->toArray(),
-                'reserved_jobs' => DB::table('jobs')->whereNotNull('reserved_at')->count()]], JSON_THROW_ON_ERROR));
+                'reserved_jobs' => DB::table('jobs')->whereNotNull('reserved_at')->count(),
+                'usb_prep' => app(\App\Services\UsbPrep::class)->active()]], JSON_THROW_ON_ERROR));
         return self::SUCCESS;
     }
 }

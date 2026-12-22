@@ -27,13 +27,17 @@ printf 'dhcp-authoritative\n' >/var/lib/cmprovision/etc/dnsmasq.conf
 cat >/tmp/bin/runuser <<'SH'
 #!/bin/sh
 shift 3
+# The role fixture uses a one-byte SQLite stub and has no USB grants.
+if [ "$1" = /usr/bin/php ] && [ "$2" = -r ] && [ -x /tmp/bin/sqlite3 ]; then
+    case "$3" in *usb_prep_project*) exit 0 ;; esac
+fi
 exec "$@"
 SH
 cat >/tmp/bin/sqlite3 <<'SH'
 #!/bin/sh
 case "$*" in
     *".backup "*) printf x > "$(printf '%s' "$4" | cut -d "'" -f 2)" ;;
-    *pragma_table_info*) echo 0 ;;
+    *pragma_table_info*|*"FROM sqlite_master"*"station_setup_runs"*) echo 0 ;;
     *) exit 1 ;;
 esac
 SH
@@ -159,8 +163,26 @@ fi
 grep -Fiq 'No space left on device' /tmp/backup.log
 test -f /tmp/write-failure/*/.incomplete
 rm /etc/dhcpcd.conf
+mkdir -p /etc/NetworkManager/{system-connections,certs/cmprovision/fixture}
+printf 'fixture\n' >/etc/NetworkManager/certs/cmprovision/fixture/ca.pem
+printf 'ca-cert=/etc/NetworkManager/certs/cmprovision/fixture/ca.pem\n' >/etc/NetworkManager/system-connections/fixture.nmconnection
+cat >/tmp/bin/tar <<'SH'
+#!/bin/sh
+for path do
+    if [ "$path" = /etc/NetworkManager/system-connections ]; then
+        if flock -n /run/cmprovision/wifi-networks.lock true; then exit 2; fi
+        touch /tmp/wifi-snapshot-locked
+    fi
+done
+exec /usr/bin/tar "$@"
+SH
+chmod +x /tmp/bin/tar
 sh "$SOURCE/tools/backup.sh" --with-uploads /tmp/valid >/tmp/backup.log 2>&1
+test -f /tmp/wifi-snapshot-locked
+flock -n /run/cmprovision/wifi-networks.lock true
 snapshot=$(find /tmp/valid -mindepth 1 -maxdepth 1 -type d)
+tar tzf "$snapshot/system-config.tar.gz" | grep -Fxq 'etc/NetworkManager/certs/cmprovision/fixture/ca.pem'
+tar tzf "$snapshot/system-config.tar.gz" | grep -Fxq 'etc/NetworkManager/system-connections/fixture.nmconnection'
 tar tzf "$snapshot/system-config.tar.gz" | grep -Fxq 'etc/nginx/sites-available/cmprovision'
 tar tzf "$snapshot/system-config.tar.gz" | grep -Fxq 'etc/systemd/system/cmprovision-dnsmasq.service'
 test ! -e /etc/dhcpcd.conf

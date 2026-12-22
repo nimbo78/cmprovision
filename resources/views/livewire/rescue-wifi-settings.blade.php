@@ -14,7 +14,7 @@
                 @if ($notice)<p role="status" class="cmp-flash">{{ $notice }}</p>@endif
                 @error('enabled')<p role="alert" class="text-sm text-neg">{{ $message }}</p>@enderror
                 @if ($readinessError)
-                    <div class="text-sm text-warn" role="status">{{ $readinessError }} <a class="underline" href="#network-profiles">Open network settings</a></div>
+                    <div class="text-sm text-warn" role="status">{{ $readinessError }} <a class="underline" href="{{ route('settings', ['tab' => 'ethernet']) }}#network-profiles">Open network settings</a></div>
                 @endif
                 <div class="rounded border border-line p-3 space-y-1" role="status" aria-live="polite">
                     <p class="font-bold {{ ($status['active'] ?? false) ? 'text-accent' : 'text-fg' }}">{{ $statusLabel }}</p>

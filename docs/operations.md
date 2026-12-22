@@ -105,7 +105,7 @@ a module that is running, failed, or that only had its bootloader set over USB i
    primary address of the interface. Before NetBox 4.2 the interface has a `mac_address` column instead; the setting below puts the MAC
    there and the third file goes.
 
-The site, role, manufacturer, device type and the rest are set once in **Settings → Provisioning → NetBox export** (the defaults are `Default`,
+The site, role, manufacturer, device type and the rest are set once in **Settings → NetBox** (the defaults are `Default`,
 `Sensor`, `Raspberry Pi`, `Compute Module 4`, status `active`, interface `eth0`, `1000base-t`). They have to exist in NetBox before the import:
 it refuses a device whose site, role or type it does not know. The files are made from what the modules reported; nothing is sent to NetBox,
 and no NetBox address or token is kept here.
@@ -128,30 +128,31 @@ its requests after the first, so nothing on the module side or in the utility OS
 
 ## The Settings page
 
-Settings has six tabs, each at its own address (`/settings?tab=network`), so a link or a bookmark opens the part you mean:
+Choose a section in the sidebar. On a phone, use the list next to **Settings**. Each section has its own address, such as `/settings?tab=switches`, and loads only its own controls.
 
-| Tab | Holds |
+| Group | Sections |
 | --- | --- |
-| **Status** | Server services and their **View log** buttons, plus the active Utility OS. |
-| **System** | [Time zone and NTP](system-time.md), station power, HDMI and FPMS, and **Backup** with data download and selective configuration transfer. |
-| **Network** | Wi-Fi networks, Ethernet switches, DHCP static addresses. |
-| **Provisioning** | Utility OS, USB preparation, NetBox export and Re-provision (the provisioner key and saved sensor accounts). |
-| **Notifications** | Notification channels and the current batch. |
-| **Updates** | Independent signed application and Utility OS checks, optional daily checks, verified downloads, confirmed installation and recovery. See [station updates](updates.md). |
+| **Station** | Services & logs, Access & console, [Time & NTP](system-time.md), Displays, Storage & power |
+| **Network** | Wi-Fi, Ethernet & VLANs, Switches, DHCP reservations |
+| **Provisioning** | [Utility OS](utility-os.md), USB Prep, Re-provision |
+| **Maintenance** | [Updates](updates.md), [Backups & transfer](backups.md) |
+| **Integrations** | Notifications, NetBox |
 
-On **Settings → Status**, use **View log** for the live journal. **Start** and **Stop** change the current state of DHCP/TFTP, USB boot, the USB diagnostics receiver, the two queue workers or the Wi-Fi spare timer. Confirm your web password when prompted. The web service is read-only. Actions leave the station role and systemd startup policy intact. A reboot or a role change can start a stopped service again.
+**Services & logs** shows the last successful Utility OS check while the file list, expected checksums and file metadata match. After a change or cache reset, the station verifies the files in the background. You can already use the controls and open a log during verification.
+
+In **Settings → Services & logs**, select the document icon for the live journal. The triangle starts a service and the square stops it. Hover over a button for the action and service name. These controls cover DHCP/TFTP, USB boot, the USB diagnostics receiver, both queues and the Wi-Fi spare timer. Confirm your web password when prompted. The web service is read-only. Actions leave the station role and systemd startup policy intact. A reboot or a role change can start a stopped service again.
 
 - The station checks each action again when you submit it. Wait for maintenance and active writes to finish. A busy worker must drain its queue first.
-- Stop USB Prep before stopping its boot services. For a disabled boot server, review the primary role and USB boot setting in **Settings → Network**.
+- Stop USB Prep before stopping its boot services. For a disabled boot server, review the primary role and USB boot setting in **Settings → Ethernet & VLANs**.
 - Before starting either boot service, the station rechecks the files of the selected Utility OS. For DHCP/TFTP, the TFTP root must also point to `etc/boot`. If a check fails, review the selection and configuration before retrying.
 - While a Re-provision request is waiting for network boot, DHCP/TFTP must stay running. The station checks this even if you opened Settings before the disk reset.
 - Stopping the Wi-Fi spare timer pauses only the five-minute checks. NetworkManager events and previously scheduled retries still trigger checks. Rescue Wi-Fi runs on a separate timer.
 
-Links from before the tabs (`/settings#wifi`, `#reprovision-key`, `#utility-os`, `#hdmi-display`) still work: the page takes them to the tab that holds the section.
+Bookmarks with fragments such as `#wifi`, `#reprovision-key`, `#utility-os` and `#hdmi-display` still open the matching section.
 
 ## Restart and shut down the provisioner
 
-Open **Settings → System → Station power**. Check the station name, select **Restart station** or
+Open **Settings → Storage & power → Station power**. Check the station name, select **Restart station** or
 **Shut down station**, confirm your account password when asked, then confirm the action.
 This controls the provisioner itself, including its web interface and boot services.
 
@@ -206,7 +207,7 @@ flowchart LR
     E --> F[Network boot and real new run]
 ```
 
-1. On the **current primary** station, select the active project and image. A secondary offers **Open current primary**, using the primary web address explicitly saved under **Settings → Network**. The destination asks for its normal login and repeats every check; no credentials or checked-operation tickets are transferred. This is the server serving the next boot, independent of where the board was flashed before. Roles, boot services and the global project are never changed automatically.
+1. On the **current primary** station, select the active project and image. A secondary offers **Open current primary**, using the primary web address explicitly saved under **Settings → Ethernet & VLANs**. The destination asks for its normal login and repeats every check; no credentials or checked-operation tickets are transferred. This is the server serving the next boot, independent of where the board was flashed before. Roles, boot services and the global project are never changed automatically.
 2. Choose **Check access**. The resolver accepts a unique current DHCP lease, or verifies a manually entered address against a fresh matching neighbor on the current stand interface. An LLDP address is only a hint. Local stations, reserved infrastructure, switches, uplinks and ambiguous shared ports are excluded. Rendering the page never tries sensor passwords.
 3. Access tries the restricted provisioner key, enabled saved accounts from **Settings → Provisioning → Re-provision (sensor accounts)**, then a manual sensor login/password. A first-time board does not need our agent installed: an authorized account runs a read-only inspector. An expired password can be changed explicitly before continuing. Check/Back/Cancel never erase the disk or register a module.
 4. Review the actual model, serial, Ethernet MAC, root disk, capacity, CID, network-boot readiness and the **next project/image**. For a first-time board, the wizard says **Identity read from device**. Previously registered boards must still match their recorded serial and disk. A serial already associated with another MAC blocks the operation.
@@ -269,7 +270,7 @@ names the station in the verified mark. The earlier run stays in **CMs**. A runn
 still polling this station, or a just-finished local job keeps its local card while LLDP refreshes.
 
 On a Cisco IOS switch serving several provisioning VLANs, LLDP may show the sensor while its port's
-MAC list is empty. In **Settings → Network → Ethernet switches**, choose **Cisco IOS: BRIDGE-MIB per VLAN**
+MAC list is empty. In **Settings → Switches**, choose **Cisco IOS: BRIDGE-MIB per VLAN**
 for the MAC table and ensure the SNMP account can read the sensor's VLAN.
 
 The device's key is an HMAC of its MAC with the mark key: the device holds only its own key, never the mark key, and a
@@ -317,15 +318,22 @@ A project with **Split the image into 512 MB pieces** goes further: a module res
 A provisioner with a better Wi-Fi card (an M.2 card, a USB adapter) keeps its built-in Wi-Fi off the network: while another device carries the default route, the built-in Wi-Fi stays disconnected. When there has been no other default route for 30 seconds (the card was removed, its driver failed, it cannot connect), the built-in Wi-Fi connects on its own, and once the card has carried the default route again for a minute, it leaves. Only the device is disconnected, never a NetworkManager profile: after a reboot both radios connect, and the built-in Wi-Fi leaves a minute later.
 
 - The provisioner's address changes with the radio that carries the traffic; `<hostname>.local` (avahi) follows it.
-- Every switch goes to the journal: `journalctl -t cmprovision-uplink`, or Settings → Status → uplink cold spare.
+- Every switch goes to the journal: `journalctl -t cmprovision-uplink`, or Settings → Services & logs → Wi-Fi failover.
 - `SPARE=no` in `/etc/default/cmprovision-uplink` keeps the built-in Wi-Fi connected all the time.
 - It works where NetworkManager runs the Wi-Fi (Raspberry Pi OS); on WLAN Pi OS, where it does not, nothing changes.
 
 ## Wi-Fi networks
 
-Settings → Network → Wi-Fi networks lists the networks the provisioner connects to, the preferred first, and the Wi-Fi profiles it leaves to other tools (greyed). Each network is one NetworkManager profile that serves both radios: the card carries the traffic, the built-in Wi-Fi stands by as the cold spare.
+Settings → Wi-Fi lists the networks the provisioner connects to, the preferred first, and the Wi-Fi profiles it leaves to other tools (greyed). Each network is one NetworkManager profile that serves both radios: the card carries the traffic, the built-in Wi-Fi stands by as the cold spare.
 
-- **Add network** takes the name (SSID; **Find networks** lists the networks in reach), the security (WPA2-Personal, WPA2/WPA3 mixed or WPA3-Personal), the password, and whether the network is hidden. Every change asks for your account password first.
+- **Add network** takes the SSID, security mode and hidden network flag. **Find networks** lists nearby networks. Confirm changes with your web account password.
+- WPA2-Personal, WPA2/WPA3 mixed and WPA3-Personal use a network password. **OWE** uses Enhanced Open without a password. It requires protected management frames and will not join an ordinary open network.
+- **EAP-TLS** requires HTTPS. Select the trusted CA, client certificate and matching unencrypted private key as three PEM files, each up to 64 KiB. When editing a profile, leave all three blank to reuse the current files, or replace all three together. The key stays on the station in a root-only directory under `/etc/NetworkManager/certs/cmprovision`. Keep a secure copy for migration.
+- Choose **WPA3-Enterprise 192-bit · EAP-TLS** for a network configured for Suite B 192. It requires GCMP-256 and protected management frames. The profile uses the same certificate fields and cannot fall back to ordinary WPA-EAP. The access point, RADIUS deployment, certificates and Wi-Fi adapter must all support this mode.
+  The station checks the built-in backup adapter separately. If support is missing or cannot be verified, you can still save the profile for a compatible adapter. **Check now** and **Save and check** are unavailable for this profile. Keep another working backup network until you have tested connectivity.
+  - **Identity** is required. The browser suggests the client certificate's UPN, then its alternative email address, then its subject common name. Check the value against your network's EAP identity policy. You can edit it before saving.
+  - **RADIUS server name** is required. Enter the exact DNS name supplied by your administrator, choose a name from a saved profile, or use **From certificate…** with a trusted copy of the public RADIUS server certificate (PEM, up to 64 KiB). The browser reads the DNS names in the subject alternative name extension and only falls back to the common name if no DNS names exist. Choose a name if there are several. This file stays in your browser and does not replace the CA. Replacing a certificate preserves manual edits.
+  - Test the profile using **Check now** before switching your uplink. The test uses the built-in radio, which may support fewer security modes than the M.2 card.
 - The password is stored on the server and never shown again; left empty when editing, it keeps the stored one. A new password of the network in use takes effect at its next connection, so it can be entered before the router changes.
 - **Check now** tries a network on the idle built-in Wi-Fi while the card keeps working: connected, wrong password, not found, no address. A network only the card can reach (6 GHz, say) shows as not found and can be saved all the same.
 - The order (↑ ↓) decides which network the provisioner joins when it connects; it does not leave a working network for a higher one. The network in use cannot be deleted. **Changes log** shows every change (`journalctl -t cmprovision-wifi`).
@@ -334,7 +342,7 @@ Settings → Network → Wi-Fi networks lists the networks the provisioner conne
 
 ## Additional tagged VLANs
 
-On a station whose Ethernet is managed by NetworkManager, **Settings → Network → Tagged VLANs**
+On a station whose Ethernet is managed by NetworkManager, **Settings → Ethernet & VLANs → Tagged VLANs**
 shows the tagged interfaces that currently exist, including interfaces configured outside cmprovision.
 The switch port can carry these tagged networks alongside the Ethernet port's existing untagged network.
 
@@ -372,7 +380,7 @@ provisioning VLAN, cannot be disconnected or replaced here.
 
 ### Addresses, routes and the provisioning network
 
-Settings → Network also lists active Ethernet and VLAN connections. Their IP settings support DHCP or
+Settings → Ethernet & VLANs also lists active Ethernet and VLAN connections. Their IP settings support DHCP or
 static addresses, DNS, default gateways, static routes and policy routing for IPv4 and IPv6. A newly
 created VLAN can be left without an address and then configured through its network profile.
 Unsupported IP assignment methods cannot be edited here.
@@ -442,11 +450,13 @@ working Wi-Fi or other independent management path until the tagged connection h
 
 ## Switches and PoE restart
 
-When moving the station between sites, use **Settings → Network → Ethernet switches → Disable** on each switch left behind. The station keeps its address, credentials and port assignments. It stops SNMP polling and scheduled SSH inventory for that entry. **Ports** shows a muted **Disabled** row and excludes the switch from totals, offline warnings and PoE operations. The switch and its ports keep their current power state.
+Use the arrows in switch settings to move a switch one position at a time. The order is saved for the station and applies to **Ports**, HDMI and FPMS. Polling, port lookup, PoE actions and links between switches keep their original bindings.
+
+When moving the station between sites, use **Settings → Switches → Disable** on each switch left behind. The station keeps its address, credentials and port assignments. It stops SNMP polling and scheduled SSH inventory for that entry. **Ports** shows a muted **Disabled** row and excludes the switch from totals, offline warnings and PoE operations. The switch and its ports keep their current power state.
 
 Finish any pending PoE restart or restore power to a port left off before disabling a switch. Use **Enable** to resume polling with a fresh reading. If every switch is disabled, new boards use their jumpers for identification.
 
-Settings → Network → Ethernet switches lists the switches of the stand; **Add switch** takes a switch's address and SNMP read access (a community for v2c, a user for v3). With them a module gets its switch and port as its board, `sw01 Gi0/3` (the switch's sysName before the first dot, then the port's description or name), and the Ports page shows each switch's front panel port by port. A port that leads to another switch of the list is a link, never a module's port: it shows that switch's own MAC (its base MAC, the MAC of its VLAN interface, or the MAC of its address in the provisioner's ARP cache). The same switch cannot be added twice under two addresses. Two switches with the same sysName give boards that look the same: Settings and the Ports page warn about it, rename one on the switch.
+Settings → Switches lists the switches of the stand; **Add switch** takes a switch's address and SNMP read access (a community for v2c, a user for v3). With them a module gets its switch and port as its board, `sw01 Gi0/3` (the switch's sysName before the first dot, then the port's description or name), and the Ports page shows each switch's front panel port by port. A port that leads to another switch of the list is a link, never a module's port: it shows that switch's own MAC (its base MAC, the MAC of its VLAN interface, or the MAC of its address in the provisioner's ARP cache). The same switch cannot be added twice under two addresses. Two switches with the same sysName give boards that look the same: Settings and the Ports page warn about it, rename one on the switch.
 
 Verified switch models use the physical positions and printed port numbers of their front panel. On a phone, scroll the panel sideways to keep that order. Other models show **Automatic port order**. Supported panels and manufacturer references: [Switch front panels](switch-front-panels.md).
 

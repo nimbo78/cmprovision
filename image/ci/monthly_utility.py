@@ -22,7 +22,10 @@ PINS = 'utility-os/versions.env'
 MESSAGES = 'tests/fixtures/utility-os/messages.txt'
 OS64 = 'scriptexecute64'
 USB = {'usb/' + name for name in ('boot.img', 'bootfiles.bin', 'config.txt')}
-BOOT_FILES = {f'{OS64}/{name}' for name in REQUIRED | {'MANIFEST', 'bootfiles.bin'}}
+# The current build ships both CM5 carrier descriptions. Older managed
+# releases must still pass the station's CM4-only minimum inventory.
+CM5_DTBS = {'bcm2712-rpi-cm5-cm4io.dtb', 'bcm2712-rpi-cm5-cm5io.dtb'}
+BOOT_FILES = {f'{OS64}/{name}' for name in REQUIRED | CM5_DTBS | {'MANIFEST', 'bootfiles.bin'}}
 ARTIFACT_FILES = BOOT_FILES | {MESSAGES}
 BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
 BUILD_INPUTS = ('utility-os', OS64, 'resources/shell', 'tools/utility-os', 'tools/usb-diagnostics.py',

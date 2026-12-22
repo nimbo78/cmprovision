@@ -71,11 +71,20 @@ class WallboardSnapshot
                 $blocks[] = ['rows' => $block['rows'], 'label' => $block['label'] ?? ($block['uplinks'] ? 'UPLINK' : 'PORTS'),
                     'ports' => $ports];
             }
-            $switches[] = SwitchCard::fromState($state, $switch['panel'] ?? null, now()->getTimestamp()) + [
+            $switches[$id] = SwitchCard::fromState($state, $switch['panel'] ?? null, now()->getTimestamp()) + [
                 'verified_layout' => isset($switch['panel']), 'answering' => $answering,
                 'checked_at' => $state['checked_at'], 'silent_since' => $state['error']['since'] ?? null, 'blocks' => $blocks]
                 + array_intersect_key($switch['panel'] ?? [], ['layout' => true]);
         }
+
+        if (count($switches) > 1) {
+            $ranks = SwitchDisplayOrder::ranks();
+            if ($ranks) {
+                uksort($switches, static fn ($a, $b) => SwitchDisplayOrder::compare($ranks, $a, $b)
+                    ?: strnatcasecmp($switches[$a]['name'], $switches[$b]['name']) ?: $a <=> $b);
+            }
+        }
+        $switches = array_values($switches);
 
         // No map: no switch configured, or none has answered yet. The modules that are on the bench still count.
         if (!$map)

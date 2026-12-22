@@ -5,6 +5,10 @@ CONFIG_LOCALVERSION="-cmprovision"
 # flashrom writes the EEPROM through spidev on the SPI bus of overlay spi-gpio40-45
 CONFIG_SPI_BCM2835=y
 CONFIG_SPI_SPIDEV=y
+# CM5 network boot needs RP1 Ethernet and the eMMC controller before the first script.
+CONFIG_MFD_RP1=y
+CONFIG_MACB=y
+CONFIG_MMC_SDHCI_BRCMSTB=y
 # pinctrl reads the jumpers through /dev/gpiomem (it falls back to /dev/mem)
 CONFIG_RASPBERRYPI_GPIOMEM=y
 # the QEMU check of tools/utility-os/test.sh boots this very kernel: virtio-mmio and its network card

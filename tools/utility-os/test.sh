@@ -27,6 +27,7 @@ CONFIG_UNIX CONFIG_INET CONFIG_FB CONFIG_FB_BCM2708 CONFIG_FRAMEBUFFER_CONSOLE C
 CONFIG_USB_DWC2 CONFIG_USB_XHCI_HCD CONFIG_USB_XHCI_PCI CONFIG_PCIE_BRCMSTB CONFIG_USB_HID CONFIG_HID_GENERIC CONFIG_DEVTMPFS
 CONFIG_BLK_DEV_INITRD CONFIG_RD_XZ CONFIG_COMPAT CONFIG_DEBUG_FS CONFIG_BCM2835_WDT CONFIG_BCM2711_THERMAL CONFIG_VIRTIO_MMIO
 CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_LIBCOMPOSITE CONFIG_USB_CONFIGFS CONFIG_USB_CONFIGFS_ACM CONFIG_USB_F_ACM CONFIG_USB_U_SERIAL
+CONFIG_MFD_RP1 CONFIG_MACB CONFIG_MMC_SDHCI_BRCMSTB
 CONFIG_VIRTIO_NET CONFIG_ARM_PSCI_FW CONFIG_SERIAL_AMBA_PL011 CONFIG_SERIAL_AMBA_PL011_CONSOLE"
 CONFIG=$OUT/build/linux-custom/.config
 if [ -f "$CONFIG" ]; then
@@ -66,7 +67,7 @@ esac
 if grep -qx 'CONFIG_TELNETD=y' "$OUT"/build/busybox-*/.config; then fail "contents: BusyBox has telnetd"; else ok "contents: no telnetd"; fi
 
 # Verify shipped initramfs bytes as well as the staging tree: a stale image must not pass.
-for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent etc/init.d/S98diagnostics usr/bin/cmprovision-request etc/cmprovision-transport-version; do
+for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent etc/init.d/S98diagnostics etc/init.d/S99scriptexec usr/bin/cmprovision-request etc/cmprovision-transport-version; do
     case "$file" in
         usr/lib/*) source=$REPO/resources/shell/module-diagnostics.sh ;;
         *) source=$REPO/utility-os/board/cmprovision/rootfs-overlay/$file ;;
@@ -74,9 +75,9 @@ for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagn
     extracted=$(mktemp)
     if xz -dc "$TFTP/scriptexecute.img" | cpio --quiet -i --to-stdout "./$file" "$file" > "$extracted" 2>/dev/null \
         && cmp -s "$source" "$extracted"; then
-        ok "USB diagnostics: shipped $file matches its source"
+        ok "initramfs: shipped $file matches its source"
     else
-        fail "USB diagnostics: shipped $file is missing or stale"
+        fail "initramfs: shipped $file is missing or stale"
     fi
     rm -f "$extracted"
 done
@@ -101,6 +102,13 @@ before=$(git -C "$REPO" show HEAD:scriptexecute64/MANIFEST 2>/dev/null | awk '$0
 if [ "$size" -le 33554432 ]; then ok "size: kernel8.img + scriptexecute.img = $mib MiB${before:+ (committed: $before MiB)}"; else fail "size: $mib MiB, over 32 MiB"; fi
 
 # --- manifest
+for dtb in bcm2712-rpi-cm5-cm4io.dtb bcm2712-rpi-cm5-cm5io.dtb; do
+    if [ -s "$TFTP/$dtb" ] && cmp -s "$TFTP/$dtb" "$OUT/images/$dtb"; then
+        ok "CM5: network boot includes the built $dtb"
+    else
+        fail "CM5: network boot is missing $dtb or has a stale copy"
+    fi
+done
 listed=$(sed -n 's/^file=\([0-9a-f]*\) \([0-9]*\) \(.*\)$/\3 \1 \2/p' "$TFTP/MANIFEST")
 present=$(cd "$TFTP" && find . -type f ! -name MANIFEST | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do
     printf '%s %s %s\n' "$f" "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c < "$f" | tr -d ' ')"; done)

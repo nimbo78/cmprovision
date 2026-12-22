@@ -7,7 +7,7 @@ use App\Services\DataBackup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
-/* The copy of the data to keep away from this server (Settings → Status → Backup). The route asks for the password again
+/* The copy of the data to keep away from this server (Settings → Backups & transfer). The route asks for the password again
    (password.confirm): the file holds the application key and every password the server keeps. */
 class BackupDownloadController extends Controller
 {
@@ -29,7 +29,7 @@ class BackupDownloadController extends Controller
         catch (BackupFailed $e)
         {
             session()->flash('backupError', $e->getMessage());
-            return redirect()->route('settings', ['tab' => 'system'])->withFragment('backup');
+            return redirect()->route('settings', ['tab' => 'backup'])->withFragment('backup');
         }
         Log::notice('Backup of the data downloaded', ['by' => auth()->user()?->email, 'file' => $copy['name'], 'bytes' => $copy['bytes']]);
         register_shutdown_function(function () use ($backup, $copy) { $backup->forget($copy['folder']); });

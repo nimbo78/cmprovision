@@ -117,8 +117,7 @@
                     <tr wire:key="network-profile-{{ $profile['device'] }}">
                         <td>{{ $profile['device'] }}</td><td>{{ $profile['type'] === 'vlan' ? 'Tagged VLAN'.(isset($profile['vlan_id']) ? ' '.$profile['vlan_id'] : '') : 'Ethernet' }}</td>
                         <td>{{ collect($savedProfiles ?? [])->firstWhere('uuid', $profile['uuid'])['name'] ?? $profile['uuid'] }}</td>
-                        <td><button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small"
-                            wire:click="edit('{{ $profile['device'] }}', '{{ $profile['uuid'] }}')">Edit</button>
+                        <td><x-row-action icon="edit" :label="'Edit '.$profile['device']" wire:click="edit('{{ $profile['device'] }}', '{{ $profile['uuid'] }}')" />
                             @if (($stand['device'] ?? null) !== $profile['device'])
                                 <x-confirms-password wire:then="deactivate('{{ $profile['device'] }}', '{{ $profile['uuid'] }}')"><button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">Disconnect</button></x-confirms-password>
                             @endif
@@ -147,9 +146,9 @@
                         @foreach ($inactiveProfiles as $profile)
                             <tr wire:key="saved-network-{{ $profile['uuid'] }}">
                                 <td>{{ $profile['name'] }}</td><td>{{ $profile['device'] ?: 'Not bound' }}</td>
-                                <td><button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:click="edit('{{ $profile['device'] }}', '{{ $profile['uuid'] }}', true)">Edit</button>
+                                <td><x-row-action icon="edit" :label="'Edit '.$profile['name']" wire:click="edit('{{ $profile['device'] }}', '{{ $profile['uuid'] }}', true)" />
                                     <x-confirms-password wire:then="activate('{{ $profile['uuid'] }}')"><button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">Connect</button></x-confirms-password>
-                                    <x-confirms-password wire:then="deleteProfile('{{ $profile['uuid'] }}')"><button type="button" class="cmp-btn cmp-btn-danger cmp-btn-small" wire:loading.attr="disabled" x-on:click="if (!confirm('Delete this saved connection and its settings?')) $event.stopPropagation()">Delete saved profile</button></x-confirms-password></td>
+                                    <x-confirms-password wire:then="deleteProfile('{{ $profile['uuid'] }}')"><x-row-action icon="delete" :label="'Delete saved profile '.$profile['name']" wire:loading.attr="disabled" x-on:click="if (!confirm('Delete this saved connection and its settings?')) $event.stopPropagation()" /></x-confirms-password></td>
                             </tr>
                         @endforeach
                     </tbody>

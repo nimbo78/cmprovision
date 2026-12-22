@@ -15,7 +15,7 @@
             <div class="relative" x-data="{ open: false }" @keydown.escape.window="if (open) { open = false; $refs.netbox.focus() }" @click.outside="open = false">
                 <button type="button" x-ref="netbox" class="cmp-btn cmp-btn-secondary" @click="open = ! open" aria-controls="cms-netbox-files" :aria-expanded="open.toString()">Export for NetBox ▾</button>
                 <div id="cms-netbox-files" x-show="open" x-cloak class="cmp-menu" aria-label="Files for NetBox">
-                    <p class="px-2.5 py-2 text-xs text-fg-muted">{{ $netboxCount === 0 ? 'No finished module in this list.' : $netboxCount.($netboxCount === 1 ? ' finished module' : ' finished modules').' of this list. Import in this order; the site, role and device type come from Settings → Provisioning.' }}</p>
+                    <p class="px-2.5 py-2 text-xs text-fg-muted">{{ $netboxCount === 0 ? 'No finished module in this list.' : $netboxCount.($netboxCount === 1 ? ' finished module' : ' finished modules').' of this list. Import in this order; the site, role and device type come from Settings → NetBox.' }}</p>
                     <button type="button" wire:click="exportNetBox('devices')" @click="open = false">1. Devices (CSV)</button>
                     <button type="button" wire:click="exportNetBox('interfaces')" @click="open = false">2. Interfaces (CSV)</button>
                     @if ($netboxMacFile)
@@ -87,9 +87,7 @@
                         <td class="tabular-nums text-fg-muted whitespace-nowrap">{{ $c->finishedAt() ? $c->finishedAt()->local()->format('Y-m-d H:i:s') : '—' }}</td>
                         <td class="text-right whitespace-nowrap">
                             <a href="{{ route('cm', $c->mac) }}" class="text-link font-semibold mr-3">View</a>
-                            <button type="button" wire:click="delete({{ $c->id }})" wire:confirm="Delete CM {{ $c->displayName() }}?" class="text-fg-muted hover:text-neg" title="Delete" aria-label="Delete CM {{ $c->displayName() }}">
-                                <svg class="inline w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8 2h4a1 1 0 011 1v1h4v2H3V4h4V3a1 1 0 011-1zm-3 6h10l-.8 9.2A2 2 0 0112.2 19H7.8a2 2 0 01-2-1.8L5 8z"/></svg>
-                            </button>
+                            <x-row-action icon="delete" :label="'Delete CM '.$c->displayName()" wire:click="delete({{ $c->id }})" wire:confirm="Delete CM {{ $c->displayName() }}?" />
                         </td>
                     </tr>
                 @empty

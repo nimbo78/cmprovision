@@ -184,6 +184,8 @@ class SerialTcpSettingsTest extends TestCase
     public function test_listener_saved_by_path_uses_the_attached_cable_only_once(): void
     {
         $this->partialMock(SerialConsoleBroker::class)->shouldReceive('request')->with(['op' => 'ports'])->andReturn(['ok' => true, 'ports' => [[
+            'id' => 'telnet/rack-a', 'hostname' => 'console-server',
+        ], [
             'id' => 'by-id/huawei', 'aliases' => ['by-id/huawei', 'by-path/rack'], 'hostname' => 'test-switch',
         ]]]);
         $this->mock(SerialTcpControl::class)->shouldReceive('request')->once()->with(['action' => 'status'])->andReturn([
@@ -195,7 +197,7 @@ class SerialTcpSettingsTest extends TestCase
         $this->actingAs($this->account(true))->withSession(['auth.password_confirmed_at' => time()])
             ->get('/console/remote-access')->assertOk()->assertSee('<strong>test-switch</strong>', false)
             ->assertDontSee('Disconnected')->assertSee('<option value="by-path/rack">test-switch · by-path/rack</option>', false)
-            ->assertDontSee('<option value="by-id/huawei">', false)->assertSee('Connect an unassigned USB cable to add a port.');
+            ->assertDontSee('telnet/rack-a')->assertDontSee('<option value="by-id/huawei">', false)->assertSee('Connect an unassigned USB cable to add a port.');
     }
 
     public function test_existing_port_edits_and_removals_submit_only_port_mappings(): void

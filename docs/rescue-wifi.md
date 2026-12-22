@@ -13,7 +13,7 @@ An optional protected hotspot gives engineers access when saved management Wi-Fi
 
 ## Enable it before losing management access
 
-1. Open **Settings → Network → Rescue Wi-Fi access point**.
+1. Open **Settings → Wi-Fi → Rescue Wi-Fi access point**.
 2. Enable automatic rescue Wi-Fi. The default search timeout is **10 minutes**; allowed range is 1–30 minutes.
 3. Leave radio selection automatic for a built-in AP radio and a separate external client radio, or select their permanent MAC addresses under **Radio and network options**. They must use independent PHYs. A healthy client connection is never disconnected to start the AP.
 4. Leave the private `/24` subnet automatic, or choose a nonoverlapping private `/24`. Existing routes and saved static networks are checked. Channels 1, 6 and 11 are available in 2.4 GHz; the system regulatory domain is retained.

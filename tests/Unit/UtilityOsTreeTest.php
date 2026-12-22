@@ -59,7 +59,7 @@ class UtilityOsTreeTest extends TestCase
         foreach (['BR2_aarch64=y', 'BR2_cortex_a72=y', 'BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_STABLE=y',
                   'BR2_DOWNLOAD_FORCE_CHECK_HASHES=y', 'BR2_LINUX_KERNEL_CUSTOM_TARBALL=y', 'BR2_LINUX_KERNEL_DEFCONFIG="bcm2711"',
                   'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CMPROVISION_PATH)/board/cmprovision/linux.fragment"',
-                  'BR2_LINUX_KERNEL_IMAGEGZ=y', 'BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2711-rpi-cm4 broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400"',
+                  'BR2_LINUX_KERNEL_IMAGEGZ=y', 'BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2711-rpi-cm4 broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400 broadcom/bcm2712-rpi-cm5-cm5io broadcom/bcm2712-rpi-cm5-cm4io"',
                   'BR2_LINUX_KERNEL_INTREE_DTSO_NAMES="overlays/spi-gpio40-45 overlays/dwc2"',
                   'BR2_LINUX_KERNEL_LICENSE_FILES="COPYING LICENSES/preferred/GPL-2.0.cmprovision LICENSES/exceptions/Linux-syscall-note"',
                   'BR2_TARGET_GENERIC_HOSTNAME="scriptexecute"', 'BR2_TARGET_GENERIC_GETTY_PORT="tty1"', 'BR2_SYSTEM_DHCP=""',
@@ -126,7 +126,8 @@ class UtilityOsTreeTest extends TestCase
         {
             mkdir("$images/rpi-boot", 0755, true);
             mkdir("$build/linux-custom/arch/arm64/boot/dts/overlays", 0755, true);
-            foreach (['Image.gz', 'rootfs.cpio.xz', 'bcm2711-rpi-cm4.dtb', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb', 'spi-gpio40-45.dtbo',
+            foreach (['Image.gz', 'rootfs.cpio.xz', 'bcm2711-rpi-cm4.dtb', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb',
+                      'bcm2712-rpi-cm5-cm4io.dtb', 'bcm2712-rpi-cm5-cm5io.dtb', 'spi-gpio40-45.dtbo',
                       'bootfiles.bin', 'rpi-boot/start4.elf', 'rpi-boot/fixup4.dat'] as $f)
                 file_put_contents("$images/$f", "content of $f");
             // dwc2.dtbo only in the kernel's build directory: the fallback
@@ -140,7 +141,8 @@ class UtilityOsTreeTest extends TestCase
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($out64, \FilesystemIterator::SKIP_DOTS)) as $f)
                 $names[] = substr($f->getPathname(), strlen($out64) + 1);
             sort($names);
-            $this->assertSame(['MANIFEST', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb', 'bcm2711-rpi-cm4.dtb', 'bootfiles.bin', 'cmdline.txt',
+            $this->assertSame(['MANIFEST', 'bcm2711-rpi-4-b.dtb', 'bcm2711-rpi-400.dtb', 'bcm2711-rpi-cm4.dtb',
+                               'bcm2712-rpi-cm5-cm4io.dtb', 'bcm2712-rpi-cm5-cm5io.dtb', 'bootfiles.bin', 'cmdline.txt',
                                'config.txt', 'fixup4.dat', 'kernel8.img', 'overlays/dwc2.dtbo', 'overlays/spi-gpio40-45.dtbo',
                                'scriptexecute.img', 'start4.elf', 'usb/boot.img', 'usb/bootfiles.bin', 'usb/config.txt'], $names);
             $v = $this->versions();

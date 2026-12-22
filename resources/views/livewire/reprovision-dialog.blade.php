@@ -21,7 +21,7 @@
                         <a href="{{ $handoff }}" class="cmp-btn mt-4">Open current primary</a>
                         <p class="text-sm text-fg-muted mt-2">Sign in there and check access again. Only the device address hints are carried over.</p>
                     @else
-                        <p class="text-sm mt-3">Set the current primary web address in <a class="text-link underline" href="{{ route('settings',['tab'=>'network']) }}#reprovision-primary">Settings → Network</a>.</p>
+                        <p class="text-sm mt-3">Set the current primary web address in <a class="text-link underline" href="{{ route('settings',['tab'=>'ethernet']) }}#reprovision-primary">Settings → Ethernet &amp; VLANs</a>.</p>
                     @endif
                 @else
                     <p class="text-sm text-fg-muted mt-2">Next project: {{ $project?->name ?? 'none' }}<br>Image: {{ $project?->image?->filename ?? 'none' }}</p>
@@ -72,7 +72,7 @@
                                         @endif
                                         Erasing the first MiB makes the installed OS unbootable. This step leaves the bootloader unchanged.
                                     </p>
-                                    <p class="mt-2"><a href="{{ route('settings',['tab'=>'provisioning']) }}#usb-prep" class="text-link underline">USB Prep instructions</a></p>
+                                    <p class="mt-2"><a href="{{ route('settings',['tab'=>'usb-prep']) }}#usb-prep" class="text-link underline">USB Prep instructions</a></p>
                                     <label class="mt-3 flex items-start gap-2">
                                         <input type="checkbox" class="form-checkbox mt-1"
                                             x-bind:checked="$wire.bootConfirmation === '{{ $challenge }}'"

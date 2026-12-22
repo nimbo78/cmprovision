@@ -8,12 +8,12 @@
             <div wire:key="sensor-account-{{ $a['id'] }}" class="border border-line rounded-md p-3">
                 <p class="font-semibold">{{ $a['name'] }}</p>
                 <p class="text-sm text-fg-muted">Login: {{ $a['user'] }} · {{ $a['enabled'] ? 'automatic check on' : 'automatic check off' }}</p>
-                <div class="flex flex-wrap gap-2 mt-2">
-                    <button wire:click="edit('{{ $a['id'] }}')" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">Edit</button>
+                <div class="cmp-row-actions mt-2">
+                    <x-row-action icon="edit" :label="'Edit account '.$a['name']" wire:click="edit('{{ $a['id'] }}')" wire:loading.attr="disabled" />
                     <x-confirms-password wire:then="toggle('{{ $a['id'] }}')"><button class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">{{ $a['enabled'] ? 'Disable' : 'Enable' }}</button></x-confirms-password>
-                    @if (!$loop->first)<x-confirms-password wire:then="moveUp('{{ $a['id'] }}')"><button aria-label="Move {{ $a['name'] }} up" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">↑</button></x-confirms-password>@endif
-                    @if (!$loop->last)<x-confirms-password wire:then="moveDown('{{ $a['id'] }}')"><button aria-label="Move {{ $a['name'] }} down" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:loading.attr="disabled">↓</button></x-confirms-password>@endif
-                    <x-confirms-password wire:then="remove('{{ $a['id'] }}')"><button class="cmp-btn cmp-btn-danger cmp-btn-small" wire:loading.attr="disabled" x-on:click="if (!confirm('Delete this saved sensor account?')) $event.stopPropagation()">Delete</button></x-confirms-password>
+                    @if (!$loop->first)<x-confirms-password wire:then="moveUp('{{ $a['id'] }}')"><x-row-action icon="up" :label="'Move '.$a['name'].' up'" wire:loading.attr="disabled" /></x-confirms-password>@endif
+                    @if (!$loop->last)<x-confirms-password wire:then="moveDown('{{ $a['id'] }}')"><x-row-action icon="down" :label="'Move '.$a['name'].' down'" wire:loading.attr="disabled" /></x-confirms-password>@endif
+                    <x-confirms-password wire:then="remove('{{ $a['id'] }}')"><x-row-action icon="delete" :label="'Delete account '.$a['name']" wire:loading.attr="disabled" x-on:click="if (!confirm('Delete this saved sensor account?')) $event.stopPropagation()" /></x-confirms-password>
                 </div>
             </div>
         @empty

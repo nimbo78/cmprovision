@@ -38,7 +38,7 @@ and short consoles use a footer row to preserve device-card height.
 
 1. Connect the provisioner's HDMI output to the monitor and select its HDMI input. Full HD is the usual target;
    higher resolutions also work. Connect a keyboard to the provisioner if local navigation is needed.
-2. Open **Settings → System → HDMI display** in the web UI.
+2. Open **Settings → Displays → HDMI display** in the web UI.
 3. Select **Auto**, choose a screen and colors, and save. The display starts within a few seconds.
 4. Use **Alt+F1** for the normal system console and **Alt+F8** to return to the stand display. SSH remains available.
 
@@ -55,7 +55,7 @@ whether someone is watching or whether the TV has selected this input. Use Off w
 
 ### Use HDMI with a HyperPixel panel
 
-Connect the monitor to HDMI and the rectangular HyperPixel 4.0 Touch to the GPIO header. Enable **HDMI display** and **FPMS display** under **Settings → System**. The touch menu and the HDMI wallboard can show different screens at the same time. You can connect HDMI while using the touch menu. The wallboard uses a separate display pipeline for the monitor. Tests on `wlanpi-d62` paired the 800 × 480 landscape HyperPixel first with a 3440 × 1440 monitor, then with a 1920 × 1080 TV. [HyperPixel setup](fpms-display.md#hyperpixel-40-touch)
+Connect the monitor to HDMI and the rectangular HyperPixel 4.0 Touch to the GPIO header. Enable **HDMI display** and **FPMS display** under **Settings → Displays**. The touch menu and the HDMI wallboard can show different screens at the same time. You can connect HDMI while using the touch menu. The wallboard uses a separate display pipeline for the monitor. Tests on `station-a` paired the 800 × 480 landscape HyperPixel first with a 3440 × 1440 monitor, then with a 1920 × 1080 TV. [HyperPixel setup](fpms-display.md#hyperpixel-40-touch)
 
 ### Choose a GPIO panel before first boot
 
@@ -89,7 +89,7 @@ Use **Show in Auto** to choose which slide types appear. Clear **Device card** a
 
 ### Full switch map
 
-In **Settings → System → HDMI display**, set **Screen** to **Full switch map**, or press **V** on the station keyboard to cycle to it. The switch list and **S/N** identify the chassis. On the map, `[` and `]` select the previous and next switch. In **Stand console** those keys page through port banks, so you can keep a device card beside the ports.
+In **Settings → Displays → HDMI display**, set **Screen** to **Full switch map**, or press **V** on the station keyboard to cycle to it. The switch list and **S/N** identify the chassis. On the map, `[` and `]` select the previous and next switch. In **Stand console** those keys page through port banks, so you can keep a device card beside the ports.
 
 - **24 copper ports** fit in two banks of twelve. Odd ports sit above even ports, and the device table fits below the four SFP or SFP+ uplinks.
 - **48 copper ports** occupy four banks of twelve. Read ports 1–24 across the upper half, then 25–48 across the lower half. The four uplinks have their own row below the copper ports.

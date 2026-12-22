@@ -428,6 +428,24 @@ class UsbPrepTest extends TestCase
         $this->assertSame('released', file_get_contents($this->dir.'/rpiboot'));
     }
 
+    public function test_usb_prep_rechecks_the_boot_image_before_starting_an_inactive_service(): void
+    {
+        $os = app(\App\Services\UtilityOs::class);
+        $this->assertNotNull($os->forDisplay()->currentManifest());
+        $image = $this->tree.'/scriptexecute64/usb/boot.img';
+        $time = filemtime($image);
+        file_put_contents($image, str_repeat('x', filesize($image)));
+        touch($image, $time);
+        $this->expectExceptionMessage('Verify the selected Utility OS');
+        try {
+            $this->prep()->start();
+        } finally {
+            $this->assertFalse($this->prep()->active());
+            $this->assertSame([], $this->rpibootActions);
+            $this->assertFileDoesNotExist($this->dir.'/rpiboot');
+        }
+    }
+
     public function test_failed_start_clears_the_mode_and_ownership(): void
     {
         $this->rpibootFailure = 'start';

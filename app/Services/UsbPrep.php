@@ -402,7 +402,7 @@ class UsbPrep
             return 'There is no EEPROM firmware in the store: get one on the Firmware page.';
         }
         if (!in_array($firmware, array_map(fn ($f) => $f->path, Firmware::all()), true)) {
-            return "The EEPROM firmware '$firmware' is no longer in the store: choose another one in Settings → Provisioning.";
+            return "The EEPROM firmware '$firmware' is no longer in the store: choose another one in Settings → USB Prep.";
         }
 
         return null;

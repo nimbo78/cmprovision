@@ -10,7 +10,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/overlays"
 cp "$IMAGES/Image.gz" "$OUT/kernel8.img"
 cp "$IMAGES/rootfs.cpio.xz" "$OUT/scriptexecute.img"
-for dtb in bcm2711-rpi-cm4 bcm2711-rpi-4-b bcm2711-rpi-400; do
+for dtb in bcm2711-rpi-cm4 bcm2711-rpi-4-b bcm2711-rpi-400 bcm2712-rpi-cm5-cm5io bcm2712-rpi-cm5-cm4io; do
     cp "$IMAGES/$dtb.dtb" "$OUT/"
 done
 for overlay in dwc2 spi-gpio40-45; do

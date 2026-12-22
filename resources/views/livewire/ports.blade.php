@@ -14,10 +14,10 @@
     <div class="cmp-card px-4 py-3 text-fg">
         @if ($disabled->isNotEmpty())
         All switches are disabled. Resume polling under
-        <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>.
+        <a href="{{ route('settings', ['tab' => 'switches']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>.
         @else
         No switch is set up. Add one under
-        <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>
+        <a href="{{ route('settings', ['tab' => 'switches']) }}#switches" class="text-link hover:underline">Settings → Ethernet switches</a>
         to see the stand by its ports.
         @endif
     </div>
@@ -113,7 +113,7 @@
                 @if ($sw['noMacTable'] && !$collapsed)
                     <div class="bg-warn-bg border-l-4 border-warn-bar text-warn px-4 py-3 rounded mb-3" role="status">
                         The switch gave no MAC address table, so modules cannot be matched to its ports. Check the MAC table method under
-                        <a href="{{ route('settings', ['tab' => 'network']) }}#switches" class="underline">Settings → Ethernet switches</a>.
+                        <a href="{{ route('settings', ['tab' => 'switches']) }}#switches" class="underline">Settings → Ethernet switches</a>.
                     </div>
                 @endif
                 <header class="ports-switch-info">
@@ -426,7 +426,7 @@
             <li wire:key="disabled-{{ $switch->id }}">
                 <span class="font-mono text-xs">{{ \App\Support\PortLinks::tag($switch->id) }}</span>
                 <span class="min-w-0"><strong>{{ $switch->hostname() }}</strong>@if ($switch->hostname() !== $switch->host) · {{ $switch->host }}@endif</span>
-                <a class="switch-disabled" href="{{ route('settings', ['tab' => 'network']) }}#switches" aria-label="{{ $switch->hostname() }} disabled. Manage switches">Disabled</a>
+                <a class="switch-disabled" href="{{ route('settings', ['tab' => 'switches']) }}#switches" aria-label="{{ $switch->hostname() }} disabled. Manage switches">Disabled</a>
             </li>
         @endforeach
     </ul>

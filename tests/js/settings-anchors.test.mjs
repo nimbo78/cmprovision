@@ -8,11 +8,11 @@ const SettingsAnchors = require('../../public/js/settings-anchors.js');
 
 test('an old link to a section opens the tab that holds it', () => {
     assert.equal(SettingsAnchors.redirect('/settings', '', '#wifi'), '/settings?tab=network#wifi');
-    assert.equal(SettingsAnchors.redirect('/settings', '', '#reprovision-key'), '/settings?tab=provisioning#reprovision-key');
-    assert.equal(SettingsAnchors.redirect('/settings', '', '#reprovision-accounts'), '/settings?tab=provisioning#reprovision-accounts');
+    assert.equal(SettingsAnchors.redirect('/settings', '', '#reprovision-key'), '/settings?tab=reprovision#reprovision-key');
+    assert.equal(SettingsAnchors.redirect('/settings', '', '#reprovision-accounts'), '/settings?tab=reprovision#reprovision-accounts');
     assert.equal(SettingsAnchors.redirect('/settings', '', '#utility-os'), '/settings?tab=provisioning#utility-os');
-    assert.equal(SettingsAnchors.redirect('/settings', '', '#usb-prep'), '/settings?tab=provisioning#usb-prep');
-    assert.equal(SettingsAnchors.redirect('/settings', '', '#hdmi-display'), '/settings?tab=system#hdmi-display');
+    assert.equal(SettingsAnchors.redirect('/settings', '', '#usb-prep'), '/settings?tab=usb-prep#usb-prep');
+    assert.equal(SettingsAnchors.redirect('/settings', '', '#hdmi-display'), '/settings?tab=displays#hdmi-display');
 });
 
 test('a section on the open tab stays where it is', () => {
@@ -22,16 +22,24 @@ test('a section on the open tab stays where it is', () => {
 });
 
 test('a section of another tab than the open one sends to its own', () => {
-    assert.equal(SettingsAnchors.redirect('/settings', '?tab=status', '#switches'), '/settings?tab=network#switches');
-    assert.equal(SettingsAnchors.redirect('/settings', '?tab=network', '#hdmi-display'), '/settings?tab=system#hdmi-display');
+    assert.equal(SettingsAnchors.redirect('/settings', '?tab=status', '#switches'), '/settings?tab=switches#switches');
+    assert.equal(SettingsAnchors.redirect('/settings', '?tab=network', '#hdmi-display'), '/settings?tab=displays#hdmi-display');
 });
 
-test('existing station-specific section links reach System from their previous tabs', () => {
-    for (const id of ['backup', 'station-power', 'hdmi-display', 'fpms-display', 'time']) {
-        for (const tab of ['status', 'provisioning']) {
-            assert.equal(SettingsAnchors.redirect('/settings', '?tab='+tab, '#'+id), '/settings?tab=system#'+id);
+test('old settings links keep the right section after regrouping', () => {
+    const sections = {
+        storage: ['storage', 'station-power'], backup: ['backup'], time: ['time'],
+        displays: ['hdmi-display', 'fpms-display'], ethernet: ['network-profiles', 'reprovision-primary', 'network-role-form', 'vlan'],
+        switches: ['switches'], dhcp: ['dhcp'], netbox: ['netbox'], reprovision: ['reprovision', 'reprovision-accounts', 'reprovision-key'],
+        'usb-prep': ['usb-prep']
+    };
+    for (const [target, ids] of Object.entries(sections)) {
+        for (const id of ids) {
+            for (const tab of ['system', 'network', 'provisioning']) {
+                assert.equal(SettingsAnchors.redirect('/settings', '?tab='+tab, '#'+id), '/settings?tab='+target+'#'+id);
+            }
+            assert.equal(SettingsAnchors.redirect('/settings', '?tab='+target, '#'+id), null);
         }
-        assert.equal(SettingsAnchors.redirect('/settings', '?tab=system', '#'+id), null);
     }
 });
 
@@ -50,14 +58,14 @@ test('every section id of the tab views is in the table', async () => {
     const { readFileSync, readdirSync } = await import('node:fs');
     const dir = new URL('../../resources/views/livewire/', import.meta.url);
     const ids = new Set();
-    const files = ['wifi-settings', 'switch-settings', 'notification-settings', 'utility-os-settings', 'usb-prep-settings', 'wallboard-settings', 'station-time-settings', 'station-access-settings']
+    const files = ['wifi-settings', 'switch-settings', 'notification-settings', 'utility-os-settings', 'usb-prep-settings', 'wallboard-settings', 'station-time-settings', 'station-access-settings', 'station-power', 'station-storage',
+        'fpms-settings', 'rescue-wifi-settings', 'network-settings', 'vlan-status', 'netbox-settings']
         .map((f) => `${f}.blade.php`)
-        .concat(['settings/status.blade.php', 'settings/system.blade.php', 'settings/network.blade.php', 'settings/provisioning.blade.php']);
+        .concat(readdirSync(new URL('settings/', dir)).filter(f => f.endsWith('.blade.php')).map(f => 'settings/'+f));
     for (const f of files) {
         const text = readFileSync(new URL(f, dir), 'utf8');
         for (const m of text.matchAll(/<x-settings-card[^>]*?\sid="([a-z-]+)"|<div[^>]*\sid="(reprovision[a-z-]*)"/g)) ids.add(m[1] || m[2]);
     }
-    assert.ok(ids.size >= 7, [...ids].join(','));
+    assert.ok(ids.size >= 18, [...ids].join(','));
     for (const id of ids) assert.ok(id in SettingsAnchors.TAB_OF, `#${id} is missing from TAB_OF`);
-    void readdirSync;
 });

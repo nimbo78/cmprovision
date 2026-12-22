@@ -224,10 +224,98 @@ class WifiSettingsTest extends TestCase
             ->call('add')
             ->call('findNetworks')
             ->assertSee('Service PSK')
-            ->assertSee('Enterprise (802.1X): not supported')
+            ->assertSee('Use EAP-TLS')
             ->call('pick', 0)
             ->assertSet('ssid', 'Service PSK')
             ->assertSet('security', 'mixed');
+    }
+
+    public function test_owe_is_saved_without_a_personal_password(): void
+    {
+        $this->confirmed();
+        Livewire::test(WifiSettings::class)->call('add')->set('ssid', 'guest-lab')->set('security', 'owe')
+            ->assertDontSeeHtml('id="wifi-password"')->call('save', self::SECRET)
+            ->assertHasNoErrors()->assertSet('form', false);
+        $this->assertSame('', $this->wifi->calls[0][1]['password']);
+        $this->assertSame('owe', $this->wifi->calls[0][1]['security']);
+    }
+
+    public function test_switching_tls_profiles_replaces_the_file_editor_and_keeps_each_adapter_warning(): void
+    {
+        $this->confirmed();
+        \Illuminate\Support\Facades\URL::forceScheme('https');
+        $this->wifi->networks[0]['security'] = 'eap-tls-192';
+        $this->wifi->networks[1]['security'] = 'eap-tls';
+        Livewire::test(WifiSettings::class)
+            ->call('edit', self::M2)->assertSeeHtml('wire:key="wifi-editor-'.self::M2.'"')
+            ->call('edit', self::PHONE)->assertDontSeeHtml('wire:key="wifi-editor-'.self::M2.'"')
+            ->assertSeeHtml('wire:key="wifi-editor-'.self::PHONE.'"')
+            ->assertSeeHtml('disabled title="Check now:')->assertSee('Save and check')
+            ->set('security', 'owe')->assertSeeHtml('disabled title="Check now:')->assertSee('Save and check');
+    }
+
+    public function test_suite_b_keeps_tls_validation_and_warns_without_enabling_the_spare_check(): void
+    {
+        $this->confirmed();
+        \Illuminate\Support\Facades\URL::forceScheme('https');
+        $panel = Livewire::test(WifiSettings::class)->call('add')->set('ssid', 'lab')
+            ->set('security', 'eap-tls-192')->assertSee('GCMP-256')->assertSee('Check now')
+            ->assertDontSee('Save and check')->assertSee('RADIUS server name')->assertDontSeeHtml('id="wifi-password"')
+            ->call('save')->assertHasErrors(['identity','server'])
+            ->set('identity', 'station')->set('server','radius.example.test')->call('save')->assertHasErrors(['pem']);
+        $files = ['ca' => "-----BEGIN CERTIFICATE-----\n", 'client' => "-----BEGIN CERTIFICATE-----\n",
+            'key' => "-----BEGIN PRIVATE KEY-----\n".self::SECRET];
+        $panel->call('save', '', $files)->assertSet('form', false);
+        $this->assertSame('eap-tls-192', $this->wifi->calls[0][1]['security']);
+        $this->assertSame($files, $this->wifi->calls[0][1]['pem']);
+        $this->assertPasswordNeverSent($panel, self::SECRET);
+    }
+
+    public function test_tls_credentials_are_not_accepted_over_http(): void
+    {
+        $this->confirmed();
+        \Illuminate\Support\Facades\URL::forceScheme('http');
+        Livewire::test(WifiSettings::class)->call('add')->set('ssid', 'lab')->set('security', 'eap-tls')
+            ->assertDontSeeHtml('type="file"')->call('save', '', ['key' => self::SECRET])->assertForbidden();
+        Livewire::test(WifiSettings::class)->call('add')->set('ssid', 'lab')->set('security', 'eap-tls-192')
+            ->assertDontSeeHtml('type="file"')->call('save')->assertForbidden();
+        $this->assertSame([], $this->wifi->calls);
+    }
+
+    public function test_tls_offers_saved_radius_names_without_selecting_one_for_another_network(): void
+    {
+        \Illuminate\Support\Facades\URL::forceScheme('https');
+        foreach ($this->wifi->networks as &$network) {
+            $network['security'] = 'eap-tls';
+            $network['server'] = 'radius.example.test';
+        }
+        unset($network);
+
+        $panel = Livewire::test(WifiSettings::class)->call('add')->set('security', 'eap-tls')
+            ->assertSet('server', '')->assertSeeHtml('list="wifi-radius-names"');
+        $this->assertSame(1, substr_count($panel->html(), '<option value="radius.example.test">'));
+    }
+
+    public function test_tls_requires_server_identity_and_complete_files_and_never_echoes_the_key(): void
+    {
+        $this->confirmed();
+        \Illuminate\Support\Facades\URL::forceScheme('https');
+        $files = ['ca' => "-----BEGIN CERTIFICATE-----\n", 'client' => "-----BEGIN CERTIFICATE-----\n",
+            'key' => "-----BEGIN PRIVATE KEY-----\n".self::SECRET];
+        $panel = Livewire::test(WifiSettings::class)->call('add')->set('ssid', 'lab')->set('security', 'eap-tls')
+            ->assertSee('RADIUS server name')->assertDontSeeHtml('id="wifi-password"')
+            ->assertSee('From certificate')->assertSeeHtml('id="wifi-identity"')->assertSeeHtml('id="wifi-server"')
+            ->call('save', '', $files)->assertHasErrors(['identity' => 'required', 'server' => 'required'])
+            ->set('identity', 'device@example.test')->set('server', '*.example.test')
+            ->call('save', '', $files)->assertHasErrors(['server'])
+            ->set('server', 'radius.example.test')->call('save', '', ['key' => $files['key']])->assertHasErrors(['pem']);
+        $this->assertPasswordNeverSent($panel, self::SECRET);
+        $this->assertSame([], $this->wifi->calls);
+        $panel->set('identity', 'manual@example.test')->call('save', '', $files)->assertSet('form', false);
+        $this->assertSame($files, $this->wifi->calls[0][1]['pem']);
+        $this->assertSame('manual@example.test', $this->wifi->calls[0][1]['identity']);
+        $this->assertSame('radius.example.test', $this->wifi->calls[0][1]['server']);
+        $this->assertPasswordNeverSent($panel, self::SECRET);
     }
 
     public function test_where_networkmanager_does_not_run_the_wifi_the_section_says_so()

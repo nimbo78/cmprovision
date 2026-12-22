@@ -1,0 +1,12 @@
+[Unit]
+Description=Local access to console line %i
+ConditionPathExists=/etc/cmprovision/console-lines/%i.json
+
+[Socket]
+ListenStream=/run/cmprovision-reverse-%i.sock
+SocketMode=0600
+Backlog=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

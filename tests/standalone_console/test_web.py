@@ -38,6 +38,8 @@ class FirstAccessTest(unittest.TestCase):
     def broker(self, data):
         self.messages.append(data)
         if data["op"] == "ports":
+            if getattr(self, 'only_telnet', False):
+                return {"ok": True, "ports": [{"id": "telnet/rack-a", "hostname": "console-server"}]}
             return {"ok": True, "ports": [{"id": "by-id/huawei", "generation": "1", "wake_scope": "fake",
                                            "aliases": ["by-id/huawei", "by-path/rack"],
                                            "hostname": "test-switch", "device_serial": "4E23TEST8387",
@@ -128,6 +130,14 @@ class FirstAccessTest(unittest.TestCase):
         self.assertEqual(("by-id/offline", ["ssh-ed25519 test-key"], True, 17),
                          (ssh["adapter"], ssh["ssh_keys"], ssh["keep_password"], ssh["idle_timeout_minutes"]))
         self.assertEqual(7712, raw["port"])
+
+    def test_reverse_telnet_line_is_not_an_outgoing_usb_listener_candidate(self):
+        self.register()
+        self.only_telnet = True
+        self.status["config"] = {**self.address, "clients": ["192.0.2.10"], "ports": []}
+        body = self.get("/console/remote-access").get_data(as_text=True)
+        self.assertNotIn("telnet/rack-a", body)
+        self.assertIn("Connect an unassigned USB cable to add a port.", body)
 
     def test_listener_saved_by_path_uses_the_attached_cable_only_once(self):
         self.register()

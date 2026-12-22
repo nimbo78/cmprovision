@@ -2,12 +2,13 @@
 # The provisioner's Wi-Fi networks from the web UI (cmprovision 2.5.3, docs/operations.md#wi-fi-networks).
 # www-data runs it through sudo (debian/010_cmprovision: the command and no arguments); the rest comes on stdin as
 # key=value lines and is checked here, whatever the web app checked before.
-#   wifi-networks save     uuid (none: a new network) ssid security hidden password by   ->  uuid=<uuid>
+#   wifi-networks save     uuid (none: a new network) ssid security hidden password by [identity server ca client key] -> uuid
 #   wifi-networks delete   uuid by
 #   wifi-networks order    uuid (a line per network, the preferred first) by
 #   wifi-networks check    uuid by   ->  result= address= detail=
 #   wifi-networks scan               ->  nmcli's SSID:SIGNAL:SECURITY:FREQ lines
-# A managed profile is a Wi-Fi profile in infrastructure mode with WPA2/WPA3-Personal whose keyfile lies in $KEYFILES;
+#   wifi-networks suite-b            ->  spare=supported|unsupported|unknown|absent
+# A managed profile is a Wi-Fi profile in infrastructure mode with Personal, OWE or a station EAP-TLS set in $KEYFILES;
 # a network is every managed profile with one SSID. A password never becomes an argument of a process, a journal line
 # or output: it goes straight into the root-only keyfile.
 # Exit codes: 0 done, 1 refused or failed (error=<the reason for the operator>), 2 a wrong call.
@@ -19,6 +20,7 @@ KEYFILES=${WIFI_NETWORKS_KEYFILES:-/etc/NetworkManager/system-connections}
 RUNTIME=${WIFI_NETWORKS_RUNTIME:-/run/NetworkManager/system-connections}
 RUN=${WIFI_NETWORKS_RUN:-/run/cmprovision}
 SYS=${WIFI_NETWORKS_SYS:-/sys/class/net}
+CERTS=${WIFI_NETWORKS_CERTS:-/etc/NetworkManager/certs/cmprovision}
 SPARE=${WIFI_NETWORKS_SPARE:-/usr/lib/cmprovision/uplink-spare}
 # seconds to wait for a lock
 WAIT=${WIFI_NETWORKS_WAIT:-10}
@@ -36,6 +38,8 @@ by=unknown
 order=
 copy=
 TMP=
+pending_bundle=
+previous_bundle=
 
 # the journal line; -- ends the options of logger (root runs it): a user name may start with a dash
 log() {
@@ -50,7 +54,7 @@ fail() {
 }
 
 usage() {
-    echo "usage: wifi-networks save|delete|order|check|scan, the input on stdin" >&2
+    echo "usage: wifi-networks save|delete|order|check|scan|suite-b, the input on stdin" >&2
     exit 2
 }
 
@@ -60,6 +64,7 @@ cleanup() {
         nmcli connection delete "$copy" >/dev/null 2>&1
         rm -f "$RUNTIME/$CHECK_ID-$copy.nmconnection"
     fi
+    [ -z "$pending_bundle" ] || remove_bundle "$pending_bundle"
     [ -z "$TMP" ] || rm -rf "$TMP"
 }
 
@@ -112,9 +117,81 @@ valid_password() {   # password security
     ! printf %s "$1" | LC_ALL=C grep -q '[^ -~]'
 }
 
-key_mgmt() { case "$1" in wpa3) echo sae ;; *) echo wpa-psk ;; esac; }
-pmf() { case "$1" in wpa2) echo 1 ;; mixed) echo 2 ;; *) echo 3 ;; esac; }
-label() { case "$1" in wpa2) echo WPA2 ;; mixed) echo WPA2/WPA3 ;; *) echo WPA3 ;; esac; }
+key_mgmt() { case "$1" in wpa3) echo sae ;; owe) echo owe ;; eap-tls) echo wpa-eap ;; eap-tls-192) echo wpa-eap-suite-b-192 ;; *) echo wpa-psk ;; esac; }
+pmf() { case "$1" in wpa2) echo 1 ;; mixed|eap-tls) echo 2 ;; *) echo 3 ;; esac; }
+label() { case "$1" in wpa2) echo WPA2 ;; mixed) echo WPA2/WPA3 ;; owe) echo OWE ;; eap-tls) echo EAP-TLS ;; eap-tls-192) echo WPA3-Enterprise-192 ;; *) echo WPA3 ;; esac; }
+
+# Each upload gets a private, versioned directory. No file names or paths from the browser.
+valid_bundle() {
+    case "$1" in "$2"-*) printf '%s\n' "${1#"$2"-}" | LC_ALL=C grep -Eq '^[a-zA-Z0-9]{12}$' ;; *) return 1 ;; esac
+}
+
+profile_bundle() {
+    ca=$(prop "$1" 802-1x.ca-cert)
+    case "$ca" in
+        "$CERTS"/*/ca.pem)
+            name=${ca#"$CERTS"/}
+            valid_bundle "${name%/ca.pem}" "$1" && printf '%s\n' "${ca%/ca.pem}" ;;
+    esac
+}
+
+remove_bundle() {
+    [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ ! -L "$CERTS" ] || return 0
+    rm -f -- "$1/client.key" "$1/ca.pem" "$1/client.pem"
+    rmdir -- "$1" 2>/dev/null || true
+}
+
+decode_pem() {
+    [ -n "$1" ] && [ "${#1}" -le 87384 ] &&
+        printf '%s' "$1" | base64 -d > "$2" 2>/dev/null || fail "upload all three PEM files (64 KiB each)"
+}
+
+check_bundle() {
+    is_uuid "$1" || fail "invalid network identifier"
+    [ "${#in_identity}" -le 128 ] && printf '%s\n' "$in_identity" | LC_ALL=C grep -Eq '^[a-zA-Z0-9_][a-zA-Z0-9@._+-]*$' \
+        || fail "enter the EAP-TLS identity"
+    [ "${#in_server}" -le 253 ] && printf '%s\n' "$in_server" | LC_ALL=C grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$' \
+        || fail "enter one full RADIUS server DNS name"
+    owner=$(id -u)
+    [ -d "$CERTS" ] || mkdir -m 700 -p "$CERTS" || fail "certificate storage unavailable"
+    [ ! -L "$CERTS" ] && [ "$(stat -c '%u:%a' "$CERTS")" = "$owner:700" ] || fail "unsafe certificate storage permissions"
+    if [ -n "$in_ca$in_client$in_key" ]; then
+        pending_bundle=$(mktemp -d "$CERTS/$1-XXXXXXXXXXXX") || fail "cannot store station certificates"
+        bundle=$pending_bundle
+        decode_pem "$in_ca" "$bundle/ca.pem"
+        decode_pem "$in_client" "$bundle/client.pem"
+        decode_pem "$in_key" "$bundle/client.key"
+    else
+        bundle=$previous_bundle
+        [ -n "$bundle" ] || fail "upload the CA, client certificate and private key"
+    fi
+        [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ "$(stat -c '%u:%a' "$bundle")" = "$owner:700" ] \
+        || fail "certificate set unavailable or unsafe permissions"
+    for file in ca.pem client.pem client.key; do
+        [ -f "$bundle/$file" ] && [ ! -L "$bundle/$file" ] &&
+            [ "$(stat -c '%u:%a' "$bundle/$file")" = "$owner:600" ] || fail "certificate files missing or unsafe permissions"
+    done
+    grep -Eq '^-----BEGIN (RSA |EC )?PRIVATE KEY-----' "$bundle/client.key" &&
+        openssl x509 -in "$bundle/ca.pem" -noout -checkend 0 >/dev/null 2>&1 &&
+        openssl x509 -in "$bundle/client.pem" -noout -checkend 0 >/dev/null 2>&1 &&
+        openssl x509 -in "$bundle/client.pem" -pubkey -noout > "$TMP/client.pub" 2>/dev/null &&
+        openssl pkey -in "$bundle/client.key" -passin pass: -pubout > "$TMP/key.pub" 2>/dev/null &&
+        cmp -s "$TMP/key.pub" "$TMP/client.pub" || fail "check certificate expiry, format and matching client key"
+}
+
+configure_wifi() {
+    set -- "$@" wifi-sec.key-mgmt "$(key_mgmt "$in_security")" wifi-sec.pmf "$(pmf "$in_security")"
+    case "$in_security" in
+        # NetworkManager selects GCMP-256 (pairwise and group) for the Suite B 192 AKM.
+        eap-tls|eap-tls-192)
+            set -- "$@" 802-1x.eap tls 802-1x.identity "$in_identity" 802-1x.domain-match "$in_server" \
+                802-1x.ca-cert "$bundle/ca.pem" 802-1x.client-cert "$bundle/client.pem" \
+                802-1x.private-key "$bundle/client.key" 802-1x.private-key-password-flags 4 ;;
+        owe) ;;
+        *) set -- "$@" wifi-sec.psk-flags 0 ;;
+    esac
+    nmcli connection "$@"
+}
 
 # "WPA2/WPA3, hidden" for the journal
 described() {   # security hidden
@@ -143,7 +220,13 @@ managed() {
         file=$(printf '%s\n' "${rest#*:}" | unescape)
         case "$file" in "$KEYFILES"/*) ;; *) continue ;; esac
         case "$(prop "$uuid" 802-11-wireless.mode)" in ''|infrastructure) ;; *) continue ;; esac
-        case "$(prop "$uuid" 802-11-wireless-security.key-mgmt)" in wpa-psk|sae) ;; *) continue ;; esac
+        case "$(prop "$uuid" 802-11-wireless-security.key-mgmt)" in
+            wpa-psk|sae|owe) ;;
+            wpa-eap|wpa-eap-suite-b-192)
+                [ "$(prop "$uuid" 802-1x.eap)" = tls ] || continue
+                [ -n "$(profile_bundle "$uuid")" ] || continue ;;
+            *) continue ;;
+        esac
         ssid=$(prop "$uuid" 802-11-wireless.ssid)
         valid_ssid "$ssid" && printf '%s\t%s\n' "$uuid" "$ssid"
     done | awk -F '\t' '!seen[$1]++'
@@ -198,6 +281,15 @@ network_of() {   # uuid
     ssid=$(U=$1 awk -F '\t' '$1 == ENVIRON["U"] { print $2; exit }' "$TMP/managed")
     [ -n "$ssid" ] || return 1
     S=$ssid awk -F '\t' '$2 == ENVIRON["S"] { print $1 }' "$TMP/managed" | sort > "$TMP/network"
+    # Never consolidate or delete a certificate/OWE network together with another profile.
+    if [ "$(wc -l < "$TMP/network")" -gt 1 ]; then
+        while IFS= read -r u; do
+            case "$(prop "$u" 802-11-wireless-security.key-mgmt)" in
+                wpa-psk|sae) ;;
+                *) fail "multiple security profiles for this SSID: resolve them in NetworkManager" ;;
+            esac
+        done < "$TMP/network"
+    fi
 }
 
 # the device of the IPv4 default route with the lowest metric
@@ -237,19 +329,29 @@ save_existing() {
     old=$ssid
     [ "$in_ssid" = "$old" ] || ! listed "$in_ssid" || fail "'$in_ssid' is already in the list: edit it"
     keep=$(kept)
-    if [ -z "$password" ]; then
+    case "$(prop "$keep" 802-11-wireless-security.key-mgmt):$in_security" in
+        owe:owe|wpa-psk:wpa[23]|sae:wpa[23]|wpa-psk:mixed|sae:mixed) ;;
+        wpa-eap:eap-tls|wpa-eap:eap-tls-192|wpa-eap-suite-b-192:eap-tls|wpa-eap-suite-b-192:eap-tls-192) ;;
+        *) fail "changing between Personal, OWE and EAP-TLS requires a new profile" ;;
+    esac
+    if [ -z "$password" ] && [ "$personal" = yes ]; then
         stored=$(prop "$keep" 802-11-wireless-security.psk -s)
         [ -n "$stored" ] || fail "enter the password: '$old' has none stored"
         if [ "$in_security" = wpa3 ] && [ ${#stored} -eq 64 ]; then
             case "$stored" in *[!0-9a-fA-F]*) ;; *) fail "enter a password: WPA3 does not take a 64-digit key" ;; esac
         fi
     fi
-    nmcli connection modify "$keep" connection.id "$in_ssid" 802-11-wireless.ssid "$in_ssid" \
+    if [ "$tls" = yes ]; then
+        previous_bundle=$(profile_bundle "$keep")
+        check_bundle "$keep"
+    fi
+    configure_wifi modify "$keep" connection.id "$in_ssid" 802-11-wireless.ssid "$in_ssid" \
         802-11-wireless.mode infrastructure 802-11-wireless.hidden "$hidden" \
         802-11-wireless.mac-address "" connection.interface-name "" \
-        wifi-sec.key-mgmt "$(key_mgmt "$in_security")" wifi-sec.pmf "$(pmf "$in_security")" wifi-sec.psk-flags 0 \
         connection.multi-connect multiple ipv4.route-metric -1 ipv6.route-metric -1 >/dev/null 2>"$TMP/err" \
         || fail "NetworkManager did not change '$old': $(head -n 1 "$TMP/err")"
+    pending_bundle=
+    if [ -n "$previous_bundle" ] && [ "$bundle" != "$previous_bundle" ]; then remove_bundle "$previous_bundle"; fi
     if [ -n "$password" ] && ! set_password "$keep" "$password"; then
         fail "'$in_ssid' is saved, its new password is not: try again"
     fi
@@ -273,7 +375,9 @@ cmd_delete() {
         done < "$TMP/network"
     fi
     while IFS= read -r u; do
+        files=$(profile_bundle "$u")
         nmcli connection delete "$u" >/dev/null 2>&1 || fail "NetworkManager did not delete '$ssid'"
+        remove_bundle "$files"
     done < "$TMP/network"
     log "$by deleted '$ssid'"
 }
@@ -309,20 +413,21 @@ cmd_order() {
 save_new() {
     managed > "$TMP/managed"
     ! listed "$in_ssid" || fail "'$in_ssid' is already in the list: edit it"
-    [ -n "$password" ] || fail "enter the password of the new network"
+    [ "$personal" = no ] || [ -n "$password" ] || fail "enter the password of the new network"
     uuid=$(cat /proc/sys/kernel/random/uuid)
     lowest=$(cut -f 1 "$TMP/managed" | while IFS= read -r u; do prop "$u" connection.autoconnect-priority; done | sort -n | head -n 1)
     priority=$((${lowest:-101} - 1))
     [ "$priority" -ge -999 ] || priority=-999
     # not on its own until its password is in: tried without one on an idle radio, a profile fails for want of secrets
     # and NetworkManager blocks it from connecting on its own
-    nmcli connection add type wifi connection.uuid "$uuid" con-name "$in_ssid" ssid "$in_ssid" \
+    if [ "$tls" = yes ]; then check_bundle "$uuid"; fi
+    configure_wifi add type wifi connection.uuid "$uuid" con-name "$in_ssid" ssid "$in_ssid" \
         802-11-wireless.mode infrastructure 802-11-wireless.hidden "$hidden" \
-        wifi-sec.key-mgmt "$(key_mgmt "$in_security")" wifi-sec.pmf "$(pmf "$in_security")" wifi-sec.psk-flags 0 \
         connection.autoconnect no connection.multi-connect multiple connection.autoconnect-priority "$priority" \
         ipv4.route-metric -1 ipv6.route-metric -1 >/dev/null 2>"$TMP/err" \
         || fail "NetworkManager did not add the network: $(head -n 1 "$TMP/err")"
-    if ! set_password "$uuid" "$password"; then
+    pending_bundle=
+    if [ "$personal" = yes ] && ! set_password "$uuid" "$password"; then
         nmcli connection delete "$uuid" >/dev/null 2>&1
         fail "the password could not be stored: nothing was added"
     fi
@@ -332,12 +437,22 @@ save_new() {
 }
 
 cmd_save() {
-    read_input uuid ssid security hidden password by
+    read_input uuid ssid security hidden password by identity server ca client key
     valid_ssid "${in_ssid:-}" || fail "the network name (SSID) must be 1 to 32 bytes of text without control characters"
-    case "${in_security:-}" in wpa2|mixed|wpa3) ;; *) fail "security must be wpa2, mixed or wpa3" ;; esac
+    tls=no
+    case "${in_security:-}" in
+        wpa2|mixed|wpa3) personal=yes ;;
+        owe) personal=no ;;
+        eap-tls|eap-tls-192) personal=no; tls=yes ;;
+        *) fail "security must be wpa2, mixed, wpa3, owe, eap-tls or eap-tls-192" ;;
+    esac
     hidden=${in_hidden:-no}
     case "$hidden" in yes|no) ;; *) fail "hidden must be yes or no" ;; esac
     password=${in_password:-}
+    [ "$personal" = yes ] || [ -z "$password" ] || fail "this security mode does not take a Wi-Fi password"
+    if [ "$tls" != yes ] && [ -n "$in_identity$in_server$in_ca$in_client$in_key" ]; then
+        fail "unexpected EAP-TLS settings"
+    fi
     if [ -n "$password" ] && ! valid_password "$password" "$in_security"; then
         [ "$in_security" != wpa3 ] || fail "the password must be 8 to 63 printable ASCII characters"
         fail "the password must be 8 to 63 printable ASCII characters or 64 hexadecimal digits"
@@ -352,6 +467,20 @@ builtin_wifi() {
         [ "$(basename "$(readlink -f "$SYS/$name/device/subsystem")")" = sdio ] && return 0
     done
     return 1
+}
+
+# Ask the supplicant for this radio's driver capabilities. An unavailable control
+# socket is different from an adapter that reports a weaker cipher set.
+suite_b() {
+    for pair in key_mgmt:WPA-EAP-SUITE-B-192 pairwise:GCMP-256 group:GCMP-256 group_mgmt:BIP-GMAC-256; do
+        caps=$(timeout 1 wpa_cli -i "$1" get_capability "${pair%:*}" strict 2>/dev/null) || { echo unknown; return; }
+        case " $caps " in
+            "  "|" FAIL"*|" UNKNOWN "*) echo unknown; return ;;
+            *" ${pair#*:} "*) ;;
+            *) echo unsupported; return ;;
+        esac
+    done
+    echo supported
 }
 
 # the cold spare (tools/uplink-spare): the built-in Wi-Fi is idle while another device carries the default route;
@@ -428,6 +557,13 @@ cmd_check() {
         busy "the built-in Wi-Fi provides rescue access: finish the AP session before checking a network"
     fi
     spare_ready || busy "$reason"
+    if [ "$(prop "$keep" 802-11-wireless-security.key-mgmt)" = wpa-eap-suite-b-192 ]; then
+        case "$(suite_b "$spare")" in
+            supported) ;;
+            unsupported) busy "the built-in adapter does not support WPA3-Enterprise 192-bit (GCMP-256)" ;;
+            *) busy "could not verify WPA3-Enterprise 192-bit on the built-in adapter" ;;
+        esac
+    fi
     drop_checks
     copy_for_check "$keep" || fail "'$ssid' could not be copied for the check"
     address=
@@ -465,11 +601,14 @@ cmd_scan() {
 }
 
 # the command
+[ $# -eq 1 ] || usage
 case "$command" in
+    suite-b)
+        if builtin_wifi; then echo "spare=$(suite_b "$name")"; else echo spare=absent; fi
+        exit 0 ;;
     save|delete|order|check|scan) ;;
     *) usage ;;
 esac
-[ $# -eq 1 ] || usage
 nmcli -t -f RUNNING general 2>/dev/null | grep -qx running || fail "NetworkManager does not answer"
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM

@@ -14,7 +14,7 @@ class UtilityOsSettings extends Component
 
     public function render()
     {
-        $os = app(UtilityOs::class);
+        $os = app(UtilityOs::class)->forDisplay();
         return view('livewire.utility-os-settings', [
             'systems' => $os->systems(),
             'current' => $os->current(),

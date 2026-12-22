@@ -269,11 +269,17 @@ def parent_fd(root, name, create=True):
     descriptors = []
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW); descriptors.append(fd)
-        for part in name.split('/')[:-1]:
+        managed_tls = name.startswith('etc/NetworkManager/certs/cmprovision/')
+        for depth, part in enumerate(name.split('/')[:-1]):
+            private = managed_tls and depth >= 3
             if create:
-                try: os.mkdir(part, 0o755, dir_fd=fd)
+                try: os.mkdir(part, 0o700 if private else 0o755, dir_fd=fd)
                 except FileExistsError: pass
             fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd); descriptors.append(fd)
+            if create and private:
+                if os.fstat(fd).st_uid != os.geteuid():
+                    raise UpdateError('Unsafe owner of a managed Wi-Fi credential directory.')
+                os.fchmod(fd, 0o700)
         yield fd, name.split('/')[-1]
     except FileNotFoundError: raise
     except OSError as error: raise UpdateError('A restore destination is linked, missing or unsafe.') from error

@@ -559,6 +559,24 @@ class PortsPageTest extends TestCase
         return $second;
     }
 
+    public function test_changing_display_order_keeps_switch_identity_and_rejects_stale_moves(): void
+    {
+        $this->actingAs(\App\Models\User::factory()->create());
+        $this->switchWithModule();
+        $this->secondFakeSwitch();
+        Livewire::test(Ports::class)->assertSeeInOrder(['<h3>sw01</h3>', '<h3>sw02</h3>'], false);
+        [$first, $second] = EthernetSwitch::orderBy('id')->pluck('id')->all();
+        $settings = Livewire::test(\App\Http\Livewire\SwitchSettings::class)
+            ->assertSee('Move sw02 up')->call('moveSwitch', $second, $first, -1)
+            ->assertSee('Display order saved');
+        $settings->call('moveSwitch', $second, $first, -1)->assertSee('The switch list changed');
+        Livewire::test(Ports::class)->assertSeeInOrder(['<h3>sw02</h3>', '<h3>sw01</h3>'], false);
+        $display = app(\App\Support\WallboardSnapshot::class)->current(cacheOnly: true);
+        $this->assertSame(['sw02', 'sw01'], array_column($display['switches'], 'name'));
+        $this->assertSame([$first, $second], EthernetSwitch::orderBy('id')->pluck('id')->all());
+        $this->assertSame(2, EthernetSwitch::enabled()->count());
+    }
+
     public function test_each_switch_has_its_block_with_its_line_inside()
     {
         $this->switchWithModule();
@@ -567,6 +585,35 @@ class PortsPageTest extends TestCase
             ->assertSeeInOrder(['<h3>sw01</h3>', 'S5731-S24P4X', 'IP 192.0.2.10',
                 '<h3>sw02</h3>', 'S5735-S24P4X', 'IP 192.0.2.11'], false)
             ->assertSeeHtml('wire:key="s2p8"');
+    }
+
+    public function test_the_preferred_switch_returns_to_its_position_after_an_outage(): void
+    {
+        Carbon::setTestNow('2026-10-14 10:00:00');
+        $this->actingAs(\App\Models\User::factory()->create());
+        $this->switchWithModule();
+        $second = $this->secondFakeSwitch();
+        $page = Livewire::test(Ports::class);
+        [$a, $b] = EthernetSwitch::orderBy('id')->pluck('id')->all();
+        Livewire::test(\App\Http\Livewire\SwitchSettings::class)
+            ->call('moveSwitch', $b, $a, -1)->assertSee('Display order saved');
+        $screens = app(\App\Support\WallboardSnapshot::class);
+
+        $second->timeout = true;
+        Carbon::setTestNow('2026-10-14 10:00:40');
+        $page->call('$refresh')
+            ->assertViewHas('switches', fn ($list) => array_column($list, 'name') === ['sw01', 'sw02'])
+            ->assertSee('Offline')
+            ->assertDontSeeHtml('wire:key="s2p8"');
+        $live = array_filter($screens->current(cacheOnly: true)['switches'], fn ($s) => $s['answering']);
+        $this->assertSame(['sw01'], array_column($live, 'name'));
+
+        $second->timeout = false;
+        Carbon::setTestNow('2026-10-14 10:01:20');
+        $page->call('$refresh')
+            ->assertViewHas('switches', fn ($list) => array_column($list, 'name') === ['sw02', 'sw01'])
+            ->assertSeeHtml('wire:key="s2p8"');
+        $this->assertSame(['sw02', 'sw01'], array_column($screens->current(cacheOnly: true)['switches'], 'name'));
     }
 
     public function test_only_the_silent_switch_collapses_to_its_name_model_serial_and_offline_state()

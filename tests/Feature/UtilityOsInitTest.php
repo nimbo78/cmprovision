@@ -12,7 +12,7 @@ use Tests\TestCase;
  */
 class UtilityOsInitTest extends TestCase
 {
-    const APPLETS = ['sh', 'cat', 'tr', 'sed', 'awk', 'od', 'head', 'tail'];
+    const APPLETS = ['sh', 'cat', 'tr', 'sed', 'awk', 'od', 'head', 'tail', 'grep', 'cut'];
     const VERSION = '2026.10';
 
     protected $dir, $busybox;
@@ -149,6 +149,45 @@ class UtilityOsInitTest extends TestCase
             .'&cid=1501004a3a3333475012345678abcd00&csd=d02700328f5903ffffffffef8a404000&bootmode=2&uos=2026.10', $this->startUrl());
         $this->assertSame(['-g', '--retry', '10', '--retry-connrefused', '-o', $this->dir.'/tmp/script', '-w', '%{http_code}'],
             array_slice($this->curlCalls()[0], 0, 8));
+    }
+
+    public function test_cm5_accepts_only_an_explicitly_targeted_network_script_and_skips_cm4_jumpers()
+    {
+        $this->world([
+            'proc/device-tree/model' => "Raspberry Pi Compute Module 5 Rev 1.0\0",
+            'sys/block/mmcblk0/device/type' => "MMC\n",
+            'responses/1.body' => "#!/bin/sh\n# cmprovision-target cm5-network-emmc-v1\necho cm5-accepted\n",
+        ]);
+        $this->assertStringContainsString('cm5-accepted', $this->boot());
+        $this->assertStringContainsString('&inversejumper=&', $this->startUrl());
+    }
+
+    public function test_cm5_reports_the_refusal_without_executing_the_response()
+    {
+        $this->world(['proc/device-tree/model' => "Raspberry Pi Compute Module 5 Rev 1.0\0",
+            'sys/block/mmcblk0/device/type' => "MMC\n",
+            'responses/1.body' => "#!/bin/sh\n\n# cmprovision-refused Project mismatch.\033\n".'touch '.$this->dir."/ran\n"]);
+        $this->assertStringEndsWith('cmprovision: Project mismatch.', $this->boot());
+        $this->assertFileDoesNotExist($this->dir.'/ran');
+    }
+
+    public function test_cm5_does_not_run_an_older_stations_cm4_script()
+    {
+        $this->world(['proc/device-tree/model' => "Raspberry Pi Compute Module 5 Rev 1.0\0",
+            'sys/block/mmcblk0/device/type' => "MMC\n"]);
+        $this->assertStringContainsString('did not authorize', $this->boot());
+        $this->assertFileDoesNotExist($this->dir.'/ran');
+    }
+
+    public function test_cm5_rejects_sd_and_usb_boot_before_requesting_a_project()
+    {
+        foreach ([["\0\0\0\2", 'SD'], ["\0\0\0\3", 'MMC']] as [$mode, $type]) {
+            $this->world(['proc/device-tree/model' => "Raspberry Pi Compute Module 5 Rev 1.0\0",
+                'proc/device-tree/chosen/bootloader/boot-mode' => $mode,
+                'sys/block/mmcblk0/device/type' => $type."\n"]);
+            $this->assertStringContainsString('requires network boot', $this->boot());
+            $this->assertSame([], $this->curlCalls());
+        }
     }
 
     public function test_an_incomplete_enrollment_stops_before_downloading_or_running_a_script()
@@ -308,7 +347,7 @@ class UtilityOsInitTest extends TestCase
     public function test_config_requests_64_bit_boot_and_keeps_jumper_and_flash_interfaces()
     {
         $lines = array_values(array_filter(array_map('trim', file(self::path('config.txt'))), fn ($l) => $l !== '' && $l[0] !== '#'));
-        $this->assertSame(['arm_64bit=1', 'gpio=5,13,21=pu', 'initramfs scriptexecute.img followkernel',
-            '[pi4]', 'dtoverlay=dwc2', 'dtparam=audio=off', 'dtoverlay=spi-gpio40-45'], $lines);
+        $this->assertSame(['arm_64bit=1', 'initramfs scriptexecute.img followkernel',
+            '[pi5]', 'kernel=kernel8.img', '[pi4]', 'gpio=5,13,21=pu', 'dtoverlay=dwc2', 'dtparam=audio=off', 'dtoverlay=spi-gpio40-45'], $lines);
     }
 }

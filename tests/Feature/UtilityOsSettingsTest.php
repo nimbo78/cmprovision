@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Http\Livewire\Settings;
 use App\Http\Livewire\UtilityOsSettings;
+use App\Http\Livewire\UtilityOsStatus;
 use App\Models\User;
+use App\Services\UtilityOs;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Livewire\Livewire;
@@ -90,6 +92,40 @@ class UtilityOsSettingsTest extends TestCase
         $this->get(route('settings', ['tab' => 'provisioning']))->assertOk()
             ->assertSee('Utility OS')
             ->assertSeeLivewire('utility-os-settings');
-        Livewire::test(Settings::class)->assertSee('utility OS: 2026.10 (64-bit)');
+        Livewire::test(UtilityOsStatus::class)->assertSee('2026.10 (64-bit)')->assertSee('Verified');
+        unlink($this->tree.'/etc/boot');
+        Livewire::test(UtilityOsStatus::class)->call('verify')->assertSee('Unavailable')->assertDontSee('Verified');
+    }
+
+    public function test_opening_settings_does_not_verify_the_boot_tree_in_the_first_request(): void
+    {
+        $this->app->instance(UtilityOs::class, new class extends UtilityOs {
+            protected function hash(string $file): string|false
+            {
+                throw new \LogicException('Opening Settings must not hash boot files');
+            }
+        });
+
+        Livewire::test(Settings::class)
+            ->assertSeeLivewire(UtilityOsStatus::class)
+            ->assertSee('Checking…')
+            ->assertSeeHtml('wire:init="verify"')
+            ->assertSee('dnsmasq (DHCP server)')
+            ->assertSeeHtml('wire:click="viewLogLaravel()"');
+    }
+
+    public function test_a_verified_version_renders_immediately_until_the_boot_files_change(): void
+    {
+        Livewire::test(UtilityOsStatus::class)->assertSee('Checking…')
+            ->call('verify')->assertSee('Verified')->assertDontSeeHtml('wire:init="verify"');
+        $this->travel(2)->days();
+        Livewire::test(Settings::class)
+            ->assertSee('2026.10 (64-bit)')->assertSee('Verified')
+            ->assertDontSee('Checking…')->assertDontSeeHtml('wire:init="verify"');
+
+        touch($this->tree.'/scriptexecute64/kernel8.img', time() + 10);
+        Livewire::test(UtilityOsStatus::class)
+            ->assertSeeHtml('wire:init="verify"')->assertDontSee('Verified')
+            ->call('verify')->assertSee('Verified');
     }
 }

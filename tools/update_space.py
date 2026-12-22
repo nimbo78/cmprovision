@@ -21,7 +21,8 @@ DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 # nothing. Symlinks and nested mounts have the same meaning here as for ordinary tar.
 SYSTEM_CONFIG = (
     'etc/nginx/sites-available/cmprovision', 'etc/php/*/fpm/php.ini', 'etc/sudoers.d/010_cmprovision',
-    'etc/dhcpcd.conf', 'etc/NetworkManager/system-connections', 'var/lib/cmprovision-network/vlans',
+    'etc/dhcpcd.conf', 'etc/NetworkManager/system-connections', 'etc/NetworkManager/certs/cmprovision',
+    'var/lib/cmprovision-network/vlans',
     'etc/systemd/system/cmprovision-dnsmasq.service', 'etc/systemd/system/cmprovision-rpiboot.service',
     'etc/systemd/system/multi-user.target.wants/cmprovision-dnsmasq.service',
     'etc/systemd/system/multi-user.target.wants/cmprovision-rpiboot.service',

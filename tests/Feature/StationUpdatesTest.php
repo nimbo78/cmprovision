@@ -31,6 +31,14 @@ class StationUpdatesTest extends TestCase
             public function request(array $request): array
             {
                 $this->calls[] = $request;
+                if ($request['action'] === 'schedule') {
+                    if ($request['revision'] !== ($this->state['schedule_revision'] ?? null)) {
+                        throw new \RuntimeException('The update schedule changed.');
+                    }
+                    $this->state['schedule'] = $request['policy'];
+                    $this->state['schedule_revision'] = str_repeat((string) count($this->calls), 32);
+                    return $this->state;
+                }
                 if ($request['action'] === 'space') {
                     if ($this->spaceError !== null) throw new \RuntimeException($this->spaceError);
                     return $this->space;
@@ -41,6 +49,68 @@ class StationUpdatesTest extends TestCase
         };
         $this->app->instance(StationUpdatesControl::class, $fake);
         return $fake;
+    }
+
+    public function test_application_and_utility_install_window_is_opt_in_confirmed_and_editable(): void
+    {
+        $control = $this->control();
+        $this->actingAs(User::factory()->create());
+        $make = fn () => \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class);
+        $make()->assertSet('automatic', false)->assertSee('Automatic installation')
+            ->set('automatic', true)->call('saveSchedule')->assertForbidden();
+        $this->assertSame([], $control->calls);
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $make()->set('automatic', true)->set('installParts', ['utility-os'])->set('installDays', ['7', '2'])
+            ->set('startTime', '23:15')->set('endTime', '03:30')->call('saveSchedule')
+            ->assertHasNoErrors()->assertSee('Schedule saved.')->assertSee('Tue, Sun');
+        $this->assertSame([['action' => 'schedule', 'revision' => null, 'policy' => [
+            'components' => ['utility-os'], 'days' => [2, 7], 'start' => '23:15', 'end' => '03:30',
+            'zone' => config('app.display_timezone'),
+        ]]], $control->calls);
+        $make()->assertSet('automatic', true)->assertSet('installDays', [2, 7])->assertSet('installParts', ['utility-os'])
+            ->set('automatic', false)->call('saveSchedule')->assertSee('Automatic installation disabled.');
+        $this->assertSame(['action' => 'schedule', 'revision' => str_repeat('1', 32), 'policy' => null], $control->calls[1]);
+        $make()->assertSet('automatic', false);
+    }
+
+    public function test_external_schedule_changes_update_the_form_and_prevent_a_stale_save(): void
+    {
+        $control = $this->control();
+        $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+        $make = fn () => \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class);
+        $make()->set('automatic', true)->call('saveSchedule');
+        $stale = $make()->assertSet('automatic', true);
+        $watching = $make();
+        $make()->set('automatic', false)->call('saveSchedule');
+        $watching->call('$refresh')->assertSet('automatic', false)->assertSee('Schedule changed.');
+        $stale->call('saveSchedule')->assertSet('error', 'The update schedule changed.')->assertSet('automatic', false);
+        $this->assertNull($control->state['schedule']);
+    }
+
+    public function test_invalid_install_window_never_reaches_broker(): void
+    {
+        $control = $this->control();
+        $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+        \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class)
+            ->set('automatic', true)->set('installParts', ['other'])->set('installDays', [0])
+            ->set('startTime', '25:15')->set('endTime', '')->call('saveSchedule')
+            ->assertHasErrors(['installParts.0', 'installDays.0', 'startTime', 'endTime']);
+        \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class)
+            ->set('automatic', true)->set('startTime', '23:50')->set('endTime', '00:19')
+            ->call('saveSchedule')->assertHasErrors(['endTime']);
+        $this->assertSame([], $control->calls);
+    }
+
+    public function test_only_the_system_timer_advances_automatic_installs(): void
+    {
+        $control = $this->control();
+        $this->artisan('updates:check --timer')->assertSuccessful();
+        $this->artisan('updates:check --timer')->assertSuccessful();
+        $this->assertSame(['status'], array_column($control->calls, 'action'));
+        $control->state['schedule'] = ['components' => ['application']];
+        $this->artisan('updates:check')->assertSuccessful();
+        $this->artisan('updates:check --timer')->assertSuccessful();
+        $this->assertSame(['status', 'status', 'tick'], array_column($control->calls, 'action'));
     }
 
     public function test_optional_panel_install_is_available_only_for_missing_packages_and_requires_a_confirmed_password(): void
@@ -66,7 +136,7 @@ class StationUpdatesTest extends TestCase
     {
         $this->control(['operation' => ['action' => 'install-fpms', 'state' => 'failed',
             'message' => 'The station has active provisioning work.']]);
-        $this->actingAs(User::factory()->create())->get('/settings?tab=system')
+        $this->actingAs(User::factory()->create())->get('/settings?tab=displays')
             ->assertOk()->assertSee('The station has active provisioning work.')->assertSee('Install fpms-lite');
     }
 

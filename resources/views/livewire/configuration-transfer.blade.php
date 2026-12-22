@@ -1,7 +1,7 @@
 <div class="cmp-page" x-data x-on:transfer-opened.window="const url = new URL(window.location.href); if ($event.detail.id) url.searchParams.set('operation', $event.detail.id); else url.searchParams.delete('operation'); history.replaceState({}, '', url); if ($event.detail.id) $nextTick(() => document.getElementById('current-transfer')?.focus())">
     <div class="cmp-title flex-wrap gap-3">
         <h1>Configuration transfer</h1>
-        <a href="{{ route('settings', ['tab' => 'system']) }}#backup" class="cmp-btn cmp-btn-secondary ml-auto">Back to Backup</a>
+        <a href="{{ route('settings', ['tab' => 'backup']) }}#backup" class="cmp-btn cmp-btn-secondary ml-auto">Back to Backup</a>
     </div>
     <p class="text-fg-muted mb-4">Move selected projects, scripts, labels and settings to another station. Review dependencies and conflicts before importing.</p>
     @if ($notice)<div class="cmp-flash mb-4" role="status">{{ $notice }}</div>@endif
@@ -99,8 +99,8 @@
                 </div>
                 @if ($report['followups'])
                     <p class="text-sm text-warn mt-4">Additional actions are pending. Network and display services change only through their normal settings controls.</p>
-                    <a class="cmp-btn cmp-btn-secondary mt-2" href="{{ route('settings', ['tab' => 'network']) }}">Network settings</a>
-                    <a class="cmp-btn cmp-btn-secondary mt-2" href="{{ route('settings', ['tab' => 'provisioning']) }}">Provisioning settings</a>
+                    <a class="cmp-btn cmp-btn-secondary mt-2" href="{{ route('settings', ['tab' => 'ethernet']) }}">Ethernet &amp; VLANs</a>
+                    <a class="cmp-btn cmp-btn-secondary mt-2" href="{{ route('settings', ['tab' => 'displays']) }}">Displays</a>
                     @if (isset($report['followups']['display']))
                         <div class="mt-3 text-sm">
                             HDMI: {{ $report['followups']['display']['wallboard']['mode'] }} · {{ $report['followups']['display']['wallboard']['palette'] }}.
@@ -129,7 +129,12 @@
                 <input id="master-password" type="password" x-model="masterSecret" autocomplete="new-password" class="cmp-field w-full" minlength="12" maxlength="1024" aria-describedby="master-password-help">
             </label>
             <x-confirms-password wire:then="saveMasterPassword(masterSecret)"><button type="button" class="cmp-btn cmp-btn-secondary" wire:loading.attr="disabled">Save password</button></x-confirms-password>
-            @if ($masterConfigured)<x-confirms-password wire:then="forgetMasterPassword"><button type="button" class="cmp-btn cmp-btn-secondary">Forget</button></x-confirms-password>@endif
+            @if ($masterConfigured)
+                <x-confirms-password wire:then="forgetMasterPassword">
+                    <button type="button" class="cmp-btn cmp-btn-danger cmp-btn-soft"
+                        x-on:click="if (!confirm('Forget the saved master password? You will need it to read secrets exported with it.')) $event.stopPropagation()">Forget</button>
+                </x-confirms-password>
+            @endif
         </div>
         <p id="master-password-help" class="text-xs text-fg-muted mt-2">12–1024 characters. The saved password is encrypted with this station's application key.</p>
         @error('master_password')<p class="text-sm text-neg mt-1">{{ $message }}</p>@enderror
