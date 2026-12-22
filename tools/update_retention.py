@@ -1,5 +1,4 @@
 """Bounded updater-owned artifacts. No images, user backups or unrelated directories are pruned."""
-import copy
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -7,7 +6,7 @@ import re
 import shutil
 import stat
 
-from update_store import TERMINAL, RECOVERY_TTL
+from update_store import TERMINAL, latest_recoveries, recovery_component, recovery_expired
 from update_manifest import UpdateError
 
 
@@ -23,15 +22,6 @@ def mount_points():
         return mounts
     except (OSError, IndexError, ValueError) as error:
         raise UpdateError('Cannot identify mounted filesystems for recovery storage.') from error
-
-
-def recovery_expired(operation, now):
-    expiry = operation.get('recovery_expires_at')
-    if expiry is None:
-        completed = operation.get('updated_at')
-        if type(completed) is not int or completed < 0: return False
-        expiry = completed+RECOVERY_TTL
-    return type(expiry) is int and expiry >= 0 and now >= expiry
 
 
 def has_unretained_artifacts(store, retained):
@@ -78,16 +68,18 @@ def prune(store, managed=Path('/var/lib/cmprovision-utility-os'), now=None, acti
             if current['action'] == 'rollback': protected.add(current['request']['operation'])
         # Migrate old histories too. A currently selected rollback source is an
         # extra temporary reference, never an excuse to delete live recovery data.
-        eligible = [key for key, operation in state['recoveries'].items() if not recovery_expired(operation, now)]
-        latest = [] if before_snapshot else sorted(eligible, key=lambda key: state['recoveries'][key]['sequence'])[-1:]
-        state['recoveries'] = {key: value for key, value in state['recoveries'].items()
-                               if key in set(latest) | protected}
+        # Only application updates make a package/data snapshot. Its space estimate
+        # must never depend on deleting the previous Utility OS or its runner.
+        eligible = {key: row for key, row in state['recoveries'].items()
+                    if not recovery_expired(row, now)
+                    and not (before_snapshot and recovery_component(row) == 'application')}
+        retained = set(latest_recoveries(eligible)) | protected
+        state['recoveries'] = {key: row for key, row in state['recoveries'].items() if key in retained}
         if current: references.add(current['request'].get('candidate'))
         # Keep a small spare catalogue window as well as every live UI/receipt reference.
         references |= set(list(state['catalogues'])[-4:])
         state['catalogues'] = {key: value for key, value in state['catalogues'].items() if key in references}
         store._persist(state)
-        retained = set(state['recoveries']) | protected
         selections = {state['context'].get('utility_selector')}
         selections.add(active_selector)
         if current and current['id'] in protected: selections.add(current['request'].get('selector'))

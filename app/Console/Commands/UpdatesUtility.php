@@ -21,12 +21,15 @@ class UpdatesUtility extends Command
                 $process->setTimeout(120);
                 $process->mustRun();
             }
+            $result = ['ok' => true];
             if ($this->option('activate') !== null) {
                 $utility->select($selector); // switchTo verifies every file before replacing the link.
-            } elseif ($utility->manifest($selector === 'bundled-modern' ? 'scriptexecute64' : $selector, true) === null) {
-                throw new \InvalidArgumentException('Utility OS files failed verification.');
+            } else {
+                $manifest = $utility->manifest($selector === 'bundled-modern' ? 'scriptexecute64' : $selector, true);
+                if ($manifest === null) throw new \InvalidArgumentException('Utility OS files failed verification.');
+                $result['version'] = $manifest['version'];
             }
-            $this->line(json_encode(['ok' => true, 'current' => $utility->selector()]));
+            $this->line(json_encode($result + ['current' => $utility->selector()]));
             return self::SUCCESS;
         } catch (\Throwable $error) { $this->line('{"ok":false}'); return self::FAILURE; }
     }

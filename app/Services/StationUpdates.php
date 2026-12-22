@@ -76,9 +76,19 @@ class StationUpdates
             $previous = collect($status['recoveries'] ?? [])->firstWhere('id', $target);
             if (!$previous) throw new \RuntimeException('No retained recovery snapshot is available for this operation.');
             $request += ['operation' => $target];
-            $description = 'Restore '.$previous['component'].' '.($previous['previous_version'] ?? 'the recorded previous version').
-                ' and its recorded data. Changes after that snapshot will be lost.';
-            if ($previous['component'] !== 'utility-os') $spaceTarget = ['operation' => $target];
+            $version = $previous['previous_version'] ?? 'the recorded previous version';
+            if ($previous['component'] === 'utility-os') {
+                $description = 'Restore Utility OS '.$version.' for subsequent boots.';
+                if ($previous['previous_bundled'] ?? false) {
+                    $description .= ' This point requires the same bundled version in the installed cmprovision package.';
+                }
+            } else {
+                $description = 'Restore cmprovision '.$version.', its data and the saved Utility OS selection. Changes after that snapshot will be lost.';
+                if (version_compare($version, '2.31.5', '<') && collect($status['recoveries'])->contains('component', 'utility-os')) {
+                    $description .= ' The older updater keeps one shared point and can remove the Utility OS recovery point.';
+                }
+                $spaceTarget = ['operation' => $target];
+            }
         } elseif ($action === 'activate') {
             if (!preg_match('/\A(?:bundled-modern|managed:[0-9]{4}\.[0-9]{2}(?:\.[0-9]+)?)\z/D', $target)) throw new \InvalidArgumentException('Invalid Utility OS selection.');
             $request += ['selector' => $target];

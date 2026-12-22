@@ -406,6 +406,17 @@ class Worker:
             if not selected or selected.get('identity') != previous_operation['id']:
                 raise UpdateError('The recovery snapshot does not belong to the selected operation.')
             verified = self.system.validate_backup(selected)
+        else:
+            saved = previous_operation['previous']
+            selector = saved['utility_selector']
+            # A package update can replace the bundle without changing its selector.
+            # Check the target before pausing service or consuming the recovery point.
+            bundled = selector == 'bundled-modern'
+            if selector == 'legacy': selector = 'bundled-modern'  # 64-bit cutover
+            target = self.system.validate_utility(selector)
+            if bundled and (saved.get('utility_os_version') in (None, '', '0')
+                            or target.get('version') != saved['utility_os_version']):
+                raise UpdateError('The bundled Utility OS no longer matches this recovery point. Use a package with the recorded version.')
         services, previous = self._prepare(identity, component, selected=request['operation'],
             rollback=previous_operation if component == 'application' else None)
         if component == 'application':
@@ -420,10 +431,8 @@ class Worker:
             self.system.resume(services, boot=False)
             self.system.health(previous_operation['previous'], services)
         else:
-            selector = previous_operation['previous']['utility_selector']
-            # Utility-only rollback can refer to an activation before the 64-bit cutover.
-            if selector == 'legacy': selector = 'bundled-modern'
-            self.system.validate_utility(selector)
             self.system.activate_utility(selector)
             self.system.utility_health(selector)
+            if bundled and self.system.context().get('utility_os_version') != saved['utility_os_version']:
+                raise UpdateError('The activated Utility OS does not match the recorded version.')
         self._finish(identity, services, 'Selected previous version and its recorded state restored.')

@@ -35,6 +35,27 @@ NONCE_RE = r'[0-9a-f]{64}'
 _newer = lru_cache(maxsize=64)(newer)
 
 
+def recovery_expired(operation, now):
+    expiry = operation.get('recovery_expires_at')
+    if expiry is None:
+        completed = operation.get('updated_at')
+        if type(completed) is not int or completed < 0: return False
+        expiry = completed+RECOVERY_TTL
+    return type(expiry) is int and expiry >= 0 and now >= expiry
+
+
+def recovery_component(operation):
+    # Older application snapshots may have no explicit component.
+    return operation.get('component', 'application')
+
+
+def latest_recoveries(recoveries):
+    # Sequence is durable even if the clock changes or two completions share a second.
+    latest = {recovery_component(row): key for key, row in
+              sorted(recoveries.items(), key=lambda item: item[1]['sequence'])}
+    return {key: recoveries[key] for key in latest.values()}
+
+
 def offered_release(envelope, context):
     if not envelope: return None
     release = envelope['manifest']
@@ -233,6 +254,8 @@ class UpdateStore:
         if operation.get('schedule_window'): result['scheduled'] = True
         previous = operation.get('previous', {})
         if previous:
+            if operation.get('component') == 'utility-os' and previous.get('utility_selector') == 'bundled-modern':
+                result['previous_bundled'] = True
             result['previous_version'] = safe_text(previous.get('cmprovision') if operation.get('component') == 'application'
                 else previous.get('utility_os_label', previous.get('utility_os_version', 'previous')))
         return result
@@ -413,6 +436,12 @@ class UpdateStore:
             if (state['critical'] or self.pending_file.exists() or self.pending_file.is_symlink()
                     or current and current['state'] not in TERMINAL):
                 raise UpdateError('Another update operation is running or needs recovery.')
+            # Check expiry at admission, even if housekeeping has not run. An accepted
+            # rollback keeps its source through completion, including after a reboot.
+            if request['action'] == 'rollback':
+                selected = state['recoveries'].get(request['operation'])
+                if selected and recovery_expired(selected, self.clock()):
+                    raise UpdateError('The selected recovery point has expired.')
             # A terminal result is published before its worker releases cleanup resources.
             # New nonces must not launch a child that would immediately lose that worker lock.
             with self.lock('worker', blocking=False): pass
@@ -470,8 +499,7 @@ class UpdateStore:
                 if type(completed) is int and completed >= 0:
                     operation.setdefault('recovery_expires_at', completed+RECOVERY_TTL)
                 state['recoveries'][identity] = copy.deepcopy(operation)
-                state['recoveries'] = dict(sorted(state['recoveries'].items(),
-                    key=lambda item: item[1]['sequence'])[-1:])
+                state['recoveries'] = latest_recoveries(state['recoveries'])
             return operation
         return self._mutate(action)
 

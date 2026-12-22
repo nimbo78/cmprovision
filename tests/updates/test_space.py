@@ -154,6 +154,13 @@ class SpaceTests(unittest.TestCase):
                     with self.assertRaises(UpdateError):
                         self.rows()
 
+    def test_application_estimate_never_credits_a_utility_point(self):
+        identity, snapshot = self.point()
+        (snapshot/'app.tar.gz').write_bytes(b'r'*MIB)
+        # Even a record with backup-shaped metadata must agree with the retirement policy.
+        self.store.update(identity, component='utility-os')
+        self.assertEqual(0, self.rows()[RECOVERY]['reclaimable'])
+
     def test_replacement_credits_only_owned_unshared_blocks_and_keeps_rollback_source(self):
         identity, snapshot = self.point()
         owned = snapshot/'app.tar.gz'

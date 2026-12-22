@@ -9,7 +9,7 @@ import stat
 import subprocess
 
 from update_manifest import UpdateError
-from update_store import ID_RE, MAX_STATE, TERMINAL, matches
+from update_store import ID_RE, MAX_STATE, TERMINAL, matches, recovery_component
 
 ROOT = Path('/')
 RECOVERY = '/var/lib/cmprovision-updates/private/recovery'
@@ -198,7 +198,8 @@ def _credits(store, selected):
         if current and (current['state'] not in TERMINAL or current['id'] in protected):
             protected.update((current['id'], current['request'].get('operation')))
         eligible = [(key, row['backup']) for key, row in state['recoveries'].items()
-                    if key not in protected and matches(ID_RE, key) and isinstance(row.get('backup'), dict)]
+                    if key not in protected and matches(ID_RE, key)
+                    and recovery_component(row) == 'application' and isinstance(row.get('backup'), dict)]
     credits = Counter()
     if not eligible: return credits
 
