@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from update_manifest import UpdateError
-from update_store import ID_RE, matches, recovery_component, validate_request, validate_schedule
+from update_store import ID_RE, matches, recovery_component, recovery_expired, validate_request, validate_schedule
 
 
 def decode_request(raw):
@@ -103,7 +103,7 @@ class Broker:
                     return self._snapshot_space(request['operation'])
             raise UpdateError('This application update or recovery point is no longer available.')
         if action == 'status':
-            from update_retention import prune_idle, recovery_expired, has_unretained_artifacts
+            from update_retention import prune_idle, has_unretained_artifacts
             points = self.store.snapshot()['recoveries']
             orphan = has_unretained_artifacts(self.store, {row['id'] for row in points})
             duplicates = len(points) > len({recovery_component(row) for row in points})

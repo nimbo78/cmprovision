@@ -578,6 +578,46 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(1, sum(item[0] == 'recover' for item in self.system.calls))
         self.assertFalse(any(item[0] == 'install' for item in self.system.calls))
 
+    def test_utility_rollback_never_substitutes_a_different_package_bundle(self):
+        bundled = self.system.original['utility_os_version']
+        managed = 'managed:2026.11.1'
+        def validate(selector):
+            return {'version': bundled if selector == 'bundled-modern' else '2026.11.1'}
+        def activate(selector):
+            self.system.calls.append(('activate', selector))
+            self.system.current.update(utility_selector=selector, utility_os_version=validate(selector)['version'])
+        self.system.validate_utility = validate
+        self.system.activate_utility = activate
+        self.system.utility_health = lambda choice: self.assertEqual(choice, self.system.current['utility_selector'])
+        selected = self.run_operation('activate', selector=managed)
+        self.assertEqual('succeeded', selected['state'])
+        installed = self.apply(self.download())
+        self.assertEqual('succeeded', installed['state'])
+        points = self.store.snapshot()['recoveries']
+        self.assertEqual([installed['id'], selected['id']], [row['id'] for row in points])
+        self.assertTrue(points[1]['previous_bundled'])
+        self.system.calls.clear()
+        bundled = '2026.12.1'
+        result = self.run_operation('rollback', operation=selected['id'])
+        self.assertEqual('failed', result['state'], result.get('message'))
+        self.assertIn('bundled Utility OS', result['message'])
+        self.assertFalse(any(call[0] in ('pause', 'activate') for call in self.system.calls))
+        self.assertEqual(managed, self.system.current['utility_selector'])
+        self.assertEqual(points, self.store.snapshot()['recoveries'])
+        self.assertIsNone(self.store.snapshot()['pending'])
+        bundled = self.system.original['utility_os_version']
+        result = self.run_operation('rollback', operation=selected['id'])
+        self.assertEqual('succeeded', result['state'], result.get('message'))
+        self.assertEqual(bundled, self.system.current['utility_os_version'])
+
+    def test_rollback_rejects_an_expired_point_before_housekeeping(self):
+        installed = self.apply(self.download())
+        self.store.clock = lambda: installed['recovery_expires_at']
+        self.assertEqual(installed['id'], self.store.snapshot()['recoveries'][0]['id'])
+        with self.assertRaisesRegex(UpdateError, 'expired'):
+            self.run_operation('rollback', operation=installed['id'])
+        self.assertEqual(installed['id'], self.store.snapshot()['operation']['id'])
+
     def test_old_utility_rollback_selects_the_verified_bundle_and_never_activates_legacy(self):
         calls = []
         self.system.current['utility_selector'] = 'legacy'

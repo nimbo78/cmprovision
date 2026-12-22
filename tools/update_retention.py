@@ -6,7 +6,7 @@ import re
 import shutil
 import stat
 
-from update_store import TERMINAL, RECOVERY_TTL, latest_recoveries, recovery_component
+from update_store import TERMINAL, latest_recoveries, recovery_component, recovery_expired
 from update_manifest import UpdateError
 
 
@@ -22,15 +22,6 @@ def mount_points():
         return mounts
     except (OSError, IndexError, ValueError) as error:
         raise UpdateError('Cannot identify mounted filesystems for recovery storage.') from error
-
-
-def recovery_expired(operation, now):
-    expiry = operation.get('recovery_expires_at')
-    if expiry is None:
-        completed = operation.get('updated_at')
-        if type(completed) is not int or completed < 0: return False
-        expiry = completed+RECOVERY_TTL
-    return type(expiry) is int and expiry >= 0 and now >= expiry
 
 
 def has_unretained_artifacts(store, retained):

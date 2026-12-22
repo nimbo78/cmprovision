@@ -197,7 +197,7 @@ class StationUpdatesTest extends TestCase
             'ready' => [['id' => $candidate, 'receipt' => str_repeat('e', 64),
                 'release' => ['component' => 'application', 'version' => '2.31.0']]],
             'recoveries' => [
-                ['id' => $os, 'component' => 'utility-os', 'previous_version' => '2026.11', 'recovery_expires_at' => $expiry->timestamp],
+                ['id' => $os, 'component' => 'utility-os', 'previous_version' => '2026.11', 'previous_bundled' => true, 'recovery_expires_at' => $expiry->timestamp],
                 ['id' => $app, 'component' => 'application', 'previous_version' => '2.30.3', 'recovery_expires_at' => $expiry->copy()->addHour()->timestamp],
             ],
         ]);
@@ -208,10 +208,15 @@ class StationUpdatesTest extends TestCase
             ->assertSee('Expires '.$expiry->copy()->local()->format('Y-m-d H:i T'))
             ->assertSee('Expires '.$expiry->copy()->addHour()->local()->format('Y-m-d H:i T'))
             ->call('begin', 'rollback', $os)->assertSee('Restore Utility OS 2026.11 for subsequent boots.')
+            ->assertSee('requires the same bundled version')
             ->assertDontSee('Disk space estimate')->call('back')
             ->call('begin', 'rollback', $app)->assertSee('Restore cmprovision 2.30.3')
+            ->assertSee('can remove the Utility OS recovery point')
             ->assertSee('Disk space estimate')->assertDontSee($warning)->call('back')
             ->call('begin', 'apply', $candidate)->assertSee($warning)->call('back');
+        $control->state['recoveries'][1]['previous_version'] = '2.31.5';
+        $panel->call('begin', 'rollback', $app)->assertSee('Restore cmprovision 2.31.5')
+            ->assertDontSee('can remove the Utility OS recovery point')->call('back');
         array_pop($control->state['recoveries']);
         $panel->call('begin', 'apply', $candidate)->assertDontSee($warning);
     }

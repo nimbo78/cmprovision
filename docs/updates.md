@@ -68,6 +68,8 @@ Downloaded Utility OS releases live outside application package directories in `
 
 Open **Recovery and other versions → Recovery history** and choose **Review rollback** on the desired component. Utility OS rollback switches the boot environment for subsequent board starts. A cmprovision rollback restores packages, data and the Utility OS selection from the application snapshot. Later changes to application data are lost. Rollback turns off automatic installation.
 
+A point for the bundled Utility OS requires the recorded version in the installed application package. If the bundle has changed, rollback stops before pausing services and keeps both points. Use a package containing the required version or choose another verified Utility OS explicitly. Downgrading to cmprovision 2.31.4 brings back a single shared point. Its next status check or cleanup can remove the Utility OS point.
+
 If installation or its health checks fail, the updater restores the immediate snapshot automatically. Interrupted critical operations are recovered without repeating installation; boot recovery recreates the maintenance gate. If recovery fails, the page reports **recovery-required** and the gate stays closed. Use SSH/local console, inspect `journalctl -u 'cmprovision-update-*'` and `/var/lib/cmprovision-updates/private`, and resolve the recorded operation before reopening the stand. Do not delete pending files to bypass recovery.
 
 The protocol-1 boot dispatcher is retained at `/var/lib/cmprovision-updates/recover.py`, outside files replaced by dpkg. It verifies and launches the previous operation's saved Python runner, so a partly replaced updater or trust configuration does not prevent its own recovery.

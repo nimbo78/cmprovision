@@ -89,6 +89,13 @@ def run():
     assert text != control.read_text()
     control.write_text(text)
     (target/'var/lib/cmprovision/update-acceptance-version').write_text(version+'\n')
+    # Give the fixture package a different bundled version. The selector stays
+    # bundled-modern across a downgrade, but the installed boot tree changes.
+    bundle = target/'var/lib/cmprovision/scriptexecute64/MANIFEST'
+    old_bundle = next(line.split('=', 1)[1] for line in bundle.read_text().splitlines() if line.startswith('version='))
+    year, month, *patches = old_bundle.split('.')
+    new_bundle = f'{year}.{month}.{int(patches[0]) + 1 if patches else 1}'
+    bundle.write_text(bundle.read_text().replace('version='+old_bundle, 'version='+new_bundle))
     candidate = fixture/f'cmprovision4_{version}_all.deb'
     subprocess.run(['dpkg-deb', '--build', str(target), str(candidate)], check=True)
     # Only this disposable station trusts the ephemeral fixture publisher.
@@ -328,9 +335,15 @@ def run():
     assert system.package('cmprovision4') == original
     assert system.context()['utility_selector'] == before
     assert [item['id'] for item in store.snapshot()['recoveries']] == [restored['id'], entry['id']]
+    assert entry['previous']['utility_os_version'] == new_bundle
+    assert system.context()['utility_os_version'] == old_bundle
+    refused = operation('rollback', operation=entry['id'])
+    assert refused['state'] == 'failed' and 'bundled Utility OS' in refused['message'], refused
+    assert 'services' not in refused and system.context()['utility_selector'] == before
+    assert [item['id'] for item in store.snapshot()['recoveries']] == [restored['id'], entry['id']]
     assert not snapshot.exists() and not store.snapshot()['pending']
     system.http_health({})
-    print('PASS: independent recovery points, retired OS point rejected and real application rollback after OS changes.')
+    print('PASS: independent recovery points, real application rollback, retired and mismatched OS targets rejected.')
 
 
 if __name__ == '__main__': run()
