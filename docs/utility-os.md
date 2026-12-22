@@ -6,6 +6,8 @@ From 2.31.0 the station serves a 64-bit Utility OS over both Ethernet (TFTP) and
 
 The package includes `scriptexecute64/`, built from `utility-os/` with Buildroot. The same link, `/var/lib/cmprovision/etc/boot`, selects the network files and the USB ramdisk in `usb/`. See **Settings → Provisioning → Utility OS** for the selected version. To change it on an idle station, use **Settings → Updates → Utility OS**.
 
+Settings reuses the last SHA-256 verification while the file list, expected checksums and file metadata match. If only the bytes change, the page may still show **Verified**. Activating a version or starting DHCP/TFTP or USB boot through the web interface always checks the contents again.
+
 Installation and restore run `tools/boot-link` as `www-data`. A valid managed release stays selected on upgrade. An old 32-bit selection, a missing link or a damaged managed release triggers verification of the bundled 64-bit version. The link changes only after successful verification. If the bundle also fails verification, repair the package before booting boards.
 
 On an idle station with no web access, select the verified bundle with
@@ -26,6 +28,12 @@ The temporary micro-OS boots via network or USB, and its local console provides 
 - [USB Provisioning for CM4](usb-provisioning.md): Project preparation, wiring, flashing with verification, eMMC boot restoration, and OS check constraints.
 - [Local Console tty2](local-console.md): Target monitor and keyboard access, login credentials, and diagnostic commands without SSH network dependencies.
 - [WLAN Pi M4+](hardware/wlanpi-m4-plus.md): Provisioner and target on matching hardware, Mcuzone carrier revisions, BOOT/OTG toggles, and power delivery.
+
+## Experimental CM5 network boot with eMMC
+
+Select the bundled Utility OS 2026.12.2 or a compatible managed release with a BCM2712 kernel and both CM5IO and CM4IO device trees. An upgrade keeps a valid managed release selected. Use a module already configured for Ethernet boot, select a CM5 project with a compatible OS image and enable SHA-256 verification. The only supported target is onboard eMMC at `/dev/mmcblk0`. The module rejects scripts from older stations without explicit CM5 authorization.
+
+USB boot, EEPROM updates, CM5 Lite and erasing a sensor via Re-provision are unsupported for this project. Verify network boot, writing, full read-back and cold boot on a test board before operational use.
 
 ## Architecture
 

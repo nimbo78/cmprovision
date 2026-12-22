@@ -158,6 +158,7 @@ class MonthlyUtilityTest(unittest.TestCase):
         variants = {
             'extra path': dict(self.files, **{'scriptexecute64/notes': b'extra'}),
             'missing path': {n: v for n, v in self.files.items() if n != MESSAGES},
+            'missing CM5 carrier': {n: v for n, v in self.files.items() if n != 'scriptexecute64/bcm2712-rpi-cm5-cm4io.dtb'},
             'wrong path': dict(self.files, **{'scriptexecute64/../notes': b'extra'}),
             'symbolic link': {symlink if n == regular else n: v for n, v in self.files.items()},
             'wrong inventory': dict(self.files, **{regular: b'incomplete transfer'}),
