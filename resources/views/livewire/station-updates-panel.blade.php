@@ -160,10 +160,17 @@
             <div id="updates-advanced" x-show="advanced" x-cloak class="space-y-5 mt-4">
                 <div>
                     <h3>Recovery history</h3>
-                    <p class="text-sm text-fg-muted mt-2">One recovery point is kept for 7 days. Reviewing disk space keeps that point. A confirmed application update removes it before the final space check and the new snapshot. Active recovery stays protected.</p>
+                    <p class="text-sm text-fg-muted mt-2">cmprovision and Utility OS each keep one recovery point for up to 7 days. Checking disk space keeps both points.</p>
                     <p class="text-sm text-fg-muted mt-2">Restoring application data discards changes made after the selected snapshot.</p>
                     @forelse ($status['recoveries'] ?? [] as $previous)
-                        <div class="flex flex-wrap items-center justify-between gap-3 text-sm mt-3"><span>{{ $previous['component'] }} {{ $previous['version'] ?? '' }} → {{ $previous['previous_version'] ?? 'recorded previous version' }} · {{ $previous['state'] }}</span>
+                        <div wire:key="recovery-{{ $previous['id'] }}" class="flex flex-wrap items-center justify-between gap-3 text-sm mt-3">
+                            <div>
+                                <strong>{{ $previous['component'] === 'application' ? 'cmprovision' : 'Utility OS' }}</strong>
+                                <span>{{ $previous['version'] ?? '' }} → {{ $previous['previous_version'] ?? 'recorded previous version' }}</span>
+                                @if (isset($previous['recovery_expires_at']))
+                                    <p class="text-xs text-fg-muted">Expires {{ \Carbon\Carbon::createFromTimestamp($previous['recovery_expires_at'])->local()->format('Y-m-d H:i T') }}</p>
+                                @endif
+                            </div>
                             <x-confirms-password wire:then="begin('rollback', '{{ $previous['id'] }}')"><button class="cmp-btn cmp-btn-secondary" type="button" :disabled="blocked() || !@js($available)">Review rollback</button></x-confirms-password>
                             @if ($previous['component'] === 'application')
                                 <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="begin('rollback', '{{ $previous['id'] }}')">Checking disk space…</span>
@@ -221,8 +228,10 @@
                             <button type="button" wire:click="recheckSpace" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">Recheck space</button>
                             <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="recheckSpace">Checking disk space…</span>
                         </section>
+                        @if ($confirmation['action'] === 'apply' && collect($status['recoveries'] ?? [])->contains('component', 'application'))
+                            <p class="text-sm text-fg-muted">The updater removes the previous cmprovision recovery point before the final space check. If the new snapshot fails, the old one is lost. The Utility OS recovery point is unaffected.</p>
+                        @endif
                     @endif
-                    @if ($confirmation['action'] === 'apply' && !empty($status['recoveries']))<p class="text-sm text-fg-muted">Before a new application snapshot, the previous recovery point is retired. If preparation fails, it cannot be used for rollback.</p>@endif
                     <p>The station must be idle. Its web interface and boot services may briefly disconnect. A failed installation automatically restores the immediate recovery state.</p>
                     <p class="text-sm text-fg-muted">Do not disconnect station power. If automatic recovery fails, maintenance stays enabled and recovery requires SSH or the local console.</p>
                     @if ($error)<p class="text-neg" role="alert">{{ $error }}</p>@endif

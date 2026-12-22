@@ -44,7 +44,7 @@
                 <span class="text-fg-muted pb-1">{{ config('app.display_timezone') }}<span x-show="$wire.endTime < $wire.startTime"> · Ends next day</span></span>
             </div>
             <p class="text-fg-muted">Allow at least 30 minutes. The station checks for the latest signed release and waits for an idle stand. If the window closes, it skips the start. An installation in progress finishes normally.</p>
-            <p class="text-fg-muted">Application includes FPMS Lite if installed. Services may briefly disconnect. Only the most recent recovery point is kept.</p>
+            <p class="text-fg-muted">Application includes FPMS Lite if installed. Services may briefly disconnect. Each component keeps its latest recovery point for up to 7 days.</p>
         </div>
         @if ($errors->any())<p class="text-neg" role="alert">{{ $errors->first() }}</p>@endif
         <div class="flex flex-wrap items-center gap-3">

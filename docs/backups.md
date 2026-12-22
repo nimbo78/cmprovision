@@ -37,7 +37,7 @@ flowchart LR
 
 The existing data-only and selective actions remain available in this same card.
 
-Updater recovery points have a separate [seven-day retention policy](updates.md#apply): the previous point is retired before the next application snapshot's free-space check. The full-backup replacement rules below still verify a new copy before retiring its predecessor.
+The updater keeps [one recovery point per component for up to seven days](updates.md#apply). A new application snapshot retires only the previous application point. Full backups still verify a new copy before retiring its predecessor.
 
 ## What a full copy saves
 

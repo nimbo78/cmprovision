@@ -236,6 +236,10 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(check.call_args.args[1]['cmprovision'], '2.28.0')
         self.assertEqual(self.system.current['utility_os_version'], value['version'])
         self.assertEqual(tick(), {})
+        points = self.store.snapshot()['recoveries']
+        self.assertEqual(['utility-os', 'application'], [row['component'] for row in points])
+        self.assertTrue(all(row['scheduled'] for row in points))
+        self.assertIn(points[1]['id'], self.system.snapshots)
 
     def test_schedule_waits_for_usb_prep_boards_and_jobs_and_respects_component_selection(self):
         tick = self.schedule(('utility-os',))

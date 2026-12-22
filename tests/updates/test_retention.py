@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support import manifest
-from update_store import UpdateStore
+from update_broker import Broker
+from update_store import RECOVERY_TTL, UpdateStore
 from update_retention import prune
 
 
@@ -20,6 +20,61 @@ class RetentionTest(unittest.TestCase):
         os.utime(directory, (clock(), clock()))
         store.update(job['id'], state='succeeded', backup={'directory': str(directory)})
         return store, job, directory
+
+    def utility_point(self, store, version):
+        job, _ = store.begin({'action': 'activate', 'nonce': f"{version:064x}", 'selector': 'bundled-modern'})
+        runner = store.private/'runners'/job['id']
+        store._directory(runner, 0o700)
+        os.utime(runner, (store.clock(), store.clock()))
+        store.update(job['id'], state='succeeded', component='utility-os',
+                     previous={'utility_selector': f'managed:2026.10.{version}'})
+        return runner
+
+    def test_component_replacement_and_application_preparation_keep_the_other_point(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store, job, snapshot = self.point(root)
+            first = self.utility_point(store, 1)
+            second = self.utility_point(store, 2)
+            self.assertEqual([second.name, job['id']], [row['id'] for row in store.snapshot()['recoveries']])
+            prune(store, managed=None)
+            self.assertFalse(first.exists())
+            self.assertTrue(second.exists())
+            self.assertTrue(snapshot.exists())
+            prune(store, managed=None, before_snapshot=True)
+            self.assertFalse(snapshot.exists())
+            self.assertTrue(second.exists())
+            self.assertEqual([second.name], [row['id'] for row in store.snapshot()['recoveries']])
+
+    def test_idle_status_expires_points_independently_and_keeps_referenced_releases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, now = Path(temp), 10000
+            store, _, snapshot = self.point(root, lambda: now)
+            now += 60
+            runner = self.utility_point(store, 1)
+            managed = root/'managed'
+            release = managed/'releases/2026.10.1'
+            release.mkdir(parents=True)
+            os.utime(release, (1, 1))
+            prune(store, managed, active_selector='bundled-modern')
+            broker = Broker(store)
+            with patch('update_retention.prune_idle') as cleanup:
+                self.assertEqual(2, len(broker.request({'action': 'status'})['recoveries']))
+                cleanup.assert_not_called()
+            now += RECOVERY_TTL - 60
+            self.assertEqual([runner.name], [row['id'] for row in broker.request({'action': 'status'})['recoveries']])
+            self.assertFalse(snapshot.exists())
+            self.assertTrue(runner.exists())
+            with patch('update_utility.ManagedUtility.validate') as validate:
+                prune(store, managed, active_selector='bundled-modern')
+                validate.assert_not_called()
+                self.assertTrue(release.exists())
+                now += 60
+                prune(store, managed, active_selector='bundled-modern')
+                validate.assert_called_once_with('managed:2026.10.1')
+            self.assertFalse(release.exists())
+            self.assertFalse(runner.exists())
+            self.assertEqual([], store.snapshot()['recoveries'])
 
     def test_completed_snapshot_expires_at_seven_days_not_before(self):
         with tempfile.TemporaryDirectory() as temp:

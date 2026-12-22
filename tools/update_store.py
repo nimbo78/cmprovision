@@ -35,6 +35,18 @@ NONCE_RE = r'[0-9a-f]{64}'
 _newer = lru_cache(maxsize=64)(newer)
 
 
+def recovery_component(operation):
+    # Older application snapshots may have no explicit component.
+    return operation.get('component', 'application')
+
+
+def latest_recoveries(recoveries):
+    # Sequence is durable even if the clock changes or two completions share a second.
+    latest = {recovery_component(row): key for key, row in
+              sorted(recoveries.items(), key=lambda item: item[1]['sequence'])}
+    return {key: recoveries[key] for key in latest.values()}
+
+
 def offered_release(envelope, context):
     if not envelope: return None
     release = envelope['manifest']
@@ -470,8 +482,7 @@ class UpdateStore:
                 if type(completed) is int and completed >= 0:
                     operation.setdefault('recovery_expires_at', completed+RECOVERY_TTL)
                 state['recoveries'][identity] = copy.deepcopy(operation)
-                state['recoveries'] = dict(sorted(state['recoveries'].items(),
-                    key=lambda item: item[1]['sequence'])[-1:])
+                state['recoveries'] = latest_recoveries(state['recoveries'])
             return operation
         return self._mutate(action)
 

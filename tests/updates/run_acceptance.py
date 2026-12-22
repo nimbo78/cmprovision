@@ -240,8 +240,7 @@ def run():
     entry = operation('download', component='utility-os', tag=utility_tag)
     assert entry['state'] == 'ready', entry
     assert system.context()['utility_selector'] == before
-    # Preparing an OS is read-only. Roll back the application while its snapshot
-    # is the retained point, before a successful OS change replaces that point.
+    # Preparing an OS is read-only. A damaged application point must fail before dpkg.
     snapshot = Path(application_result['backup']['directory'])
     system_archive = snapshot/'system-config.tar.gz'
     held = snapshot.parent/'held-system-config.tar.gz'
@@ -295,8 +294,7 @@ def run():
     assert Path('/etc/cmprovision-updates/publisher.pub').read_bytes() == public.read_bytes()
     print('PASS: interrupted real install recovered through retained Python runner despite damaged live helper/key.')
 
-    # Re-establish the compatible application, then exercise independent OS
-    # changes. One shared recovery slot deliberately replaces this app point.
+    # Re-establish the compatible application and keep its rollback across OS changes.
     system.install = install
     source.selected = envelope
     ready = download()
@@ -310,20 +308,29 @@ def run():
     entry = operation('apply', candidate=ready_uos['id'], receipt=ready_uos['receipt'])
     assert entry['state'] == 'succeeded', entry
     assert system.context()['utility_selector'] == selector
-    entry = operation('rollback', operation=entry['id'])
+    utility_result = entry
+    entry = operation('rollback', operation=utility_result['id'])
     assert entry['state'] == 'succeeded', entry
     assert system.context()['utility_selector'] == before
     entry = operation('activate', selector=selector)
     assert entry['state'] == 'succeeded', entry
-    assert [item['id'] for item in store.snapshot()['recoveries']] == [entry['id']]
-    assert not Path(application_result['backup']['directory']).exists(), 'obsolete application snapshot was not reclaimed'
-    stale = operation('rollback', operation=application_result['id'])
+    assert [item['id'] for item in store.snapshot()['recoveries']] == [entry['id'], application_result['id']]
+    snapshot = Path(application_result['backup']['directory'])
+    assert snapshot.is_dir() and Path(application_result['runner']['directory']).is_dir()
+    stale = operation('rollback', operation=utility_result['id'])
     assert stale['state'] == 'failed', stale
     assert stale['message'] == 'The selected recovery snapshot is no longer retained.', stale
     assert system.package('cmprovision4') == version
     assert system.context()['utility_selector'] == selector
     assert not store.snapshot()['pending']
-    print('PASS: signed Utility OS apply/rollback, one retained point and rejection of a retired application snapshot.')
+    restored = operation('rollback', operation=application_result['id'])
+    assert restored['state'] == 'succeeded', restored
+    assert system.package('cmprovision4') == original
+    assert system.context()['utility_selector'] == before
+    assert [item['id'] for item in store.snapshot()['recoveries']] == [restored['id'], entry['id']]
+    assert not snapshot.exists() and not store.snapshot()['pending']
+    system.http_health({})
+    print('PASS: independent recovery points, retired OS point rejected and real application rollback after OS changes.')
 
 
 if __name__ == '__main__': run()

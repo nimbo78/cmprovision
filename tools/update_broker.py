@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from update_manifest import UpdateError
-from update_store import ID_RE, matches, validate_request, validate_schedule
+from update_store import ID_RE, matches, recovery_component, validate_request, validate_schedule
 
 
 def decode_request(raw):
@@ -104,9 +104,10 @@ class Broker:
             raise UpdateError('This application update or recovery point is no longer available.')
         if action == 'status':
             from update_retention import prune_idle, recovery_expired, has_unretained_artifacts
-            status = self.store.snapshot()
-            orphan = has_unretained_artifacts(self.store, {row['id'] for row in status['recoveries']})
-            if len(status['recoveries']) > 1 or orphan or any(recovery_expired(row, self.store.clock()) for row in status['recoveries']):
+            points = self.store.snapshot()['recoveries']
+            orphan = has_unretained_artifacts(self.store, {row['id'] for row in points})
+            duplicates = len(points) > len({recovery_component(row) for row in points})
+            if duplicates or orphan or any(recovery_expired(row, self.store.clock()) for row in points):
                 try: prune_idle(self.store)
                 except (UpdateError, OSError): pass # Housekeeping cannot make status/recovery unavailable.
             return self.store.snapshot()

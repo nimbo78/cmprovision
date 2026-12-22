@@ -187,13 +187,33 @@ class StationUpdatesTest extends TestCase
         $this->assertSame([['action' => 'status']], $control->calls);
     }
 
-    public function test_updates_explain_expiry_and_retirement_before_new_snapshot(): void
+    public function test_recovery_history_shows_both_targets_and_only_warns_when_replacing_an_application_snapshot(): void
     {
-        $this->control();
-        $this->actingAs(User::factory()->create())->get('/settings?tab=updates')
-            ->assertOk()->assertSee('7 days')
-            ->assertSee('Reviewing disk space keeps that point')
-            ->assertSee('before the final space check and the new snapshot');
+        $app = str_repeat('a', 32);
+        $os = str_repeat('b', 32);
+        $candidate = str_repeat('c', 64);
+        $expiry = now()->addDay()->startOfHour();
+        $control = $this->control([
+            'ready' => [['id' => $candidate, 'receipt' => str_repeat('e', 64),
+                'release' => ['component' => 'application', 'version' => '2.31.0']]],
+            'recoveries' => [
+                ['id' => $os, 'component' => 'utility-os', 'previous_version' => '2026.11', 'recovery_expires_at' => $expiry->timestamp],
+                ['id' => $app, 'component' => 'application', 'previous_version' => '2.30.3', 'recovery_expires_at' => $expiry->copy()->addHour()->timestamp],
+            ],
+        ]);
+        $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+        $warning = 'removes the previous cmprovision recovery point';
+        $panel = \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class)
+            ->assertSee('each keep one recovery point for up to 7 days')
+            ->assertSee('Expires '.$expiry->copy()->local()->format('Y-m-d H:i T'))
+            ->assertSee('Expires '.$expiry->copy()->addHour()->local()->format('Y-m-d H:i T'))
+            ->call('begin', 'rollback', $os)->assertSee('Restore Utility OS 2026.11 for subsequent boots.')
+            ->assertDontSee('Disk space estimate')->call('back')
+            ->call('begin', 'rollback', $app)->assertSee('Restore cmprovision 2.30.3')
+            ->assertSee('Disk space estimate')->assertDontSee($warning)->call('back')
+            ->call('begin', 'apply', $candidate)->assertSee($warning)->call('back');
+        array_pop($control->state['recoveries']);
+        $panel->call('begin', 'apply', $candidate)->assertDontSee($warning);
     }
 
     public function test_confirmation_binds_actor_and_receipt_expires_and_replays_one_nonce(): void
@@ -312,13 +332,17 @@ class StationUpdatesTest extends TestCase
         $operation = str_repeat('d', 32);
         $release = ['component' => 'utility-os', 'tag' => 'utility-os-2026.11', 'version' => '2026.11'];
         $control = $this->control(['ready' => [['id' => $candidate, 'receipt' => str_repeat('c', 64), 'release' => $release]],
-            'recoveries' => [['id' => $operation, 'component' => 'utility-os', 'state' => 'succeeded']]]);
+            'recoveries' => [
+                ['id' => $operation, 'component' => 'utility-os', 'state' => 'succeeded'],
+                ['id' => str_repeat('a', 32), 'component' => 'application', 'state' => 'succeeded'],
+            ]]);
         $control->spaceError = 'Unsupported request';
         $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $panel = \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class);
         foreach (['apply' => $candidate, 'rollback' => $operation, 'activate' => 'bundled-modern'] as $action => $target) {
             $panel->call('begin', $action, $target)->assertSet('open', true)
                 ->assertDontSee('Disk space estimate')->assertDontSee('Recheck space')
+                ->assertDontSee('removes the previous cmprovision recovery point')
                 ->assertSeeHtml('wire:click="confirm"')->call('confirm')->assertSet('open', false);
         }
         $panel->call('begin', 'activate', 'legacy')->assertSet('open', false)
