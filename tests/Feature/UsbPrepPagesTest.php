@@ -307,6 +307,33 @@ class UsbPrepPagesTest extends TestCase
         $this->assertSame($new['id'], $prep->batch()['id']);
     }
 
+    public function test_usb_prep_shows_the_flashrom_diagnosis_and_keeps_the_return_code(): void
+    {
+        $panel = Livewire::test(UsbPrepPanel::class)->call('start');
+        $this->board(['phase' => 'failed', 'phase_detail' => 'Error during preinstall. Return code 1.',
+            'eeprom_result' => 'failed', 'pre_script_output' => "private log line\nNo EEPROM/flash device found.\n"]);
+        $panel->call('$refresh')->assertSee('SPI flash not detected (flashrom)')
+            ->assertSee('Error during preinstall. Return code 1.')->assertDontSee('private log line');
+    }
+
+    public function test_usb_batch_only_explains_the_matching_attempt(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $board = $this->batchBoard($batch, 1, 'failed');
+        $board->update(['error' => 'Error during preinstall. Return code 1.']);
+        $cm = $board->module;
+        $cm->update(['phase_detail' => $board->error, 'report_token' => $board->serial, 'project_id' => $batch['project_id'],
+            'eeprom_result' => 'failed', 'pre_script_output' => "private log line\nNo EEPROM/flash device found.\n"]);
+
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('SPI flash not detected (flashrom)')
+            ->assertSee($board->error)->assertDontSee('private log line');
+        $cm->update(['report_token' => 'another-attempt']);
+        $panel->call('$refresh')->assertDontSee('SPI flash not detected')->assertSee($board->error);
+    }
+
     public function test_the_tile_says_what_to_do_next_for_the_board_prepared_last()
     {
         $panel = Livewire::test(UsbPrepPanel::class)->call('start');

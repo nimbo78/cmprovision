@@ -39,6 +39,17 @@ def snapshot():
 
 
 class DiagnosticResultTest(unittest.TestCase):
+    def test_text_fallback_uses_the_cause_on_the_card_table_and_footer(self):
+        data = snapshot()
+        module = data['modules'][0]
+        module.update(state='fail', phase='failed', cause='EEPROM: no SPI chip',
+                      detail='Error during preinstall. Return code 1.', percent=None, speed=None, eta=None)
+        self.assertEqual(w.table_rows([module], [])[0][2], module['cause'])
+        for view in ('desk', 'engineer', 'flow'):
+            screen = w.frame(data, 160, 40, view=view, now=1001).plain()
+            self.assertIn(module['cause'], screen)
+            self.assertNotIn('Error during preinstall', screen)
+
     def test_text_fallback_reports_only_confirmed_boot_and_keeps_module_advice(self):
         data = snapshot()
         module = data['modules'][0]
@@ -479,6 +490,23 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(new, data['palette'])
             self.assertTrue(w.wanted(data, True))
 
+    def test_usb_c_monitor_starts_auto_only_for_an_external_display_connector(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('card0-eDP-1', 'card0-DPI-1', 'card0-DSI-1', 'card0-Writeback-1', 'usb1'):
+                (root / name).mkdir()
+                (root / name / 'status').write_text('connected')
+            self.assertFalse(w.hdmi_connected(root))
+            for name in ('card2-DP-1', 'card10-USB-2'):
+                connector = root / name
+                connector.mkdir()
+                status = connector / 'status'
+                status.write_text('connected')
+                self.assertTrue(w.wanted({'mode': 'auto'}, w.hdmi_connected(root)))
+                self.assertFalse(w.wanted({'mode': 'off'}, w.hdmi_connected(root)))
+                status.unlink()
+                self.assertFalse(w.hdmi_connected(root))
+
     def test_off_auto_on_and_both_connectors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -802,7 +830,8 @@ class OfflineSwitchNavigationTest(unittest.TestCase):
         rack['blocks'][0]['ports'][0]['state'] = 'quiet'
         spare['blocks'][0]['ports'][0]['state'] = 'unrecognized'
         text = w.frame(data, 160, 40, view='desk', now=1001).plain()
-        self.assertIn('1 unrecognized/quiet ports', text)
+        self.assertIn('1 link only', text)
+        self.assertNotIn('1 unrecognized', text)
         self.assertIn('OFFLINE / spare', text)
 
     def tour_frames(self, read_snapshot, moments, keys=None):
@@ -911,6 +940,32 @@ class UnknownDevicesTest(unittest.TestCase):
         self.assertIn('UNR', line)
         self.assertIn('10:e9:92:12:34:56', line)
 
+    def test_unrecognized_device_gets_one_card_and_one_row_separate_from_a_quiet_link(self):
+        data = snapshot()
+        data.update(modules=[], recognized=[], counts={}, unknown=[
+            dict(port='rack Gi0/2', state='unrecognized', name='test-ap', mac='02:00:00:00:00:42'),
+            dict(port='rack Gi0/3', state='quiet', name='quiet port')])
+        for view in ('desk', 'flow', 'engineer'):
+            text = w.frame(data, 140, 42, view=view, now=1001).plain()
+            self.assertIn('UNR 1', text.splitlines()[1])
+            self.assertIn('UNRECOGNIZED', text)
+            self.assertIn('test-ap', text)
+            self.assertNotIn('CYCLE ', text)
+            self.assertNotIn('Waiting for', text)
+            if view == 'desk':
+                self.assertEqual(text.count('rack Gi0/2 / test-ap'), 1)
+                self.assertIn('LNK', self.row(text, 'rack Gi0/3 / quiet port'))
+            if view == 'flow':
+                self.assertNotIn('quiet port', text)
+
+    def test_unrecognized_does_not_push_the_silent_count_off_a_short_console(self):
+        unknown = [dict(port=f'rack Gi0/{i}', state='unrecognized', name=f'device-{i}') for i in range(1, 13)]
+        text = self.frame(unknown, cols=60, recognized=[dict(port='rack Gi0/14', state='recognized', name='sensor')],
+                          counts=dict(stale=1))
+        line = text.splitlines()[2]
+        self.assertIn('UNR 12', line)
+        self.assertIn('STALE 1', line)
+
     def test_a_quiet_link_is_lnk_and_the_modules_come_first(self):
         text = self.frame([dict(port='sw01 Gi0/7', state='quiet', name='unknown device', mac=None, detail='link is up, nothing sent from it', says=False)])
         self.assertIn('LNK', self.row(text, 'sw01 Gi0/7 / unknown device'))
@@ -951,7 +1006,7 @@ class RecognizedSensorTest(unittest.TestCase):
             self.assertIn('Flashed by wlanpi-da2', text, view)
         text = w.frame(data, 137, 38, view='desk', now=1001).plain()
         self.assertIn('OURS', text)
-        self.assertNotIn('unrecognized/quiet ports', text)
+        self.assertNotIn('unrecognized', text)
         self.assertIn('CARD 1/1', text)
 
 

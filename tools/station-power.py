@@ -122,13 +122,17 @@ def panel(request, run=subprocess.run):
     if not isinstance(request, dict): raise PowerError('Invalid panel request.')
     operation = request.get('operation')
     allowed = {'status': {'operation'}, 'prepare': {'operation', 'action'},
+               'usb-menu': {'operation'}, 'usb-apply': {'operation', 'action', 'token'},
+               'usb-cancel': {'operation', 'token'},
                'confirm': {'operation', 'token', 'interrupt'}, 'cancel': {'operation', 'token'},
                'appearance': {'operation'}, 'set-appearance': {'operation', 'mode'},
                'screen-timeout': {'operation'}, 'set-screen-timeout': {'operation', 'seconds'}}
     if not isinstance(operation, str) or operation not in allowed or set(request) != allowed[operation]:
         raise PowerError('Invalid panel operation.')
     if operation == 'prepare' and request['action'] not in ACTIONS: raise PowerError('Unknown power action.')
-    if operation in ('confirm', 'cancel') and (not isinstance(request['token'], str) or not re.fullmatch('[0-9a-f]{64}', request['token'])):
+    if operation == 'usb-apply' and request['action'] not in ('prep', 'batch', 'stop'):
+        raise PowerError('Unknown USB action.')
+    if 'token' in request and (not isinstance(request['token'], str) or not re.fullmatch('[0-9a-f]{64}', request['token'])):
         raise PowerError('Invalid confirmation ticket.')
     if operation == 'confirm' and type(request['interrupt']) is not bool: raise PowerError('Invalid interruption confirmation.')
     if operation == 'set-appearance' and (not isinstance(request['mode'], str) or request['mode'] not in ('light', 'dark', 'auto')):
@@ -137,12 +141,14 @@ def panel(request, run=subprocess.run):
         raise PowerError('Invalid FPMS screen timeout.')
     # The system manager starts this short-lived command OUTSIDE the display's sandbox,
     # under www-data. Thus SQLite is never opened by root and FPMS keeps ProtectSystem/NNP.
+    # Starting a borrowed rpiboot can require a fresh Utility OS integrity check.
+    limit = 60 if operation == 'usb-apply' else 10
     command = ['/usr/bin/systemd-run', '--quiet', '--pipe', '--wait', '--collect', '--uid=www-data',
-               '--property=RuntimeMaxSec=10s', '--property=TimeoutStopSec=1s',
+               f'--property=RuntimeMaxSec={limit}s', '--property=TimeoutStopSec=1s',
                '--unit=cmprovision-panel-power-' + uuid.uuid4().hex,
                '/usr/bin/php', '/var/lib/cmprovision/artisan', 'station:power', '--json']
     try:
-        result = run(command, input=json.dumps(request), timeout=12, capture_output=True, text=True, check=False)
+        result = run(command, input=json.dumps(request), timeout=limit + 2, capture_output=True, text=True, check=False)
         response = json.loads(result.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise PowerError('The local power controller did not answer.') from error

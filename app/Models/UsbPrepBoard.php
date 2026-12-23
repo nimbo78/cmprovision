@@ -22,6 +22,15 @@ class UsbPrepBoard extends Model
         return $this->hasOne(Cm::class, 'serial', 'serial');
     }
 
+    /** A module can already describe a later run while this USB attempt is still listed. */
+    public function matchesAttempt(): bool
+    {
+        $cm = $this->module;
+        return $cm?->report_token && $this->run && hash_equals($this->run, hash('sha256', $cm->report_token))
+            && $cm->mac === $this->mac && $cm->cid && strcasecmp($this->cid, $cm->cid) === 0
+            && $cm->project_id === $this->project_id;
+    }
+
     /** Re-provision must check the same reservation before erasing the boot sector as at boot. */
     public function bootBlocker(?string $batchId, bool $usbBoot): ?string
     {

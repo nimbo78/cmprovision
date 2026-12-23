@@ -58,6 +58,26 @@ class CardDetailsTest(unittest.TestCase):
         self.assertFalse(details.has_run({"registered": False, "phase": "unregistered"}))
         self.assertFalse(details.has_run({"state":"recognized", "phase":"done"}))
 
+    def test_transfer_rate_only_uses_measured_bytes_during_a_live_transfer(self):
+        for phase in ("write", "verify"):
+            row = dict(state="run", phase=phase, speed=2621440)
+            self.assertEqual(details.transfer_rate(row), "2.5 MiB/s")
+            for speed in (0, -1, True, None, "1000", 10 ** 400, float("inf"), float("nan")):
+                self.assertEqual(details.transfer_rate(dict(row, speed=speed)), "")
+            for state in ("stale", "fail", "ok"):
+                self.assertEqual(details.transfer_rate(dict(row, state=state)), "")
+        self.assertEqual(details.transfer_rate(dict(row, phase="firstboot")), "")
+        self.assertEqual(details.transfer_rate(dict(speed=1000)), "")
+
+    def test_compact_rate_uses_the_module_and_requires_an_unambiguous_port(self):
+        port = dict(port_id="first", link_up=True, speed=100, serials=["s1"])
+        row = dict(port_id="first", serial="s1", state="run", phase="write")
+        for speed, caption in [(1, "<0.1M"), (2621440, "2.5M"), (117.4*1048576, "117M")]:
+            self.assertEqual(details.transfer_rate(dict(row, speed=speed), port=port), caption)
+        for changes in (dict(port_id="other"), dict(serial="other"), dict(state="ok"), dict(speed=0)):
+            device = dict(row, speed=2621440) | changes
+            self.assertEqual(details.transfer_rate(device, port=port), "")
+
     def test_diagnostics_include_when_and_how_and_the_next_action(self):
         sensor = {"diagnostics":{"source":"USB", "received_at":100, "issues":[
             {"title":"Storage missing", "advice":"Reseat the module"}]}}

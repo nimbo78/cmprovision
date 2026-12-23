@@ -3,6 +3,15 @@ from collections import deque
 from display_details import entries, record
 
 
+def unrecognized(data):
+    return [row for row in entries(data.get("unknown")) if row.get("state") == "unrecognized"]
+
+
+def device_cards(data):
+    """A link alone has no device to rotate through. Keep it in the port table and diagnostics."""
+    return entries(data.get("modules")) + entries(data.get("recognized")) + unrecognized(data)
+
+
 def passports(data, *, include_stations=False):
     """Observed endpoints remain separate from run counts and the production queue."""
     cards = entries(data.get("modules")) + entries(data.get("recognized")) + entries(data.get("unknown"))

@@ -25,8 +25,10 @@ import tempfile
 import textwrap
 import time
 
-from hdmi_output import hdmi_resolution
+from hdmi_output import connected_outputs, hdmi_resolution
+from display_details import failure_summary, transfer_rate
 from display_management import setup_url
+from hdmi_rotation import device_cards, unrecognized
 
 CONFIG = Path('/etc/default/cmprovision-wallboard.json')
 RUNTIME = Path('/run/cmprovision-wallboard')
@@ -94,13 +96,7 @@ def atomic_json(path, data, private=False):
 
 
 def hdmi_connected(root=Path('/sys/class/drm')):
-    for path in root.glob('card*-HDMI-A-*/status'):
-        try:
-            if path.read_text().strip() == 'connected':
-                return True
-        except OSError:
-            pass
-    return False
+    return next(connected_outputs(root), None) is not None
 
 
 def wanted(config, connected, first_setup=False):
@@ -158,7 +154,7 @@ def watch():
                 if not desired:
                     fresh, failures = True, 0
                 last_check = now
-            state = dict(state='displaying' if active else ('error' if desired else ('off' if config['mode'] == 'off' else 'waiting for HDMI')),
+            state = dict(state='displaying' if active else ('error' if desired else ('off' if config['mode'] == 'off' else 'waiting for display')),
                          connected=connected, mode=config['mode'])
             if active and desired:
                 configure_console(framebuffer_size())
@@ -372,7 +368,8 @@ CHIP = ['    .--------------------.', ' +--|    WLAN Pi M4+     |--+',
         ' |     | .--------. |      |', ' |     | |  eMMC  | |      |',
         " |     | '--------' |      |", " |     '------------'      |", ' +--+--+--+--+--+--+--+--+--+',
         '    |  |  |  |  |  |  |  |']
-INK = {'ok': 'good', 'run': 'run', 'verify': 'verify', 'fail': 'fail', 'stale': 'warn', 'unknown': 'dim', 'recognized': 'accent'}
+INK = {'ok': 'good', 'run': 'run', 'verify': 'verify', 'fail': 'fail', 'stale': 'warn', 'unknown': 'dim',
+       'recognized': 'accent', 'unrecognized': 'warn'}
 
 
 def module_ink(module):
@@ -382,7 +379,7 @@ def module_ink(module):
 
 def identity(module):
     """The line under a module's name: its MAC under a host name; its serial under a name that already is the MAC."""
-    if module.get('state') == 'recognized':
+    if module.get('state') in ('recognized', 'unrecognized'):
         return safe(module.get('mac'))
     if module.get('hostname'):
         return safe(module.get('mac') or module.get('serial'))
@@ -390,6 +387,10 @@ def identity(module):
 
 
 def phase(module):
+    if module.get('state') == 'unrecognized':
+        return 'UNRECOGNIZED'
+    if module.get('state') == 'quiet':
+        return 'LINK ONLY'
     if module.get('state') == 'recognized':
         return 'OUR SENSOR'
     if module.get('state') == 'stale':
@@ -508,6 +509,7 @@ def header(c, data, now):
     counts = data.get('counts', {})
     rescue = rescue_banner(data)
     label = usb_prep_label(data, now, compact=True)
+    unr = len(unrecognized(data))
     prep = f'[{label}]' if label else ''
     if c.cols >= 100:
         # Six columns by three rows are roughly square in a console font.
@@ -517,12 +519,14 @@ def header(c, data, now):
         # The name sits on the middle row of the three-row mark, two columns from it.
         c.text(8, 1, 'cmprovision', 'fg')
         c.text(21, 1, 'PROVISIONING STAND', 'dim')
-        x = max(48, c.cols - 36)
+        x = c.cols - (40 if unr else 36)
         if prep:
             c.text(42, 1, prep, 'warn')
         c.text(x, 0, safe(data.get('host')) + ' / HDMI', 'dim')
         count_line = ('LOCAL %02d  OURS %02d  DONE %02d' % (len(data.get('modules', [])), len(data.get('recognized', [])), counts.get('done', 0))) if data.get('recognized') else ('ON STAND %02d   DONE %02d' % (len(data.get('modules', [])), counts.get('done', 0)))
         c.text(x, 1, count_line, 'good')
+        if unr:
+            c.text(x + len(count_line) + 2, 1, 'UNR %d' % unr, 'warn')
         c.text(x, 2, 'RUN %02d  FAIL %02d  STALE %02d' % (counts.get('running', 0), counts.get('failed', 0), counts.get('stale', 0)), 'warn')
         if rescue:
             c.text(0, 3, rescue, 'accent' if data['rescue_wifi'].get('active') else 'warn')
@@ -537,8 +541,11 @@ def header(c, data, now):
         c.text(c.cols - len(prep), 0, prep, 'warn')
     c.text(0, 1, 'PROJECT: ' + safe(data.get('project') or 'none active'), 'dim')
     local = ('LOCAL %d / OURS %d' % (len(data.get('modules', [])), len(data.get('recognized', [])))) if data.get('recognized') else ('ON STAND %d' % len(data.get('modules', [])))
-    c.text(0, 2, local + ' / DONE %d / RUN %d / FAIL %d / STALE %d' %
-           (counts.get('done', 0), counts.get('running', 0), counts.get('failed', 0), counts.get('stale', 0)), 'warn')
+    if unr:
+        local += ' / UNR %d' % unr
+    summary = local + ' / DONE %d / RUN %d / FAIL %d / STALE %d' % (
+        counts.get('done', 0), counts.get('running', 0), counts.get('failed', 0), counts.get('stale', 0))
+    c.text(0, 2, summary if len(summary) <= c.cols else summary.replace(' / ', ' '), 'warn')
     if rescue:
         c.text(0, 3, rescue, 'accent' if data['rescue_wifi'].get('active') else 'warn')
     y = 4 if rescue else 3
@@ -664,6 +671,9 @@ def industrial_ports(c, x, y, width, height, switch, tick, by_serial, by_locatio
                     link += '/' + power
             if is_copper or fiber_link_row:
                 c.marquee(px, top + 2, link, tile_width, reading_ink)
+                rate = transfer_rate(members[0], port=port) if members else ''
+                if rate and len(link) + 1 + len(rate) <= tile_width:
+                    c.text(px + tile_width - len(rate), top + 2, rate, ink)
             else:
                 endpoint += ' / ' + link
             c.marquee(px, top + 1, endpoint, tile_width, 'fg')
@@ -724,7 +734,11 @@ def ports(c, x, y, width, height, switches, modules, tick, host=None, observatio
                 endpoint = port_endpoint(port, host, modules=members, observed=observed)
                 if not endpoint and (port.get('link_up') is True or power_ink == 'good'):
                     endpoint = 'No ID'
-                c.text(px, py, '[' + (number + ' ' + mark.strip())[:pitch-3].ljust(pitch-3) + ']', ink)
+                title = number + ' ' + mark.strip()
+                rate = transfer_rate(members[0], port=port) if members else ''
+                if rate and len(title) + 1 + len(rate) <= pitch-3:
+                    title += ' ' + rate
+                c.text(px, py, '[' + title[:pitch-3].ljust(pitch-3) + ']', ink)
                 c.marquee(px+1, py+1, endpoint, pitch-2, 'fg')
                 reading_ink = {'bad': 'fail', 'warn': 'warn'}.get(power_ink, 'dim')
                 c.marquee(px+1, py+2, 'Link ' + link + '  PoE ' + power, pitch-2, reading_ink)
@@ -765,12 +779,12 @@ def detail(c, x, y, width, module, now, height=15):
         c.wrap(x, y, 'Waiting for a connected module. Plug Ethernet into the provisioning switch.', width, 4, 'dim')
         return
     ink = 'warn' if module.get('slow_write') else module_ink(module)
-    if module.get('state') == 'recognized':
+    if module.get('state') in ('recognized', 'unrecognized'):
         c.marquee(x, y, module['name'], width, 'accent')
         c.text(x, y + 1, identity(module), 'dim', width)
         c.marquee(x, y + 2, module['port'], width, 'dim')
-        c.text(x, y + 4, 'OUR SENSOR', 'accent', width)
-        c.wrap(x, y + 6, module.get('detail') or 'Verified sensor', width, 3, 'fg')
+        c.text(x, y + 4, phase(module), ink, width)
+        c.wrap(x, y + 6, module.get('detail') or ('Verified sensor' if module['state'] == 'recognized' else ''), width, 3, 'fg')
         return
     hardware = hardware_lines(module)
     if hardware and height < 15:
@@ -779,7 +793,7 @@ def detail(c, x, y, width, module, now, height=15):
         c.text(x, y + 1, identity(module), 'dim', width)
         c.marquee(x, y + 2, module['port'], width, 'dim')
         c.text(x, y + 3, phase(module), ink, width)
-        result = module.get('detail') if module.get('state') in ('fail', 'stale') else progress_text(module)
+        result = failure_summary(module) or progress_text(module)
         c.marquee(x, y + 4, result or 'CYCLE ' + duration(module.get('cycle')), width, ink)
         for offset, line in enumerate(hardware):
             c.marquee(x, y + 5 + offset, line, width, storage_ink(module) if offset == 1 else 'fg')
@@ -800,8 +814,9 @@ def detail(c, x, y, width, module, now, height=15):
     c.text(x, y + 7, run_timing(module) or 'CYCLE ' + duration(module.get('cycle')), 'fg', width)
     diag = module.get('diagnostics')
     c.text(x, y + 9, ('DIAG: ' + diag['source'] + ' / ' + age(diag['received_at'], now)) if diag else 'DIAG: no snapshot', 'dim', width)
-    if module.get('detail'):
-        c.wrap(x, y + 10, module['detail'], width, 1 if module.get('hardware') else 2, ink)
+    detail = failure_summary(module) or module.get('detail')
+    if detail:
+        c.wrap(x, y + 10, detail, width, 1 if module.get('hardware') else 2, ink)
     for offset, line in enumerate(hardware):
         c.marquee(x, y + 11 + offset, line, width, storage_ink(module) if offset == 1 else 'fg')
 
@@ -832,7 +847,8 @@ def table_rows(modules, unknown):
     that says what it is over LLDP or CDP, or only who made its adapter): so the table tells what was plugged into the switch."""
     rows = []
     for m in modules:
-        result = (m.get('detail') or 'Verified sensor') if m.get('state') == 'recognized' else (progress_text(m) or ((m.get('detail') or 'Cycle ' + duration(m.get('cycle'))) + slow_suffix(m)))
+        result = (m.get('detail') or 'Verified sensor') if m.get('state') == 'recognized' else (
+            failure_summary(m) or progress_text(m) or (m.get('detail') or 'Cycle ' + duration(m.get('cycle'))) + slow_suffix(m))
         ink = 'warn' if (m.get('slow') or m.get('slow_write')) and m['state'] == 'run' else module_ink(m)
         rows.append((safe(m['port']) + ' / ' + safe(m['name']), phase(m), result, ink))
     for u in unknown:
@@ -867,7 +883,7 @@ def table(c, y, modules, tick, unknown=()):
 def flow(c, data, module, now, tick):
     y = header(c, data, now)
     c.text(0, y, '[ WLAN Pi M4+ ] ---> [ SWITCH / PoE ] ---> [ CM4 SENSOR FLEET ]', 'accent')
-    modules = data.get('modules', []) + data.get('recognized', [])
+    modules = device_cards(data)
     columns = 3 if c.cols >= 150 else (2 if c.cols >= 90 else 1)
     width = (c.cols - (columns - 1) * 2) // columns
     card_height = 8
@@ -878,11 +894,14 @@ def flow(c, data, module, now, tick):
         x, cy = (i % columns) * (width + 2), y + 2 + (i // columns) * (card_height + 1)
         c.box(x, cy, width, card_height, m['port'] + ' / ' + m['name'])
         ink = module_ink(m)
-        for j, line in enumerate(['.-----.', '| CM4 |', "'-----'"]):
+        symbol = 'UNR' if m.get('state') == 'unrecognized' else 'CM4'
+        for j, line in enumerate(['.-----.', f'| {symbol} |', "'-----'"]):
             c.text(x + 2, cy + 2 + j, line, ink)
         c.text(x + 12, cy + 2, phase(m), ink, width - 14)
-        c.text(x + 12, cy + 3, (m.get('detail') or 'Verified sensor') if m.get('state') == 'recognized' else (progress_text(m) or ((str(m['percent']) + '%') if m.get('percent') is not None else m.get('detail'))), ink, width - 14)
-        if m.get('state') != 'recognized':
+        result = (m.get('detail') or 'Verified sensor') if m.get('state') == 'recognized' else (
+            failure_summary(m) or progress_text(m) or (str(m['percent']) + '%' if m.get('percent') is not None else m.get('detail')))
+        c.marquee(x + 12, cy + 3, result, width - 14, ink)
+        if m.get('state') not in ('recognized', 'unrecognized'):
             c.text(x + 12, cy + 4, 'CYCLE ' + duration(m.get('cycle')), 'dim', width - 14)
         c.text(x + 2, cy + 6, identity(m), 'dim', width - 4)
     if not modules:
@@ -922,7 +941,9 @@ def engineer(c, data, module, now, tick):
                     if module.get('port_id') and port.get('port_id') == module['port_id']:
                         fields = [('Link', link_reading(port)[0]), ('PoE', power_reading(port)[0])]
                         fields += observed_rows(module, port) + physical_rows(port, switch)
-        c.marquee(0, y+2, module.get('detail') or 'Network observation', c.cols, 'board')
+        if module.get('state') != 'port':
+            c.text(0, y+1, phase(module), module_ink(module), c.cols)
+        c.marquee(0, y+2, module.get('detail') or module.get('mac') or 'Network observation', c.cols, 'board')
         for i, (label, value) in enumerate(fields[:max(0, c.rows-y-10)]):
             c.marquee(0, y+4+i, label+'  '+value, c.cols, 'fg')
         return
@@ -957,7 +978,8 @@ def engineer(c, data, module, now, tick):
     if run:
         c.marquee(x, dy+8, run, c.cols-x, 'fg')
     diag = module.get('diagnostics')
-    c.wrap(x, dy + 6, (diag['title'] if diag else module.get('detail')) or 'No diagnostic snapshot yet.', c.cols - x, 2, ink)
+    finding = module.get('cause') or (diag or {}).get('title') or module.get('detail')
+    c.wrap(x, dy + 6, finding or 'No diagnostic snapshot yet.', c.cols - x, 2, ink)
     if diag:
         c.text(x, dy + 9, 'DIAG ' + diag['source'] + ' / ' + age(diag['received_at'], now), 'dim')
         facts = diag['facts']
@@ -970,7 +992,7 @@ def engineer(c, data, module, now, tick):
     c.text(0, below + 1, ' -> '.join(p.upper() for p in phases), 'dim')
     c.text(0, below + 2, 'REPORTED STEPS: ' + ', '.join(p.upper() for p in module.get('steps', []) if p in phases), ink)
     issues = (diag or {}).get('issues', [])
-    evidence = issues[0].get('evidence') if issues else None
+    evidence = module.get('reason') or (issues[0].get('evidence') if issues else None) or failure_summary(module)
     available = c.rows - 5 - (below + 4)
     # Keep a row for the result even when the connection strip fills both header rows.
     c.wrap(0, below + 4, 'EVIDENCE: ' + (evidence or module.get('detail') or 'No recognized warning in the saved snapshot.'),
@@ -1006,7 +1028,7 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
     modules = data.get('modules', [])
     switches = data.get('switches', [])
     online = [s for s in switches if s.get('answering') is not False]
-    cards = passports(data, include_stations=paused) if view == 'engineer' else modules + data.get('recognized', [])
+    cards = passports(data, include_stations=paused) if view == 'engineer' else device_cards(data)
     module = cards[selected % len(cards)] if cards else None
     if view == 'auto':
         view = 'engineer' if module and module['state'] in ('fail', 'stale') else 'desk'
@@ -1026,12 +1048,15 @@ def frame(data, cols, rows, selected=0, view='auto', now=None, tick=0, paused=Fa
         c.text(0, rows - 4, '! DATA STALE / last successful snapshot ' + age(data.get('generated_at'), now), 'fail')
     elif problems:
         m = problems[tick % len(problems)]
-        c.marquee(0, rows - 4, '! ' + m['port'] + ': ' + (m.get('detail') or phase(m)), cols, 'fail')
+        c.marquee(0, rows - 4, '! ' + m['port'] + ': ' + (failure_summary(m) or phase(m)), cols, 'fail')
     elif view != 'desk' and len(online) < len(switches):
         c.text(0, rows - 4, '! A switch is offline.', 'warn')
     else:
-        unknown = sum(p.get('state') in ('unrecognized', 'quiet') for s in online for b in s['blocks'] for p in b['ports'])
-        c.text(0, rows - 4, ('! %d unrecognized/quiet ports. Open Ports in the web UI.' % unknown) if unknown else 'READ ONLY / ' + safe(data.get('clock')), 'warn' if unknown else 'dim')
+        states = [p.get('state') for s in online for b in s['blocks'] for p in b['ports']]
+        notices = [(states.count('unrecognized'), 'unrecognized'), (states.count('quiet'), 'link only')]
+        summary = ' / '.join(f'{n} {label}' for n, label in notices if n)
+        c.text(0, rows - 4, ('! ' + summary + '. Open Ports in the web UI.') if summary else
+               'READ ONLY / ' + safe(data.get('clock')), 'warn' if summary else 'dim')
     if rows < 30:
         # Short consoles keep their card height; the otherwise empty footer row holds scrolling links.
         network_strip(c, data, rows - 3, limit=1)
@@ -1403,7 +1428,7 @@ def display(screen):
                 previous = pool[selected % len(pool)] if pool else None
                 identity_key = card_key(previous) if previous else None
                 data = update
-                cards = data['modules'] + data.get('recognized', [])
+                cards = device_cards(data)
                 paused_profiles = passports(data, include_stations=True)
                 profiles = [m for m in paused_profiles if not m.get('station_kind')]
                 rotation.observe(profiles)

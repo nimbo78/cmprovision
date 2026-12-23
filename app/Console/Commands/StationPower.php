@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\FpmsUsbPrep;
 use App\Services\StationPower as Power;
 use App\Support\FpmsPanelSettings;
 use Illuminate\Console\Command;
@@ -28,6 +29,7 @@ class StationPower extends Command
                 'set-appearance' => $this->appearance($request, true),
                 'screen-timeout' => $this->screenTimeout($request, false),
                 'set-screen-timeout' => $this->screenTimeout($request, true),
+                'usb-menu', 'usb-apply', 'usb-cancel' => app(FpmsUsbPrep::class)->handle($request),
                 default => throw new \InvalidArgumentException('Unknown power operation.'),
             };
             $this->line(json_encode(['ok' => true, 'result' => $result], JSON_THROW_ON_ERROR));

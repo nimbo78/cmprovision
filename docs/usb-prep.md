@@ -4,6 +4,8 @@
 
 [Operations](operations.md) · [Full USB provisioning](usb-provisioning.md) · [M4+ hardware](hardware/wlanpi-m4-plus.md)
 
+Both USB modes can also be started and stopped from the [HyperPixel or Waveshare panel](fpms-display.md#usb-modes). The panel uses the active project for USB → ETH.
+
 ## Write one project to a batch of CM4s
 
 The **USB → ETH** badge identifies the hybrid workflow. USB starts the board and Ethernet carries the image. The Dashboard shows the badge during review. Once **Accepting USB boards** appears, the badge stays on HDMI and HyperPixel until **Stop**. Small FPMS panels and text HDMI show **USB->ETH**. The **USB Prep** badge on these displays is reserved for the timed bootloader-only mode.

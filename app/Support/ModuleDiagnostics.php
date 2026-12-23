@@ -94,20 +94,68 @@ class ModuleDiagnostics
         return ['version' => 1, 'context' => $context, 'facts' => $facts, 'sections' => $sections];
     }
 
+    /** Only the failure snapshot for this target can refine a provisioning error. */
+    public static function failureReport(Cm $cm): ?array
+    {
+        $report = $cm->storage_diagnostics;
+        if (($report['context'] ?? '') !== 'failure'
+            || ($report['facts']['target'] ?? '') !== ($cm->provisioning_storage ?: '/dev/mmcblk0'))
+            return null;
+
+        // A resumed write keeps its previous snapshot until the new executor reports.
+        foreach ($cm->timeline ?? [] as $step)
+            if (isset($step['from'], $step['at']) && $step['at'] > ($cm->storage_diagnostics_at?->getTimestamp() ?? 0))
+                return null;
+        return $report;
+    }
+
+    /** Only interpret flashrom output when the EEPROM step itself failed. */
+    public static function eepromFailure(Cm $cm): ?string
+    {
+        if ($cm->eeprom_result !== 'failed' || !str_starts_with((string) $cm->phase_detail, 'Error during preinstall'))
+            return null;
+
+        $log = (string) $cm->pre_script_output;
+        return match (true) {
+            str_contains($log, 'No EEPROM/flash device found') => 'no-spi',
+            (bool) preg_match('/pieeprom\.bin: FAILED|did NOT match/', $log) => 'mismatch',
+            (bool) preg_match('/curl: \(\d+\)/', $log) => 'download',
+            default => 'flash',
+        };
+    }
+
+    /** Ignore earlier requests that may have succeeded on retry and commands echoed by sh -v. */
+    public static function postinstallHttpStatus(Cm $cm): ?string
+    {
+        if ($cm->phase_detail !== 'Error during postinstall. Return code 22.')
+            return null;
+        return preg_match('/^curl: \(22\) The requested URL returned error: ([45]\d\d)\s*\z/m', (string) $cm->post_script_output, $m)
+            ? $m[1] : null;
+    }
+
     // Older runs diagnosed a broken pipe before seeing dd's write error. Preserve the log and exit codes.
     public static function failureDetail(Cm $cm): string
     {
         $detail = (string) $cm->phase_detail;
         if (!str_starts_with($detail, 'Error during dd.') || !str_contains($detail, 'the decompressor stopped accepting data'))
             return $detail;
-        $report = $cm->storage_diagnostics;
-        $target = $cm->provisioning_storage ?: '/dev/mmcblk0';
-        if (($report['context'] ?? '') !== 'failure' || ($report['facts']['target'] ?? '') !== $target)
+        $report = self::failureReport($cm);
+        if (!$report)
             return $detail;
-        $device = preg_quote(basename($target), '/');
+        $device = preg_quote(basename($report['facts']['target']), '/');
         if (!preg_match('/I\/O error(?: on|,) dev '.$device.'\b.*(?:\(WRITE\)|lost async page write)/mi', $report['sections']['kernel'] ?? ''))
             return $detail;
         return preg_replace('/the decompressor stopped accepting data[^.]*/', 'the storage device reported an I/O error during write', $detail);
+    }
+
+    /** Ignore messages from other controllers, including a separate SDIO Wi-Fi host. */
+    public static function busyLine(array $report): ?string
+    {
+        $host = $report['facts']['host'] ?? '';
+        if (!preg_match('/^mmc[0-9]+$/D', $host))
+            return null;
+        return preg_match('/^.*\b'.$host.': Card stuck being busy!.*$/m', $report['sections']['kernel'] ?? '', $match)
+            ? trim($match[0]) : null;
     }
 
     public static function summary(?array $report, ?string $onlyGroup = null): ?array
@@ -122,10 +170,10 @@ class ModuleDiagnostics
             $issues[] = compact('code', 'severity', 'title', 'advice', 'evidence', 'group');
         };
         $host = preg_match('/^mmc[0-9]+$/', $facts['host'] ?? '') ? $facts['host'] : null;
-        if ($host && preg_match('/^.*'.preg_quote($host, '/').': Card stuck being busy!.*$/m', $kernel, $match))
+        if (($busy = self::busyLine($report)) !== null)
             $add('mmc_busy', $missing ? 'error' : 'warning', $missing ? 'MMC storage did not initialize' : 'MMC initialization errors were reported',
                 'The MMC controller reports that the card stays busy. Fully power off the module, check its seating and power supply, '
-                .'then compare with a known working module or card. This alone does not prove that the eMMC is faulty.', trim($match[0]));
+                .'then compare with a known working module or card. This alone does not prove that the eMMC is faulty.', $busy);
         elseif ($missing)
             $add('storage_missing', 'error', 'Configured storage was not detected',
                 'Check the storage path in the project. A CM4 Lite needs a microSD card; a CM4 with eMMC uses its on-module storage. '

@@ -112,7 +112,10 @@
                                         </td>
                                         <td>
                                             <span class="cmp-chip {{ $chip }}"><span class="dot"></span>{{ $status }}</span>
-                                            @if ($board->error)<p class="text-neg break-words">{{ $board->error }}</p>@endif
+                                            @if ($board->error)
+                                                @php($failure = $batchFailures[$board->serial] ?? null)
+                                                <p class="text-neg break-words" title="{{ $failure['detail'] ?? $board->error }}">{{ $failure['label'] ?? $board->error }}</p>
+                                            @endif
                                         </td>
                                         <td class="text-right">
                                             @if ($silent)
@@ -147,7 +150,8 @@
                 @if ($latest->phase === 'done')
                     <p class="text-fg-muted">Unplug USB and power, plug it into the PoE switch</p>
                 @elseif ($latest->phase === 'failed')
-                    <p class="text-neg line-clamp-2" title="{{ $latest->phase_detail }}">{{ $latest->phase_detail }}</p>
+                    @php($failure = \App\Support\ShortCause::webFailure($latest))
+                    <p class="text-neg line-clamp-2" title="{{ $failure['detail'] }}">{{ $failure['label'] }}</p>
                 @elseif ($latest->silentFor())
                     <p class="text-fg-muted">No report for {{ intdiv($latest->silentFor(), 60) }} min: check the board and its cables</p>
                 @else

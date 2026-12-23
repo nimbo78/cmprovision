@@ -3,7 +3,7 @@
 # HDMI stand display
 
 Connect a monitor or TV to the **provisioner** to follow the bench. The native graphical display shows the active
-project, switch front panels, modules, write progress and saved diagnostics. It draws directly on HDMI
+project, switch front panels, modules, write progress and saved diagnostics. It draws directly on the external display
 and falls back to the text display on tty8 when graphics are unavailable. Both run offline on a console-only Raspberry Pi OS Lite installation.
 
 When the wallboard is enabled and the rescue Wi-Fi access point starts, HDMI automatically shows its QR code, SSID and password for 60 seconds,
@@ -34,19 +34,26 @@ These are the same secret-free network readings as FPMS, cached for 30 seconds, 
 Missing addresses show `no IP`. The rescue AP has its own status. On the text console, long details scroll in the header
 and short consoles use a footer row to preserve device-card height.
 
+## USB-C monitors
+
+Use the same **HDMI display and USB-C video** settings. Auto starts the wallboard when Linux reports a connected HDMI, DisplayPort or USB graphics connector. If several outputs are present at startup, it tries HDMI first. It uses one output at a time. The built-in panel remains independent.
+
+The source, cable and display must support video. The USB-C OTG socket on a standard CM4 carrier provides USB data and power without native DisplayPort Alt Mode. Seeing the monitor’s hub, webcam or Ethernet adapter only confirms USB data. A passive cable cannot add video to that socket.
+
+For a setup without HDMI, use a video source or graphics adapter with a supported Linux driver, an external DRM connector and atomic mode setting. Run `grep -H . /sys/class/drm/card*-*/status` and look for a connected `DP-*` or `USB-*` output. The driver must provide a free primary plane on an unused output or a free overlay plane on an active one. Install the USB graphics driver separately.
+
 ## Enable it
 
-1. Connect the provisioner's HDMI output to the monitor and select its HDMI input. Full HD is the usual target;
-   higher resolutions also work. Connect a keyboard to the provisioner if local navigation is needed.
-2. Open **Settings → Displays → HDMI display** in the web UI.
+1. Connect the monitor to the station’s video output and select the corresponding input. Full HD and
+   higher resolutions are supported. Connect a keyboard to the provisioner if local navigation is needed.
+2. Open **Settings → Displays → HDMI display and USB-C video** in the web UI.
 3. Select **Auto**, choose a screen and colors, and save. The display starts within a few seconds.
 4. Use **Alt+F1** for the normal system console and **Alt+F8** to return to the stand display. SSH remains available.
 
-After saving Auto once, no keyboard or login is needed: the enabled watcher starts at boot, detects HDMI and switches
-to the display automatically. Connecting HDMI later also starts it. The saved mode survives package updates and reboots.
+Once you save Auto, the station detects monitors at boot and during use without a keyboard or login. The saved mode survives package updates and reboots.
 
-The default is **Off**. In **Auto**, a DRM HDMI connector reporting `connected` starts the renderer.
-Disconnecting the last HDMI cable stops it. FPMS can still use the shared data reader.
+The default is **Off**. In **Auto**, an external DRM video connector reporting `connected` starts the renderer.
+Disconnecting the last external monitor stops it. FPMS can still use the shared data reader.
 **On** keeps the renderer running even when cable detection is unreliable. A monitor connected after boot can start
 in its preferred video mode while tty8 is active. Display settings take effect while provisioning continues.
 
@@ -55,7 +62,7 @@ whether someone is watching or whether the TV has selected this input. Use Off w
 
 ### Use HDMI with a HyperPixel panel
 
-Connect the monitor to HDMI and the rectangular HyperPixel 4.0 Touch to the GPIO header. Enable **HDMI display** and **FPMS display** under **Settings → Displays**. The touch menu and the HDMI wallboard can show different screens at the same time. You can connect HDMI while using the touch menu. The wallboard uses a separate display pipeline for the monitor. Tests on `station-a` paired the 800 × 480 landscape HyperPixel first with a 3440 × 1440 monitor, then with a 1920 × 1080 TV. [HyperPixel setup](fpms-display.md#hyperpixel-40-touch)
+Connect the monitor to HDMI and the rectangular HyperPixel 4.0 Touch to the GPIO header. Enable **HDMI display and USB-C video** and **FPMS display** under **Settings → Displays**. The touch menu and the HDMI wallboard can show different screens at the same time. You can connect HDMI while using the touch menu. The wallboard uses a separate display pipeline for the monitor. Tests on `station-a` paired the 800 × 480 landscape HyperPixel first with a 3440 × 1440 monitor, then with a 1920 × 1080 TV. [HyperPixel setup](fpms-display.md#hyperpixel-40-touch)
 
 ### Choose a GPIO panel before first boot
 
@@ -82,6 +89,8 @@ Choose the view in Settings or press **V** on the station keyboard.
 - **Automatic** tours the stand, including each switch map, then shows one device in detail for one rotation interval. The next tour shows a different device. A newly failed run opens its diagnostics immediately during automatic playback. Simultaneous failures are shown in turn. **Space** holds the current screen.
 
 Use **Time per slide** to set separate durations for the switch map, device cards and device diagnostics. Each accepts 5–60 seconds. The default is 12 seconds, and an upgrade carries the previous interval into all three fields. **←** and **→** select a device.
+For a failed device, look for the short cause in the table, device card and bottom alert. `EEPROM not detected` refers to bootloader flash. `MMC busy at startup` means the target did not initialize and its controller reported a busy card. `Post-install: HTTP 403` indicates a rejected request after writing. If the station has no diagnosis, the display keeps the available error text.
+
 Use **Show in Auto** to choose which slide types appear. Clear **Device card** and **Device diagnostics** for a map-only cycle. When diagnostics is cleared, new failures still appear in port status and the device list.
 **Space** pauses or resumes rotation. A local view choice lasts until the renderer stops. Settings defines the next start.
 
@@ -89,7 +98,7 @@ Use **Show in Auto** to choose which slide types appear. Clear **Device card** a
 
 ### Full switch map
 
-In **Settings → Displays → HDMI display**, set **Screen** to **Full switch map**, or press **V** on the station keyboard to cycle to it. The switch list and **S/N** identify the chassis. On the map, `[` and `]` select the previous and next switch. In **Stand console** those keys page through port banks, so you can keep a device card beside the ports.
+In **Settings → Displays → HDMI display and USB-C video**, set **Screen** to **Full switch map**, or press **V** on the station keyboard to cycle to it. The switch list and **S/N** identify the chassis. On the map, `[` and `]` select the previous and next switch. In **Stand console** those keys page through port banks, so you can keep a device card beside the ports.
 
 - **24 copper ports** fit in two banks of twelve. Odd ports sit above even ports, and the device table fits below the four SFP or SFP+ uplinks.
 - **48 copper ports** occupy four banks of twelve. Read ports 1–24 across the upper half, then 25–48 across the lower half. The four uplinks have their own row below the copper ports.
@@ -116,6 +125,8 @@ Look below the physical port number for the module's host name, the station name
 | --- | --- |
 | Ethernet | `1G` and `100M` are negotiated link speeds in Gbit/s and Mbit/s. `Up` means carrier is present and the speed is unknown. `Down` means no carrier. `?` means the switch supplied no reading. |
 | PoE | Watts show measured power. `On` means the switch is supplying power and the wattage is unknown. `Idle` means it is waiting for a powered device. `Off` means PoE is disabled. `Fault` and `Test` identify a fault and a test in progress. `?` means no PoE reading. |
+
+A blue `35.6M` beside the Ethernet reading means the module is writing at an average of 35.6 MiB/s. Teal shows verification speed. The green `1G` or `100M` still indicates the Ethernet link speed. The rate appears only for one active module on a live link when the whole value fits. The device card gives the rate with full units.
 
 Read the two rows independently. On assembly-west, `sensor-02` on port 1 has a gigabit link and draws 3.2 W. Port 3 supplies 6.2 W with its link down. Port 4 is empty and shows `Down` and `Idle`.
 
@@ -154,6 +165,8 @@ column says there is more. The same goes for the device name and port on the dev
 the bottom. The screen is redrawn faster only while something runs; with every text fitting nothing moves.
 
 A sensor whose temporary mark is verified with the shared station key appears as `OURS` on the port and `OUR SENSOR` in the table and rotating cards. The card identifies the station and the current marked boot. These sensors have their own `OURS` count; `LOCAL` and `DONE` still count this station's runs only.
+
+The amber **UNR** counter shows unrecognized devices. When device slides are enabled, each gets an **Unrecognized** card. Map and diagnostics views also identify them. A link without traffic appears as **Link only** and has no device slide. Neither affects provisioning totals.
 
 After the modules the table lists what a switch shows on a port where there is a device that is not a module and is not booting,
 so the table tells what was plugged in: the phase says `UNR` (an unrecognized device) or `LNK` (a link up with nothing sent from
@@ -222,12 +235,12 @@ uses the text console. To check which display packages are installed, run `dpkg-
 ```sh
 systemctl status cmprovision-wallboard cmprovision-wallboard-display cmprovision-wallboard-data
 journalctl -u cmprovision-wallboard -u cmprovision-wallboard-display -u cmprovision-wallboard-data -n 50 --no-pager
-cat /sys/class/drm/card*-HDMI-A-*/status
+grep -H . /sys/class/drm/card*-*/status
 cat /sys/class/tty/tty0/active
 sudo -u www-data /var/lib/cmprovision/artisan wallboard:snapshot
 ```
 
-If the screen is blank, check the TV input, the HDMI connector status and the saved mode. Press **Alt+F8** to select
+If the screen is blank, check the TV input, the video connector status and the saved mode. Press **Alt+F8** to select
 the wallboard again. If you see the text console, check the graphics packages and the display service journal.
 Look for `HDMI graphical display active` or `HDMI text fallback`.
 If the TV reports no signal, compare the connector's `status` and `enabled` files in `/sys/class/drm/`. A `connected` but `disabled` output has detected the cable and still needs a video mode. The web UI has the full diagnostic reports and recovery actions.

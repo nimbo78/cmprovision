@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Setting;
 use App\Models\UsbPrepBoard;
 use App\Services\Configuration\TransferWriter;
+use App\Services\FpmsUsbPrep;
 use App\Services\UsbDiagnostics;
 use App\Services\UsbPrep;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -57,6 +58,91 @@ class UsbPrepBatchStateTest extends TestCase
     {
         $this->prep->start($this->prep->reviewProject($this->project->id));
         return $this->prep->batch();
+    }
+
+    private function panel(string $operation = 'usb-menu', array $fields = []): array
+    {
+        return app(FpmsUsbPrep::class)->handle(['operation' => $operation] + $fields);
+    }
+
+    public function test_panel_bootloader_only_borrows_and_restores_rpiboot_without_a_project(): void
+    {
+        $menu = $this->panel();
+        $this->assertSame(['prep'], $menu['actions']);
+        $this->assertFalse($this->prep->active());
+        $this->assertSame('prep', $this->panel('usb-apply', ['action' => 'prep', 'token' => $menu['token']])['mode']);
+        $this->assertNull($this->prep->batch());
+        $active = $this->panel();
+        $this->assertSame(60, $active['minutes']);
+        $this->assertSame(['stop'], $active['actions']);
+        $this->assertSame('off', $this->panel('usb-apply', ['action' => 'stop', 'token' => $active['token']])['mode']);
+        $this->assertSame(['start', 'stop'], $this->rpibootActions);
+    }
+
+    public function test_panel_reviews_the_active_image_and_stops_a_batch_without_revoking_a_write(): void
+    {
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => $this->project->id]);
+        $menu = $this->panel();
+        $this->assertSame(['prep', 'batch'], $menu['actions']);
+        $this->assertSame('Fixture', $menu['project']);
+        $this->assertSame('example.img.gz', $menu['image']);
+        $this->assertArrayNotHasKey('fingerprint', $menu);
+        $this->assertFalse($this->prep->active());
+        $this->assertSame('batch', $this->panel('usb-apply', ['action' => 'batch', 'token' => $menu['token']])['mode']);
+        $batch = $this->prep->batch();
+        $running = $this->board($batch, 1, 'running');
+        $issued = $this->board($batch, 2, 'issued');
+        Setting::destroy('active_project');
+        $active = $this->panel();
+        $this->assertSame('Fixture', $active['project']);
+        $this->panel('usb-apply', ['action' => 'stop', 'token' => $active['token']]);
+        $this->assertFalse($this->prep->active());
+        $this->assertSame('running', $running->fresh()->state);
+        $this->assertSame('cancelled', $issued->fresh()->state);
+    }
+
+    public function test_panel_rejects_stale_unavailable_cancelled_and_consumed_choices(): void
+    {
+        $reject = function ($token, $action) {
+            try {
+                $this->panel('usb-apply', compact('token', 'action'));
+            } catch (\RuntimeException $error) {
+                $this->assertNotSame('', $error->getMessage());
+                return;
+            }
+            $this->fail('Stale USB confirmation accepted');
+        };
+        $reject($this->panel()['token'], 'batch');
+        $token = $this->panel()['token'];
+        $this->panel('usb-cancel', compact('token'));
+        $reject($token, 'prep');
+        $token = $this->panel()['token'];
+        $this->travel(121)->seconds();
+        $reject($token, 'prep');
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => $this->project->id]);
+        $token = $this->panel()['token'];
+        Setting::destroy('active_project');
+        $reject($token, 'batch');
+        Setting::updateOrCreate(['key' => 'active_project'], ['value' => $this->project->id]);
+        $reject($token, 'batch');
+        $token = $this->panel()['token'];
+        $this->project->update(['name' => 'Changed']);
+        $reject($token, 'batch');
+        $this->assertFalse($this->prep->active());
+        $token = $this->panel()['token'];
+        $this->prep->start();
+        $reject($token, 'batch');
+        $stop = $this->panel()['token'];
+        $this->travel(5)->seconds();
+        $this->prep->touch();
+        $reject($stop, 'stop');
+        $this->prep->stop();
+        $first = $this->startBatch();
+        $stop = $this->panel()['token'];
+        $this->prep->stop($first['id']);
+        $second = $this->startBatch();
+        $reject($stop, 'stop');
+        $this->assertSame($second['id'], $this->prep->batch()['id']);
     }
 
     private function board(array $batch, int $number, string $state): UsbPrepBoard

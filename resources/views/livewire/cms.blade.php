@@ -73,7 +73,14 @@
                         <td class="text-fg-muted whitespace-nowrap">{{ $c->provisioning_board }}</td>
                         <td>
                             @if ($c->phase === 'done')<span class="cmp-chip cmp-chip-ok">done</span>
-                            @elseif ($c->phase === 'failed')<span class="cmp-chip cmp-chip-fail">failed</span>
+                            @elseif ($c->phase === 'failed')
+                                @php($failure = \App\Support\ShortCause::webFailure($c))
+                                <div class="py-1">
+                                    <span class="cmp-chip cmp-chip-fail">failed</span>
+                                    @if ($failure['label'])
+                                        <div class="min-w-[14em] max-w-[24em] text-neg text-xs line-clamp-2 [overflow-wrap:anywhere]" title="{{ $failure['detail'] }}">{{ $failure['label'] }}</div>
+                                    @endif
+                                </div>
                             @elseif ($c->slowWrite())
                                 @include('livewire.partials.slow-write')
                             @elseif ($c->phase === 'verify' && $c->isRunning() && !$c->silentFor())<span class="cmp-chip cmp-chip-verify">Verifying</span>

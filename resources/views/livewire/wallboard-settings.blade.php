@@ -1,15 +1,15 @@
-<x-settings-card title="HDMI display" id="hdmi-display" wire:poll.10s
+<x-settings-card title="HDMI display and USB-C video" id="hdmi-display" wire:poll.10s
     description="Show switch ports, provisioning progress and device diagnostics on a monitor connected to the station.">
     <x-slot name="help">
-        No desktop or browser required. Auto starts the display at boot or when HDMI is connected, without login or key presses. Read-only display on tty8 (Alt+F8); Alt+F1 returns to the system console. Disconnecting HDMI in Auto stops the renderer; data collection stops when neither HDMI nor FPMS needs it. A TV in standby may still report HDMI connected.
+        Auto starts the wallboard when a monitor is connected. USB-C needs DisplayPort video or a compatible USB graphics adapter. A USB hub alone cannot show the wallboard. Use Alt+F8 for the display and Alt+F1 for the system console. Some TVs still report a connection in standby.
     </x-slot>
     <form wire:submit="save" class="space-y-4">
-        <p class="text-sm text-fg-muted">HDMI: {{ !empty($status['connected']) ? 'connected' : 'not detected' }} · Display: {{ $status['state'] }}@if(!empty($status['resolution'])) · {{ $status['resolution'] }}@endif</p>
+        <p class="text-sm text-fg-muted">Monitor: {{ !empty($status['connected']) ? 'connected' : 'not detected' }} · Display: {{ $status['state'] }}@if(!empty($status['resolution'])) · {{ $status['resolution'] }}@endif</p>
         <div class="grid gap-4 md:grid-cols-2">
         <div>
-            <label for="wallboard-mode" class="block text-sm text-fg mb-2">HDMI activation</label>
+            <label for="wallboard-mode" class="block text-sm text-fg mb-2">Display activation</label>
             <select id="wallboard-mode" wire:model="mode" class="cmp-field w-full">
-                <option value="off">Off</option><option value="auto">Auto — when HDMI is connected</option><option value="on">On — always render</option>
+                <option value="off">Off</option><option value="auto">Auto — when a monitor is connected</option><option value="on">On — always render</option>
             </select>
             @error('mode') <p class="text-sm text-neg" role="alert">{{ $message }}</p> @enderror
         </div>

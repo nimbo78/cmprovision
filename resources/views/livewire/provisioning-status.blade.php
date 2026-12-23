@@ -77,8 +77,8 @@
                     @php($slow = $summary?->slow[$m->id] ?? null)
                     @php($speed = $m->bytesPerSecond())
                     @php($left = $run->eta)
-                    @php($failure = $m->phase === 'failed' ? \App\Support\ModuleDiagnostics::failureDetail($m) : null)
-                    @php($step = $failure ? 'Failed: '.$failure : $m->phaseLabel())
+                    @php($failure = $m->phase === 'failed' ? \App\Support\ShortCause::webFailure($m) : null)
+                    @php($step = !empty($failure['detail']) ? 'Failed: '.$failure['detail'] : $m->phaseLabel())
                     <tr wire:key="cm-{{ $m->id }}" class="{{ $m->phase === 'failed' ? 'bg-neg-bg' : '' }}">
                         <td class="text-fg-muted">@if ($m->board_pending_since)<span title="looking up the switch port">…</span>@else{{ $m->provisioning_board }}@endif</td>
                         <td class="mono">
@@ -95,7 +95,7 @@
                                     {{-- a board that only had its bootloader set over USB (USB prep) is ready to move to the PoE switch, not provisioned --}}
                                     <span class="text-pos font-semibold">{{ $m->usb_prep_at ? 'Ready (USB prep)' : 'Done' }}</span>
                                 @elseif ($m->phase === 'failed')
-                                    <span class="text-neg font-semibold">Failed</span>@if ($failure)<span class="text-neg">: {{ $failure }}</span>@endif
+                                    <span class="text-neg font-semibold">Failed</span>@if ($failure['label'])<span class="text-neg">: {{ $failure['label'] }}</span>@endif
                                 @elseif ($m->phase === 'verify' && !$silent)
                                     <span class="text-verify font-semibold">{{ $m->phaseLabel() }}</span>
                                 @else

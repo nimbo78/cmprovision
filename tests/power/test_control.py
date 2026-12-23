@@ -190,4 +190,21 @@ class PowerControlTest(unittest.TestCase):
         self.run.assert_not_called()
 
 
+    def test_usb_requests_are_bounded_and_do_not_accept_paths_or_project_ids(self):
+        self.run.return_value = subprocess.CompletedProcess([], 0, '{"ok":true}', '')
+        ticket = 'a' * 64
+        apply = dict(operation='usb-apply', action='batch', token=ticket)
+        for request in [dict(operation='usb-menu'), dict(operation='usb-cancel', token=ticket),
+                        apply, dict(apply, action='prep'), dict(apply, action='stop')]:
+            self.assertTrue(power.panel(request, self.run)['ok'])
+            self.assertIn('--uid=www-data', self.run.call_args.args[0])
+            self.assertEqual(request, json.loads(self.run.call_args.kwargs['input']))
+        self.run.reset_mock()
+        for request in (dict(apply, project_id=1), dict(apply, action='reboot'), dict(apply, token='../path'),
+                        dict(operation='usb-cancel'), dict(operation='usb-menu', action='prep')):
+            with self.assertRaises(power.PowerError):
+                power.panel(request, self.run)
+        self.run.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()

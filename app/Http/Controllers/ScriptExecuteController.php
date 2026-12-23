@@ -59,6 +59,7 @@ class ScriptExecuteController extends Controller
         '/'.self::STORAGE_WRITTEN.'/' => self::STORAGE_WRITTEN.' (flashed elsewhere, or another card), so the next start writes the image from the beginning',
         '/the image on the server ends at \d+ of \d+ bytes/' => 'the image file on the server is shorter than expected (damaged or replaced)',
         '/the first MiB in the script is broken/' => 'the first MiB of the pieces copy is damaged',
+        '/\bdd: cannot execute binary file: Exec format error/i' => 'the image writer (dd) cannot run in this utility OS (invalid executable format)',
         // A failed target can also break the pipe upstream and stop the decompressor or curl.
         '/^dd: .*Input\/output error/im' => 'the storage device reported an I/O error (failing eMMC/SD card or power problem)',
         '/no data from the provisioning server for \d+ minutes/' => 'the provisioning server sent nothing for 10 minutes (network or server down)',

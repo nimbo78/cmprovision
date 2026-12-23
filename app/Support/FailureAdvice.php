@@ -9,6 +9,8 @@ use Illuminate\Support\Str;
    server already keeps: the failure reason (phase_detail), the timeline, the EEPROM result and the logs. */
 class FailureAdvice
 {
+    public const NO_SPI_FLASH = 'flashrom found no SPI flash chip on the module';
+
     const RESTART = 'Restart the module (power cycle) to try again.';
     /* Diagnoses of a write failure (ScriptExecuteController::WRITE_FAILURE_HINTS) that blame the data the module got */
     const DAMAGED_DATA = '/decompressor stopped|not a valid compressed image|truncated or corrupted|pieces copy is damaged/';
@@ -48,14 +50,14 @@ class FailureAdvice
                                                  .'Once it is fixed, restart the module.'];
 
         if (Str::startsWith($reason, 'Error during preinstall'))
-            return ['step' => $step, 'advice' => $cm->eeprom_result === 'failed'
-                ? self::eepromAdvice((string) $cm->pre_script_output)
+            return ['step' => $step, 'advice' => ($failure = ModuleDiagnostics::eepromFailure($cm))
+                ? self::eepromAdvice($failure)
                 : self::scriptAdvice('Pre-install', $failedStep, $code).' Fix the script, then restart the module.'];
 
         if (Str::contains($reason, ['Missing eMMC/SD card', 'Error during storage'])
             || (Str::startsWith($reason, 'Error during dd') && Str::contains($reason, ['storage device could not be written', 'storage device reported an I/O error'])))
         {
-            $diagnosis = ModuleDiagnostics::summary($cm->storage_diagnostics, 'storage');
+            $diagnosis = ModuleDiagnostics::summary(ModuleDiagnostics::failureReport($cm), 'storage');
             if (Str::startsWith($reason, 'Error during dd') && Str::contains($reason, 'storage device reported an I/O error'))
                 return ['step' => $step, 'advice' => 'Storage I/O error during write. Check power and module seating before retrying. Compare with a known good module on the same carrier.'];
             if ($diagnosis && $diagnosis['issues'])
@@ -67,6 +69,8 @@ class FailureAdvice
 
         if (Str::startsWith($reason, 'Error during dd'))
         {
+            if (str_contains($reason, 'the image writer (dd) cannot run'))
+                return ['step' => $step, 'advice' => 'Check the utility OS version and the architecture of its dd binary before retrying.'];
             // the diagnosis ends before the exit codes the server adds (" Codes: curl 18.")
             $diagnosis = preg_match('/Diagnosis: (.*?)\.?(?: Codes: [^.]*\.)?$/s', $reason, $m) ? $m[1] : null;
             $what = $diagnosis !== null ? ': '.$diagnosis : '; the log entry below has the output of curl, the decompressor and dd';
@@ -82,6 +86,8 @@ class FailureAdvice
 
         if (Str::startsWith($reason, 'Error during postinstall'))
         {
+            if ($status = ModuleDiagnostics::postinstallHttpStatus($cm))
+                return ['step' => $step, 'advice' => "Post-install request returned HTTP $status. Check the URL and access in the post-install log."];
             if ($failedStep && $failedStep['phase'] === 'verify')
                 return ['step' => $step, 'advice' => 'The data read back from the storage does not match the image (SHA256). '
                                                      .self::RESTART.' If it fails again, the eMMC is probably failing.'];
@@ -117,15 +123,15 @@ class FailureAdvice
         return ['step' => $step, 'advice' => 'The log entries below have the details. '.self::RESTART];
     }
 
-    protected static function eepromAdvice($log)
+    protected static function eepromAdvice(string $failure): string
     {
-        if (Str::contains($log, 'No EEPROM/flash device found'))
-            return 'flashrom found no SPI flash chip on the module, so the EEPROM was not changed. Check that the module '
+        if ($failure === 'no-spi')
+            return self::NO_SPI_FLASH.', so the EEPROM was not changed. Check that the module '
                   .'is a CM4 (a CM3 has no EEPROM) and that the carrier board does not hold the EEPROM write-protected. '.self::RESTART;
-        if (preg_match('/pieeprom\.bin: FAILED|did NOT match/', $log))
+        if ($failure === 'mismatch')
             return 'pieeprom.bin on the server does not match the active project. Activate the project again on the Projects '
                   .'page (that rebuilds the file), then restart the module.';
-        if (preg_match('/curl: \(\d+\)/', $log))
+        if ($failure === 'download')
             return 'The module could not download the EEPROM image from the provisioning server. Check nginx on the server '
                   .'and the network, then restart the module.';
         return 'Flashing the EEPROM failed; the pre-install log has the output of flashrom. If the module no longer starts, '
