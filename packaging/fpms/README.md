@@ -78,7 +78,9 @@ fresh snapshot arrives; later web changes can supersede it.
 
 In **USB modes**, select **USB Prep** for the bootloader only or **USB → ETH**
 to flash new boards with the active web project until **Stop**. Stop lets writes
-in progress finish. The confirmation expires after two minutes. If the project
+in progress finish. If `rpiboot` was already running, normal USB provisioning
+may still erase a new board. On Waveshare press KEY1 after the review is
+displayed. The confirmation expires after two minutes. If the project
 or batch changes, reopen the menu to review the current settings.
 
 For USB and power actions, KEY1 confirms and KEY2 cancels. The joystick centre only selects.

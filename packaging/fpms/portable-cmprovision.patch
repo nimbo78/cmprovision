@@ -12636,10 +12636,10 @@ index 0000000..c165eb9
 +        y += step
 diff --git a/fpms/integrations/cmprovision_power.py b/fpms/integrations/cmprovision_power.py
 new file mode 100644
-index 0000000..5f26d16
+index 0000000..97e593b
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_power.py
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,333 @@
 +"""Lite station menu with display preferences and confirmed USB and power actions."""
 +import json
 +import re
@@ -12651,6 +12651,7 @@ index 0000000..5f26d16
 +COLOR_MODES = ('light', 'dark', 'auto')
 +SCREEN_TIMEOUTS = (15, 30, 60, 120, 300, 600, 1800, 3600, 0)
 +SYSTEM_ITEMS = ('Cancel', 'Restart', 'Shut down', 'Appearance >', 'Screen timeout >', 'USB modes >')
++USB_STOP_HINT = 'Writes continue. Normal USB boot may erase boards.'
 +
 +
 +def timeout_label(seconds):
@@ -12783,7 +12784,7 @@ index 0000000..5f26d16
 +        elif self.usb_action == 'prep':
 +            values = ['Bootloader only.', 'No OS image.', '1 h idle timeout.']
 +        else:
-+            values = ['No new boards.', 'Writes in progress will finish.']
++            values = [USB_STOP_HINT]
 +            if self.usb['mode'] == 'batch':
 +                values.append(self.usb['project'])
 +        return [line for value in values for line in fonts.wrap(fonts.font('code'), value, 118)]
@@ -12910,6 +12911,7 @@ index 0000000..5f26d16
 +            if choices:
 +                lines = ['CENTER Review', 'KEY2 Back']
 +        elif stage == 'usb_confirm':
++            img.info['usb_review'] = True
 +            item = menu.usb_action
 +            heading = {'prep': 'Start USB Prep?', 'batch': 'Overwrite eMMC?', 'stop': 'Stop ' + labels.get(menu.usb['mode'], '') + '?'}[item]
 +            body.draw(img, 3, 21, heading, p['warn'] if item == 'batch' else p['fg'])
@@ -12923,9 +12925,9 @@ index 0000000..5f26d16
 +        else:
 +            if stage == 'usb_done':
 +                item = menu.usb_action
-+                heading = 'USB stopped' if item == 'stop' else labels[item] + ' on'
++                heading = 'Mode stopped' if item == 'stop' else labels[item] + ' on'
 +                message = {'prep': 'Bootloader only. 1 h idle timeout.', 'batch': 'New boards will be flashed until Stop.',
-+                           'stop': 'No new boards. Active writes continue.'}[item]
++                           'stop': USB_STOP_HINT}[item]
 +            else:
 +                heading = 'Review expired' if stage == 'usb_expired' else 'Not confirmed'
 +                message = 'Reopen USB modes or check the web UI.'
@@ -13194,10 +13196,10 @@ index 0000000..b348bf3
 +    return result
 diff --git a/fpms/lite.py b/fpms/lite.py
 new file mode 100644
-index 0000000..143ebc8
+index 0000000..34effe8
 --- /dev/null
 +++ b/fpms/lite.py
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,294 @@
 +"""Compact station menu. No imports from the WLAN Pi application/provider."""
 +
 +import argparse
@@ -13224,6 +13226,32 @@ index 0000000..143ebc8
 +    20: "KEY2",
 +    16: "KEY3",
 +}
++
++
++class LcdInput:
++    """Only a fresh GPIO edge after a successful review frame can confirm USB."""
++
++    def __init__(self, panel):
++        self.panel = panel
++        self.review = None
++
++    def draw(self, screen, rotate):
++        self.review = None
++        image = self.panel.frame()
++        screen.drawImage(image.rotate(rotate))
++        if image.info.get('usb_review'):
++            menu = self.panel.power_menu
++            self.review = (menu.usb['token'], menu.usb_action, time.monotonic_ns())
++
++    def key(self, key, timestamp_ns):
++        menu = self.panel.power_menu
++        if key == 'KEY1' and menu and menu.open and menu.stage == 'usb_confirm':
++            # libgpiod timestamps falling edges with CLOCK_MONOTONIC, even while the menu blocks.
++            if (self.review is None or self.review[:2] != (menu.usb.get('token'), menu.usb_action)
++                    or timestamp_ns <= self.review[2]):
++                return
++        self.review = None
++        self.panel.key(key)
 +
 +
 +def wait_for_display(stopping, until=None):
@@ -13380,6 +13408,7 @@ index 0000000..143ebc8
 +    from .modules.screen.st7735 import ST7735
 +
 +    screen = ST7735()
++    lcd = LcdInput(panel)
 +    last_key, last_frame, last_heartbeat, sleeping = time.monotonic(), 0, 0, False
 +    with gpiod.request_lines(
 +        get_gpiochip(),
@@ -13413,13 +13442,14 @@ index 0000000..143ebc8
 +                idle = panel.should_sleep(now - last_key, args.sleep)
 +                if idle != sleeping:
 +                    sleeping, last_frame = idle, 0
++                    lcd.review = None
 +                    if sleeping:
 +                        screen.sleep()
 +                    else:
 +                        screen.wakeup()
 +                if not sleeping and now - last_frame >= 2:
 +                    try:
-+                        screen.drawImage(panel.frame().rotate(args.rotate))
++                        lcd.draw(screen, args.rotate)
 +                    except Exception:
 +                        logging.getLogger(__name__).exception("page not drawn")
 +                    last_frame = now
@@ -13440,7 +13470,7 @@ index 0000000..143ebc8
 +                                    "KEY1": "KEY3",
 +                                    "KEY3": "KEY1",
 +                                }.get(key, key)
-+                            panel.key(key)
++                            lcd.key(key, event.timestamp_ns)
 +                            if args.seconds:
 +                                print(
 +                                    json.dumps(
@@ -14475,10 +14505,10 @@ index 0000000..d024b09
 +    assert fonts.overlaps(ink) == []
 diff --git a/tests/test_cmprovision_power.py b/tests/test_cmprovision_power.py
 new file mode 100644
-index 0000000..ffab8eb
+index 0000000..600f2ee
 --- /dev/null
 +++ b/tests/test_cmprovision_power.py
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,342 @@
 +"""Power controls use live authorization, never the display snapshot."""
 +import copy
 +from unittest.mock import Mock
@@ -14528,6 +14558,8 @@ index 0000000..ffab8eb
 +        assert not fonts.overlaps(ink)
 +        assert all(0 <= v < 128 for box in ink for v in box[:4])
 +        assert expected in " ".join(line[4] for line in ink)
++        if action == "stop" and p.power_menu.stage in ("usb_confirm", "usb_done"):
++            assert "Normal USB boot may erase boards." in " ".join(line[4] for line in ink)
 +
 +    p.key("KEY3")
 +    p.key("UP")
@@ -14543,9 +14575,36 @@ index 0000000..ffab8eb
 +    p.key("KEY1")
 +    p.key("KEY1")
 +    assert client.calls[1:] == [dict(operation="usb-apply", token="f"*64, action=action)]
-+    shot("USB stopped" if action == "stop" else " on")
++    shot("Mode stopped" if action == "stop" else " on")
 +    p.key("KEY2")
 +    assert p.power_menu.stage == "menu" and p.power_menu.index == 5
++
++
++@pytest.mark.parametrize("state,action", [("off","batch"), ("off","prep"), ("batch","stop"), ("prep","stop")])
++def test_lcd_requires_fresh_key_after_displaying_the_usb_review(tmp_path, monkeypatch, state, action):
++    from fpms import lite
++    client = UsbClient(state)
++    p = panel(tmp_path, client)
++    lcd = lite.LcdInput(p)
++    screen = Mock()
++    monkeypatch.setattr(lite.time, "monotonic_ns", lambda: 100)
++    usb_enter(p)
++    if action == "batch":
++        lcd.key("DOWN", 1)
++    lcd.key("CENTER", 2)
++    lcd.key("KEY1", 3)  # same read as CENTER
++    assert p.power_menu.stage == "usb_confirm" and len(client.calls) == 1
++    lcd.draw(screen, 180)
++    lcd.key("KEY1", 99)  # queued before draw completed
++    screen.drawImage.side_effect = OSError("LCD disconnected")
++    with pytest.raises(OSError):
++        lcd.draw(screen, 0)
++    lcd.key("KEY1", 101)
++    assert p.power_menu.stage == "usb_confirm" and len(client.calls) == 1
++    screen.drawImage.side_effect = None
++    lcd.draw(screen, 0)
++    lcd.key("KEY1", 102)
++    assert client.calls[1:] == [dict(operation="usb-apply", token="f"*64, action=action)]
 +
 +
 +def test_usb_cancel_expiry_and_unavailable_commands_never_write(tmp_path):
@@ -14602,9 +14661,13 @@ index 0000000..ffab8eb
 +    client = UsbClient(state)
 +    p = panel(tmp_path, client)
 +    menu = TouchMenu(p)
++    menu.label = Mock(wraps=menu.label)
 +
 +    def tap(target):
++        menu.label.reset_mock()
 +        assert menu.frame().size == (800,480)
++        if action == "stop" and p.power_menu.stage in ("usb_confirm", "usb_done"):
++            assert "Normal USB boot may erase boards." in " ".join(str(c.args[2]) for c in menu.label.call_args_list)
 +        box = next(b for b,entry in menu.targets if entry == target)
 +        x,y,right,bottom = box
 +        assert 0 <= x < right < 800 and 0 <= y < bottom < 480 and bottom-y >= 43
@@ -18186,7 +18249,7 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..a9216d5
+index 0000000..6dd49ee
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
 @@ -0,0 +1,1072 @@
@@ -18203,7 +18266,7 @@ index 0000000..a9216d5
 +from . import cmprovision_touch_station as station_view
 +from . import cmprovision_touch_details as cards
 +from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, port_power, text
-+from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, timeout_label
++from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, USB_STOP_HINT, timeout_label
 +from .cmprovision_touch_style import DARK, LIGHT, brand, centered, connector_icon, fit, font, icon, icon_caption, wrap
 +from .display_details import display_state, elapsed, emmc_badge, faceplate_port_label, failure_summary, transfer_rate
 +from .display_marquee import Marquee
@@ -19041,7 +19104,7 @@ index 0000000..a9216d5
 +                title = "USB mode stopped" if action == "stop" else names[action] + " enabled"
 +                hint = {"prep": "Bootloader only. Stops after an hour of inactivity.",
 +                        "batch": "New CM4 boards will be flashed until you select Stop.",
-+                        "stop": "No new boards will start. Active writes continue."}[action]
++                        "stop": USB_STOP_HINT}[action]
 +            else:
 +                title = "Review expired" if stage == "usb_expired" else "USB change not confirmed"
 +                hint = "Reopen USB modes to check the station or use the web dashboard."
@@ -19088,9 +19151,9 @@ index 0000000..a9216d5
 +        elif action == "prep":
 +            hint = "Updates the bootloader only. The installed OS is preserved. Stops after an idle hour."
 +        else:
-+            hint = "Stop accepting new boards. Writes already in progress will finish."
++            hint = USB_STOP_HINT
 +        for n, line in enumerate(wrap(hint, font(20), 733)):
-+            self.label(24, (281 if batch else 208) + n * 27, line, 20, "warn" if batch else "muted", 740)
++            self.label(24, (281 if batch else 208) + n * 27, line, 20, "warn" if action != "prep" else "muted", 740)
 +        self.button((24, 364, 207, 432), "Cancel", ("key", "KEY2"))
 +        self.button((495, 364, 777, 432), "Overwrite eMMC" if batch else title[:-1], ("key", "KEY1"), True)
 +

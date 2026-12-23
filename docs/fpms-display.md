@@ -109,7 +109,9 @@ Use the matching `cmprovision4` and `fpms-lite` packages. An operator with physi
 1. On HyperPixel, tap **System → USB modes**. On Waveshare, press **KEY3**, move up once from **Cancel** to **USB modes** and press the joystick centre.
 2. Select **USB Prep** for the bootloader only. It preserves the installed OS and stops after one idle hour. Select **USB → ETH** to write the active CM4 eMMC project over Ethernet. If unavailable, check the project, image and EEPROM firmware in the web UI.
 3. Review the project and image. On Waveshare use up/down to read long names. **Overwrite eMMC** on HyperPixel or **KEY1** on Waveshare authorizes erasing and writing **each new USB-connected CM4** until Stop. Use **Cancel** or **KEY2** to leave without starting. A review expires after two minutes.
-4. To stop either mode, reopen **USB modes**, select **Stop** and confirm. Active writes continue. Stop before switching modes. To pick another project or repeat a completed board within a batch, use [USB Prep on the Dashboard](usb-prep.md).
+4. To stop either mode, reopen **USB modes**, select **Stop** and confirm. Active writes continue. To pick another project or repeat a completed board within a batch, use [USB Prep on the Dashboard](usb-prep.md).
+
+**Stop ends only the selected mode.** If `rpiboot` was already running, normal USB provisioning stays available and may erase the next board, including one still booting. Check the active project and the USB boot service before connecting another board. On Waveshare, wait for the review screen before pressing **KEY1**. Earlier presses are ignored.
 
 If the panel cannot confirm the change, check the current mode in the web UI before retrying. USB modes use the same USB boot service as the Dashboard and leave DHCP and the station role unchanged.
 

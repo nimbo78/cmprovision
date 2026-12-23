@@ -16,7 +16,7 @@
                 @endif
             </div>
             @if ($active)
-                <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep">Stop</button>
+                <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep" aria-describedby="usb-prep-stop-note">Stop</button>
             @elseif ($choosing)
                 <button type="button" wire:click="cancelProject" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Cancel</button>
             @else
@@ -28,6 +28,9 @@
                 <p class="text-neg" role="alert">{{ $error }}</p>
             @elseif (session('usbInterrupted'))
                 <p class="text-fg-muted">{{ session('usbInterrupted') }}</p>
+            @endif
+            @if ($active)
+                <p id="usb-prep-stop-note" class="text-fg-muted">Stop ends this mode only. Active writes continue. Normal USB boot may erase new boards if it was already enabled.</p>
             @endif
             @if (!$active && $choosing)
                 <p class="mb-2 text-fg-muted">Boot over USB and write the image over Ethernet in one pass. Keep both cables connected until Done.</p>

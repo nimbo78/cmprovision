@@ -68,9 +68,11 @@ class UsbPrepPagesTest extends TestCase
         $this->assertTrue(app(UsbPrep::class)->active());
         $this->assertButton('Stop', 'Stop USB prep', $panel->html());
         $panel->assertSee('Bootloader only')->assertSee('60 min left')->assertDontSee('USB → ETH')
-            ->assertSee('Connect a board over USB')->assertSee('Waiting for a board');
+            ->assertSee('Connect a board over USB')->assertSee('Waiting for a board')
+            ->assertSee('Normal USB boot may erase new boards');
 
         $panel->call('stop');
+        $panel->assertDontSee('Normal USB boot may erase new boards');
         $this->assertFalse(app(UsbPrep::class)->active());
         $this->assertSame(['start', 'stop'], $this->rpibootActions);
         $this->assertButton('Bootloader only', 'Bootloader only', $panel->html());
@@ -199,7 +201,8 @@ class UsbPrepPagesTest extends TestCase
 
         $panel->call('chooseProject')->set('projectId', $project->id)->call('reviewProject')
             ->call('editProject')->assertSee('Select a project')->call('reviewProject')->call('startProject')
-            ->assertSee('USB → ETH')->assertSee('Accepting USB boards')->assertSee('Waiting for the first USB board')->assertDontSee('min left');
+            ->assertSee('USB → ETH')->assertSee('Accepting USB boards')->assertSee('Waiting for the first USB board')->assertDontSee('min left')
+            ->assertSee('Normal USB boot may erase new boards');
         $batch = $this->currentBatch();
         $this->assertSame($project->id, $batch['project_id']);
         $panel->call('stop', $batch['id'])->assertDontSee('Release board')->assertSee('Choose project');
