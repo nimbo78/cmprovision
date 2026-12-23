@@ -61,7 +61,10 @@ class ManagementTransport
             // Previous update/restore workers check the real view's controls while FPM is live.
             return response()->view('auth.login-probe')->header('Cache-Control', 'no-store');
         }
-        if ($clean && $request->is('/', 'login', 'setup')) {
+        // Preserve only exact page bookmarks. Never build a redirect from the HTTP Host or user-supplied path.
+        if ($clean && in_array($request->getPathInfo(), [
+            '/', '/login', '/setup', '/dashboard', '/ports', '/cms', '/images', '/projects', '/settings', '/console',
+        ], true)) {
             if ($origin = $this->origin->read()) {
                 return response('', 302, ['Location' => $origin.$request->getPathInfo(), 'Cache-Control' => 'no-store']);
             }

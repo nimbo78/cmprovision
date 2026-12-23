@@ -8,6 +8,8 @@ On a fresh station, open the exact address shown on HDMI or FPMS, usually **http
 
 By default, any client that can reach this HTTPS address can open the web UI, including clients on the provisioning LAN (`172.20.0.0/16`) or a routed VPN. Creating the first administrator requires the setup code. After setup, users sign in with their web accounts.
 
+A plain HTTP bookmark for a top-level page such as `/dashboard`, `/ports` or `/settings` redirects to the same page at the configured HTTPS address. Use HTTPS directly for links with parameters. Requests containing credentials or cookies, downloads of private data and API calls are never upgraded by forwarding their contents.
+
 Port 80 serves the module callbacks and downloads on the stand, including image ranges. Management requires HTTPS. Configure clients with the final HTTPS URL before sending cookies, credentials or API tokens. If an earlier integration used HTTP, rotate the credentials it sent. Upgrading preserves existing trusted listeners and their client restrictions. A port conflict or customized site may require an explicit choice on the local console.
 
 Run `cmprovision-https` as root over SSH. Use a PEM full chain with the server certificate first and an unencrypted PEM key. The certificate must cover the DNS name in `--name`. Point that name at the management address in `--listen`.
@@ -28,6 +30,18 @@ On an existing nginx HTTPS host you manage separately, add `include /usr/share/c
 The external proxy must let the station reach `GET /login` and pass the `X-Cmprovision-Probe` request header and `X-Cmprovision-Proof` response header. The check validates the certificate, the login and a fresh value issued on this station. A failed switch restores the previous management address and listener.
 
 After the HTTPS upgrade, sign in again on each browser. The migration retires earlier sessions and remember-me cookies. Existing integration tokens continue to work over HTTPS. Revoke and replace any token known to have been exposed.
+
+### Moving the legacy management site between Wi-Fi networks
+
+New images already use a hostname for HTTPS. If a separate `cmprovision-management-https.service` is bound to an old IP, a change of network can leave port 443 closed while port 80 still redirects to the previous address. First make sure the current URL passes `sudo cmprovision-https verify`. Only use the optional [NetworkManager hook](../tools/roaming-https.py) on this separate service with a self-signed server certificate and the original local key. Run these commands from the source checkout.
+
+```sh
+sudo install -m 0600 /etc/cmprovision-management-tls/server.crt /etc/cmprovision-management-tls/roaming.crt
+sudo install -m 0700 tools/roaming-https.py /etc/NetworkManager/dispatcher.d/no-wait.d/95-cmprovision-roaming-https
+sudo ln -s no-wait.d/95-cmprovision-roaming-https /etc/NetworkManager/dispatcher.d/95-cmprovision-roaming-https
+```
+
+The hook follows the preferred IPv4 Wi-Fi route on private, shared and lab networks. It preserves the client rules and verifies the local login before changing the advertised address. A move to an IP outside the saved certificate requires trusting a new server fingerprint. Confirm it over trusted SSH or locally. Moving back restores the saved certificate. Disable the hook by removing its dispatcher symlink before changing the TLS setup or installing a CA-issued certificate.
 
 ### Optional client restrictions
 
