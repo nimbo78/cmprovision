@@ -16,7 +16,7 @@
                 @endif
             </div>
             @if ($active)
-                <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep">Stop</button>
+                <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep" aria-describedby="usb-prep-stop-note">Stop</button>
             @elseif ($choosing)
                 <button type="button" wire:click="cancelProject" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Cancel</button>
             @else
@@ -28,6 +28,9 @@
                 <p class="text-neg" role="alert">{{ $error }}</p>
             @elseif (session('usbInterrupted'))
                 <p class="text-fg-muted">{{ session('usbInterrupted') }}</p>
+            @endif
+            @if ($active)
+                <p id="usb-prep-stop-note" class="text-fg-muted">Stop ends this mode only. Active writes continue. Normal USB boot may erase new boards if it was already enabled.</p>
             @endif
             @if (!$active && $choosing)
                 <p class="mb-2 text-fg-muted">Boot over USB and write the image over Ethernet in one pass. Keep both cables connected until Done.</p>
@@ -112,7 +115,10 @@
                                         </td>
                                         <td>
                                             <span class="cmp-chip {{ $chip }}"><span class="dot"></span>{{ $status }}</span>
-                                            @if ($board->error)<p class="text-neg break-words">{{ $board->error }}</p>@endif
+                                            @if ($board->error)
+                                                @php($failure = $batchFailures[$board->serial] ?? null)
+                                                <p class="text-neg break-words" title="{{ $failure['detail'] ?? $board->error }}">{{ $failure['label'] ?? $board->error }}</p>
+                                            @endif
                                         </td>
                                         <td class="text-right">
                                             @if ($silent)
@@ -147,7 +153,8 @@
                 @if ($latest->phase === 'done')
                     <p class="text-fg-muted">Unplug USB and power, plug it into the PoE switch</p>
                 @elseif ($latest->phase === 'failed')
-                    <p class="text-neg line-clamp-2" title="{{ $latest->phase_detail }}">{{ $latest->phase_detail }}</p>
+                    @php($failure = \App\Support\ShortCause::webFailure($latest))
+                    <p class="text-neg line-clamp-2" title="{{ $failure['detail'] }}">{{ $failure['label'] }}</p>
                 @elseif ($latest->silentFor())
                     <p class="text-fg-muted">No report for {{ intdiv($latest->silentFor(), 60) }} min: check the board and its cables</p>
                 @else

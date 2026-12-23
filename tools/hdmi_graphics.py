@@ -11,7 +11,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 from hdmi_port_info import industrial_columns, link_reading, port_endpoint, power_reading
 from display_marquee import Marquee
 import display_details as details
-from hdmi_rotation import passports
+from hdmi_rotation import device_cards, passports, unrecognized
 
 
 PUBLIC = Path(__file__).resolve().parent.parent / "public"
@@ -34,7 +34,7 @@ NEUTRAL_LIGHT = dict(bg="#f5f5f7", surface="#ffffff", raised="#eeeef1", line="#d
                      muted="#62626c", accent="#484ba0", tint="#ededfc")
 TINT = dict(muted="raised", fg="raised", good="green", run="blue", warn="amber", bad="red",
             verify="teal", accent="tint", local="local_tint")
-STATE = dict(ok="good", run="run", verify="verify", fail="bad", stale="warn", recognized="accent")
+STATE = dict(ok="good", run="run", verify="verify", fail="bad", stale="warn", recognized="accent", unrecognized="warn")
 VIEWS = dict(desk="Stand console", map="Full switch map", flow="All device cards", engineer="Device diagnostics")
 
 
@@ -303,6 +303,7 @@ class PortMap:
         self.by_label = {}
         self.by_id = {}
         self.port_rows = {}
+        self.show_rate_key = False
         self.modules = {m["serial"]:m for m in cards if m.get("serial")}
         columns = max(1, columns)
         for index in self.online:
@@ -493,6 +494,10 @@ def phase_icon(m):
             "quiet":"time", "unknown":"chip"}.get(m.get("state"))
 
 
+def device_icon(m):
+    return {"recognized":"shield", "unrecognized":"warn"}.get((m or {}).get("state"), "chip")
+
+
 def identity(board, m):
     parts = [board.identity(m)]
     if m.get("hostname") and m.get("serial"):
@@ -501,8 +506,10 @@ def identity(board, m):
 
 
 def result(board, m):
+    if m.get("state") in ("unrecognized", "quiet"):
+        return m.get("detail") or m.get("mac") or ""
     if m.get("state") in ("fail","stale","recognized"):
-        return m.get("detail") or phase(board, m)
+        return details.failure_summary(m) or m.get("detail") or phase(board, m)
     return board.progress_text(m) or ((m.get("detail") or "Cycle "+board.duration(m.get("cycle"))) + board.slow_suffix(m))
 
 
@@ -538,7 +545,9 @@ def header(p, board, data, stale):
     counters = (("Local", len(data.get("modules") or []), "fg"), ("Ours",len(data.get("recognized") or []),"accent"),
                 ("Done",counts.get("done",0),"good"), ("Running",counts.get("running",0),"run"),
                 ("Failed",counts.get("failed",0),"bad"), ("Silent",counts.get("stale",0),"warn"))
-    counter_start = right-6*84
+    if count := len(unrecognized(data)):
+        counters += (("UNR", count, "warn"),)
+    counter_start = right-len(counters)*84
     p.label(margin, 105, "Provisioning stand", 38, weight="bold")
     if caption := details.usb_prep_label(data, p.now):
         x = margin + p.measure("Provisioning stand", 38, "bold") + 18
@@ -772,6 +781,16 @@ def switch_panel(p, board, stand, page_idx, card, x, y, w, h, map_fallback=False
             lx += 24
         p.label(lx, legend_y+21, label, 15, "muted")
         lx += p.measure(label, 15)+20
+    if stand.show_rate_key:
+        rate_key(p, x+w-21, legend_y+21)
+
+
+def rate_key(p, right, y):
+    label = "M = MiB/s"
+    x = right-p.measure(label, 15)
+    p.symbol("run", x-44, y-9, 18, "run")
+    p.symbol("shield", x-22, y-9, 18, "verify")
+    p.label(right, y, label, 15, "muted", align="right")
 
 
 def port_label_size(p, value, width):
@@ -883,7 +902,11 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
     else:
         occupied = tag not in (None, "free") or link_ink == "good" or powered
         p.label(ix, ey, "No ID" if occupied else "—", 16, "muted", "bold", inner)
-    spacing = 18 if w < 110 else 22
+    rate = details.transfer_rate(members[0], port=port) if members else ""
+    spacing, icon_size = (18 if w < 110 else 22), 16
+    if rate and w < 100:
+        # Keep a 100M link and a slow write side by side on the 48-port map.
+        ix, inner, spacing, icon_size = x+4, w-8, 14, 12
     # The shallow rack uplink strip needs one line. Taller tiles have room to
     # keep link and power on separate lines, including two-digit watt readings.
     inline_readings = compact and h < 64 and show_poe
@@ -897,8 +920,16 @@ def port_tile(p, board, stand, index, port, group, x, y, w, h, selected, *, comp
         readings.append((ix+span if inline_readings else ix, bottom, "bolt",
                          power, "warn" if powered else power_ink))
     for cx, cy, symbol, value, color in readings:
-        p.symbol(symbol, cx, cy-8, 16, color)
+        p.symbol(symbol, cx, cy-icon_size/2, icon_size, color)
         size = port_label_size(p, value, span-spacing)
+        if rate and symbol == link_symbol:
+            # Fit the pair together, keeping the complete link and PoE readings.
+            for candidate in (16, 14, 12):
+                if p.measure(link, candidate, "bold")+4+p.measure(rate, candidate, "bold") <= span-spacing:
+                    size = candidate
+                    p.label(cx+span, cy, rate, size, ink, "bold", align="right")
+                    stand.show_rate_key = True
+                    break
         p.label(cx+spacing, cy, value, size, color, "bold", span-spacing)
 
 
@@ -912,15 +943,17 @@ def card_title(p, board, m, x, y, w, size=24):
 
 
 def metric(board, m):
+    if m.get("state") == "unrecognized":
+        return m.get("mac") or "No MAC reported", "MAC address"
     if m.get("state") == "recognized":
         mark = m.get("flashed_by") or {}
         return clean(mark.get("station") or "Our sensor"), "Provisioning station"
     if m.get("state") in ("fail","stale"):
-        return phase(board,m), m.get("cause") or m.get("detail") or ""
+        return phase(board,m), details.failure_summary(m)
     progress = board.progress_text(m)
     if progress:
-        percent, _, details = progress.partition(" / ")
-        return percent, details.replace(" / "," · ")
+        percent, _, timing = progress.partition(" / ")
+        return percent, timing.replace(" / "," · ")
     if m.get("cycle") is not None:
         return board.duration(m["cycle"]), "Cycle time"
     return phase(board,m), m.get("detail") or ""
@@ -928,7 +961,7 @@ def metric(board, m):
 
 def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
-    p.icon_box("shield" if m and m.get("state") == "recognized" else "chip",x+20,y+13)
+    p.icon_box(device_icon(m),x+20,y+13)
     p.label(x+71,y+33,"Device card",24,weight="bold")
     p.label(x+w-20,y+33,"%d / %d" % (index+1 if m else 0, total),15,"muted",align="right")
     p.line(x,y+65,x+w,y+65)
@@ -941,6 +974,13 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     port = stand.port_rows.get(stand.owner(m), {})
     readings = "Link "+link_reading(port)[0]+"   ·   PoE "+power_reading(port)[0] if port else ""
     p.label(ix,y+141,readings or identity(board,m),15,"muted","mono",inner,scroll=True)
+    if m.get("state") == "unrecognized":
+        p.line(ix, y+165, ix+inner, y+165)
+        p.label(ix, y+192, "MAC address", 15, "muted", "bold")
+        p.label(ix, y+220, m.get("mac") or "Not reported", 20, "fg", "mono", inner)
+        if m.get("detail") != m.get("mac"):
+            p.label(ix, y+254, m.get("detail"), 16, width=inner, scroll=True)
+        return
     big,secondary = metric(board,m)
     by = y+171
     big_width = min(inner*.57,p.measure(big,30,"bold"))
@@ -949,7 +989,7 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     if m.get("percent") is not None and m.get("state") == "run":
         p.bar(ix,by+22,inner,m["percent"],tone(m))
     fy = y+h-59
-    detail = m.get("detail") or result(board,m)
+    detail = details.failure_summary(m) or m.get("detail") or result(board,m)
     if detail == secondary:
         detail = m.get("reason") or m.get("advice") or m.get("project") or ""
     p.label(ix,(by+28+fy)/2+1,detail,17,width=inner,scroll=True)
@@ -976,7 +1016,8 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
 
 def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
-    total = len(cards)+len(unknown)
+    rows = cards + [row for row in details.entries(unknown) if row.get("state") == "quiet"]
+    total = len(rows)
     p.label(x+20,y+21,"Devices on the stand",21,weight="bold")
     p.rect(x+1,y+44,w-2,27,"raised")
     a,b,c = x+20,x+w*.385,x+w*.57
@@ -987,7 +1028,9 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
     rotation = tick%(len(cards)+pages)
     page = selected//capacity if rotation<len(cards) else rotation-len(cards)
     page = page%pages
-    count = "%d %s" % (total, "device" if total==1 else "devices")
+    count = "%d %s" % (len(cards), "device" if len(cards)==1 else "devices")
+    if total > len(cards):
+        count += " · %d link only" % (total-len(cards))
     if pages>1:
         count += " · Page %d / %d" % (page+1,pages)
     p.label(x+w-20,y+21,count,16,"muted",align="right")
@@ -998,34 +1041,26 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         ry = y+71+row*row_h
         cy = ry+row_h/2
         p.line(x+1,ry,x+w-1,ry)
-        if idx < len(cards):
-            m = cards[idx]
-            location, name = stand.card_port(m), clean(m.get("name"))
-            status, result_text, color = phase(board,m), result(board,m), tone(m)
-            symbol = phase_icon(m)
-            percent = m.get("percent") if m.get("state") == "run" else None
-            if idx == selected:
-                p.rect(x+1,ry+1,3,row_h-2,"accent")
-        else:
-            item = unknown[idx-len(cards)]
-            location, name = stand.card_port(item), clean(item.get("name") or "Unknown device")
-            quiet = item.get("state") == "quiet"
-            status, color = ("Link only","muted") if quiet else ("Unrecognized","warn")
-            result_text = item.get("detail") or item.get("mac") or ""
-            symbol, percent = None, None
+        m = rows[idx]
+        location, name = stand.card_port(m), clean(m.get("name") or "Unknown device")
+        status, result_text, color = phase(board,m), result(board,m), tone(m)
+        symbol = phase_icon(m)
+        percent = m.get("percent") if m.get("state") == "run" else None
+        if idx == selected and idx < len(cards):
+            p.rect(x+1,ry+1,3,row_h-2,"accent")
         location_w = min(p.measure(location,14,"mono")+12,(b-a)*.56)
-        stand.draw_location(p,cards[idx] if idx<len(cards) else unknown[idx-len(cards)],a,cy,location_w-6,14)
+        stand.draw_location(p,m,a,cy,location_w-6,14)
         name_width = b-a-location_w-15
-        ink = details.emmc_badge(cards[idx]) if idx < len(cards) else None
+        ink = details.emmc_badge(m)
         if ink:
             badge_w = p.measure("eMMC",14,"bold")+18
             p.chip(b-15-badge_w,cy,"eMMC",ink,14)
             name_width -= badge_w+8
         p.label(a+location_w,cy,name,17,"fg","mono",name_width,hostname=True)
-        p.chip(b,cy,status,color,14,symbol)
-        value_x = c
+        chip_width = p.chip(b,cy,status,color,14,symbol)
+        value_x = max(c, b+chip_width+8)
         if percent is not None:
-            p.bar(c,cy-2,74,percent,color)
+            p.bar(value_x,cy-2,74,percent,color)
             value_x += 84
         p.label(value_x,cy,clean(result_text).replace(" / "," · "),17,width=x+w-value_x-21,scroll=True)
 
@@ -1149,22 +1184,27 @@ def full_switch_map(p, board, data, stand, index, cards, selected, tick, show_de
 
     if rack:
         huawei_uplinks(p, board, stand, index, owner, gx+2*(group_w+between), group_y, tile_w, tile_h, tier_h, gap)
+    else:
+        fiber = switch["blocks"][-1]
+        p.line(x+1,fiber_y,right-1,fiber_y)
+        p.label(gx,fiber_y+23,fiber["label"]+" uplinks",16,"fg","bold")
+        p.label(gx,fiber_y+45,"Ports 1–4",14,"muted")
+        sx = gx+131
+        slot_w = min(183, (right-320-sx-3*7)/4)
+        for port in fiber["ports"]:
+            port_tile(p,board,stand,index,port,fiber["label"],sx,fiber_y+5,slot_w,59,
+                      owner == (index,port["name"]),compact=True)
+            sx += slot_w+7
+    if stand.show_rate_key:
+        rate_key(p, right-38-p.measure(order, 17, "bold"), y+22)
+    if rack:
         return
-    fiber = switch["blocks"][-1]
-    p.line(x+1,fiber_y,right-1,fiber_y)
-    p.label(gx,fiber_y+23,fiber["label"]+" uplinks",16,"fg","bold")
-    p.label(gx,fiber_y+45,"Ports 1–4",14,"muted")
-    sx = gx+131
-    slot_w = min(183, (right-320-sx-3*7)/4)
-    for port in fiber["ports"]:
-        port_tile(p,board,stand,index,port,fiber["label"],sx,fiber_y+5,slot_w,59,
-                  owner == (index,port["name"]),compact=True)
-        sx += slot_w+7
     if owner and owner[0] == index:
         name = card.get("name") or card.get("mac") or card.get("serial") or "Unknown device"
         p.label(right-18,fiber_y+25,owner[1]+"  ·  "+clean(name),17,"fg","mono",right-sx-28,
                 align="right",hostname=True)
-        p.label(right-18,fiber_y+49,phase(board,card),15,tone(card),"bold",right-sx-28,align="right")
+        p.label(right-18,fiber_y+49,details.failure_summary(card) or phase(board,card),15,tone(card),"bold",
+                right-sx-28,align="right",scroll=True)
     elif show_device_card:
         p.label(right-18,fiber_y+35,"No selected card on this switch",15,"muted",width=right-sx-28,align="right")
     if tiers == 1:
@@ -1205,13 +1245,18 @@ def flow(p, board, data, stand, cards, selected):
         stand.draw_location(p,m,cx,cy+62,inner)
         center_y = cy+(ch+2)/2
         p.rect(cx,center_y-27,55,55,"raised",radius=12)
-        p.symbol("shield" if m.get("state") == "recognized" else "chip",cx+12,center_y-15,31,tone(m))
+        p.symbol(device_icon(m),cx+12,center_y-15,31,tone(m))
         big, detail = metric(board,m)
         p.label(cx+71,center_y-12,big,31,tone(m),"bold",inner-71,scroll=True)
         p.label(cx+71,center_y+18,detail,17,width=inner-71,scroll=True)
         if m.get("percent") is not None and m.get("state") == "run":
             p.bar(cx,cy+ch-62,inner,m["percent"],tone(m))
         p.line(cx,cy+ch-45,cx+inner,cy+ch-45)
+        if m.get("state") == "unrecognized":
+            note = m.get("detail")
+            p.label(cx, cy+ch-24, note if note and note != m.get("mac") else "No provisioning run",
+                    16, "muted", width=inner, scroll=True)
+            continue
         p.label(cx,cy+ch-24,board.identity(m),15,"muted","mono",inner*.48,scroll=True)
         note = m.get("detail") if m.get("state") == "recognized" else "Cycle "+board.duration(m.get("cycle"))
         p.label(cx+inner,cy+ch-24,note,16,width=inner*.50,align="right",scroll=True)
@@ -1238,14 +1283,15 @@ def engineer(p, board, stand, m):
     if observed:
         p.rect(x,cy,w,bottom-cy,"surface","line",14)
         ours = m.get("state") == "recognized"
-        title = "Our sensor" if ours else (m.get("phase") or "Network observation")
+        title = phase(board, m) if m.get("state") != "port" else (m.get("phase") or "Network observation")
         station_kind = m.get("station_kind")
         if station_kind:
             p.mark(x+25,cy+18,39,peer=station_kind == "peer")
         else:
             p.icon_box("shield" if ours else "rj", x+25,cy+18)
-        p.label(x+78,cy+40,title,28,"accent" if ours or port.get("server") else "fg","bold")
-        subtitle = m.get("detail") or "No device identified"
+        color = "warn" if m.get("state") == "unrecognized" else "accent" if ours or port.get("server") else "fg"
+        p.label(x+78,cy+40,title,28,color,"bold")
+        subtitle = m.get("detail") or ("No provisioning run" if m.get("state") == "unrecognized" else "No device identified")
         if subtitle != title:
             p.label(x+26,cy+86,subtitle,21,width=w-52,scroll=True)
         split = w*.48
@@ -1354,7 +1400,8 @@ def engineer(p, board, stand, m):
     p.line(x+23,step_y+88,x+w-23,step_y+88)
     issues = diag.get("issues") or []
     issue = issues[0] if issues else {}
-    evidence = issue.get("evidence") or m.get("reason") or m.get("detail") or "No recognized warning in the saved snapshot."
+    evidence = (m.get("reason") or issue.get("evidence") or details.failure_summary(m) or m.get("detail")
+                or "No recognized warning in the saved snapshot.")
     for i,(label,value,color) in enumerate((("EVIDENCE",evidence,"muted"),board.diagnostic_result(m))):
         gx = x+23+i*(w-34)/2
         p.label(gx,step_y+107,label,14,color,"bold")
@@ -1373,14 +1420,17 @@ def footer(p, board, data, stand, cards, selected, tick, actual, paused, stale, 
         message, tone = "Data stale · "+("last snapshot "+board.age(generated,p.now) if generated else "waiting for the first snapshot"), "bad"
     elif problems:
         m = problems[tick%len(problems)]
-        message, tone = stand.card_port(m)+" · "+clean(m.get("detail") or phase(board,m)), "bad" if m["state"] == "fail" else "warn"
+        message, tone = stand.card_port(m)+" · "+clean(result(board,m)), "bad" if m["state"] == "fail" else "warn"
     elif offline:
         lost = offline[tick%len(offline)]
         name = clean(lost.get("name") or lost.get("host") or "Switch")
         message = name+" offline" if len(offline) == 1 else f"{len(offline)} switches offline · {name}"
         tone = "bad"
     elif data.get("unknown"):
-        message, tone = "%d unrecognized or quiet ports · See Ports in the web UI" % len(data["unknown"]), "warn"
+        counts = [(len(unrecognized(data)), "unrecognized"),
+                  (sum(r.get("state") == "quiet" for r in details.entries(data["unknown"])), "link only")]
+        summary = " · ".join(f"{n} {label}" for n, label in counts if n)
+        message, tone = summary + " · See Ports in the web UI", "warn"
     else:
         message, tone = "Read only", "muted"
     p.symbol("lock" if tone=="muted" else "warn",42,y+11,16,tone)
@@ -1483,8 +1533,7 @@ def render_frame(board, data, size, *, selected=0, tick=0, view="auto", paused=F
                 motion=None if private else motion, monotonic=monotonic, scene=(view, switch_offset), slide=tick)
     if private:
         return private_frame(p,access,setup,remaining)
-    cards = (passports(data, include_stations=paused) if view == "engineer"
-             else list(data.get("modules") or [])+list(data.get("recognized") or []))
+    cards = passports(data, include_stations=paused) if view == "engineer" else device_cards(data)
     selected = selected%len(cards) if cards else 0
     m = cards[selected] if cards else None
     if view == "auto" and m and m.get("state") in ("fail","stale"):

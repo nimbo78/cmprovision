@@ -10040,10 +10040,10 @@ index 0000000..e9b4c99
 +"""Optional integrations. Importing this package never opens hardware."""
 diff --git a/fpms/integrations/cmprovision.py b/fpms/integrations/cmprovision.py
 new file mode 100644
-index 0000000..7cf63e9
+index 0000000..d14647a
 --- /dev/null
 +++ b/fpms/integrations/cmprovision.py
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,675 @@
 +"""Read-only cmprovision front panel, shared by Lite and the WLAN Pi menu.
 +
 +No WLAN Pi state, subprocesses, database access or device control. Pillow is
@@ -10310,7 +10310,7 @@ index 0000000..7cf63e9
 +    """What pins an open device card to one device: its serial, else its MAC, else its port and name (a silent device
 +    on a port has neither a serial nor a MAC, and its name is the same "unknown device" as the next one's)"""
 +    port = text(row.get("port"))
-+    state = row.get("kind") or row.get("state")
++    state = row.get("state")
 +    if row.get("port_id") and not row.get("serial") and state in ("quiet", "recognized", "unrecognized"):
 +        return "observed:" + text(row["port_id"]) + ":" + text(row.get("mac") or row.get("name"))
 +    return text(row.get("serial") or row.get("mac") or ((port + " " if port else "") + text(row.get("name"))))
@@ -10464,22 +10464,26 @@ index 0000000..7cf63e9
 +        that are not modules are listed in Errors too, but a phone plugged in for good must not keep the counter red."""
 +        return sum(1 for m in objects(self.data.get("modules")) if m.get("state") in ("fail", "stale"))
 +
++    def unrecognized(self):
++        # The same snapshot list also contains live links without a device identity.
++        return [r for r in objects(self.data.get("unknown")) if r.get("state") == "unrecognized"]
++
++    def devices(self):
++        return objects(self.data.get("modules")) + objects(self.data.get("recognized")) + self.unrecognized()
++
++
 +    def rows(self):
 +        if self.page == 1:
 +            return self.port_map()[0]
-+        modules = objects(self.data.get("modules"))
 +        if self.page == 2:
-+            modules += objects(self.data.get("recognized"))
++            return self.devices()
++        modules = objects(self.data.get("modules"))
 +        if self.page == 3:
 +            # the modules that need a look first, then USB observations, then devices on ports that are not modules
-+            # (kind keeps what they are: unrecognized or quiet)
 +            modules = [m for m in modules if m.get("state") in ("fail", "stale")] + [
 +                m for m in modules if m.get("state") == "unknown"
 +            ]
-+            modules += [
-+                dict(m, kind=text(m.get("state")), state="unknown", name=text(m.get("name")) or text(m.get("mac")))
-+                for m in objects(self.data.get("unknown"))
-+            ]
++            modules += objects(self.data.get("unknown"))
 +        return modules
 +
 +    def selected(self):
@@ -10553,6 +10557,9 @@ index 0000000..7cf63e9
 +            elif key == "CENTER" and self.page == 0:
 +                if self.error_count():
 +                    self.page, self.index = 3, 0
++                elif self.unrecognized():
++                    self.page = 2
++                    self.index = next(i for i, row in enumerate(self.rows()) if row.get("state") == "unrecognized")
 +            elif key == "CENTER" and self.page in (1, 2, 3):
 +                row = self.selected()
 +                if row and (self.page != 1 or "pin" in row):
@@ -10714,10 +10721,10 @@ index 0000000..7cf63e9
 +                COLORS.update(old)
 diff --git a/fpms/integrations/cmprovision_classic.py b/fpms/integrations/cmprovision_classic.py
 new file mode 100644
-index 0000000..6e4be7e
+index 0000000..a0b240c
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,398 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10728,7 +10735,7 @@ index 0000000..6e4be7e
 +from . import cmprovision_fonts as fonts
 +from .cmprovision import (BLOCK_GAP, COLORS, CUBE, GAP, MAP_COLUMNS, MAP_TOP, PAGES, number, objects, rate, remaining,
 +                          slow, text, hardware_rows, power_edge)
-+from .display_details import display_state, emmc_badge
++from .display_details import display_state, emmc_badge, failure_summary
 +
 +DARK = dict(COLORS)
 +LIGHT = {
@@ -10740,7 +10747,13 @@ index 0000000..6e4be7e
 +
 +def module_color(row):
 +    return {"ok": "good", "done": "good", "fail": "bad", "failed": "bad", "stale": "warn",
-+            "run": "info", "verify": "verify"}.get(display_state(row), "accent")
++            "run": "info", "verify": "verify", "unrecognized": "warn", "quiet": "muted"}.get(display_state(row), "accent")
++
++
++def status_label(row):
++    state = text(row.get("state"))
++    return {"recognized": "OURS", "unrecognized": "UNR", "quiet": "QUIET"}.get(state, row.get("phase") or state)
++
 +
 +
 +
@@ -10797,6 +10810,15 @@ index 0000000..6e4be7e
 +    key = {"free": "muted", "uplink": "accent", "boot": "info"}.get(state, "warn")
 +    return None, key, key
 +
++def draw_cause(image, row, x, y):
++    from .cmprovision_new import error_lines
++
++    face = fonts.font("error")
++    for line in error_lines(row, face):
++        face.draw(image, x, y, line, COLORS[module_color(row)])
++        y += face.h
++
++
 +def draw_map(panel, image, draw, label):
 +    rows, views = panel.port_map()
 +    if not rows:
@@ -10842,14 +10864,18 @@ index 0000000..6e4be7e
 +        )
 +        port = text(row.get("panel_title")) or text(row.get("portname")) or text(row.get("name"))
 +        if module:
-+            label(4, 82, text(module.get("name")), "text", panel.small, 120)
 +            percent = module.get("percent")
 +            progress = f" {int(percent)}%" if type(percent) in (int, float) and math.isfinite(percent) else ""
-+            label(4, 92, port + "  " + text(module.get("phase") or module.get("state")) + progress, "muted", panel.small, 120)
++            if failure_summary(module):
++                label(4, 79, port + "  " + status_label(module), module_color(module), panel.small, 120)
++                draw_cause(image, module, 4, 90)
++            else:
++                label(4, 82, text(module.get("name")), "text", panel.small, 120)
++                label(4, 92, port + "  " + status_label(module) + progress, "muted", panel.small, 120)
 +        else:
 +            label(4, 82, port, "text", panel.small, 120)
-+            state = "SERVER" if row.get("server") else "OURS" if row.get("state") == "recognized" else text(row.get("state"))
-+            label(4, 92, state, "accent" if state in ("SERVER", "OURS") else "muted", panel.small, 120)
++            state = "SERVER" if row.get("server") else status_label(row)
++            label(4, 92, state, "warn" if state == "UNR" else "accent" if state in ("SERVER", "OURS") else "muted", panel.small, 120)
 +        draw_readings(image, row, 104, colors)
 +
 +def render(panel):
@@ -10947,14 +10973,16 @@ index 0000000..6e4be7e
 +                port_row = panel.detail_port(row)
 +                if port_card and row.get("state") == "recognized":
 +                    row = next((u for u in objects(panel.data.get("recognized")) if text(u.get("port")) == text(row.get("name"))), row)
++                cause = failure_summary(row)
 +                lines = [
 +                    row.get("name"),
++                    cause,
 +                    row.get("port"),
-+                    "OURS" if row.get("state") == "recognized" else (row.get("phase") or row.get("state")),
++                    status_label(row),
 +                    remaining(row.get("eta")),
 +                    row.get("mac"),
 +                    slow(row.get("slow"), row.get("slow_write")),
-+                    row.get("cause") or row.get("detail"),
++                    None if cause else row.get("detail"),
 +                    None if port_card else rate(row.get("speed")),
 +                    diag.get("title") if issues else None,     # a healthy report has no title worth a line
 +                    row.get("reason"),
@@ -10987,13 +11015,10 @@ index 0000000..6e4be7e
 +                        fill=COLORS[shade],
 +                    )
 +        elif panel.page == 0:
-+            label(
-+                4,
-+                40,
-+                panel.data.get("project") or "No active project",
-+                "accent",
-+                panel.small,
-+            )
++            count = len(panel.unrecognized())
++            label(4, 40, panel.data.get("project") or "No active project", "accent", panel.small, 72 if count else 120)
++            if count:
++                label(80, 40, f"UNR {count}", "warn", panel.small, 46)
 +            counts = (
 +                panel.data.get("counts")
 +                if isinstance(panel.data.get("counts"), dict)
@@ -11020,14 +11045,14 @@ index 0000000..6e4be7e
 +                label(
 +                    5, 56, "No errors" if panel.page == 3 else "No devices", "muted"
 +                )
-+            for i, row in enumerate(
-+                rows[panel.index // 4 * 4 : panel.index // 4 * 4 + 4]
-+            ):
-+                y = 40 + i * 18
-+                selected = panel.index % 4 == i
-+                if selected:
-+                    draw.rectangle((2, y - 1, 125, y + 18), fill=COLORS["panel"])
-+                    draw.rectangle((2, y - 1, 3, y + 18), fill=COLORS["accent"])
++            # A cause needs two lines below the name. Keep the four-row view for healthy lists.
++            count, height = (3, 25) if any(failure_summary(row) for row in rows) else (4, 19)
++            start = panel.index // count * count
++            for i, row in enumerate(rows[start:start + count]):
++                y = 37 + i * height
++                if panel.index == start + i:
++                    draw.rectangle((2, y - 1, 125, y + height - 1), fill=COLORS["panel"])
++                    draw.rectangle((2, y - 1, 3, y + height - 1), fill=COLORS["accent"])
 +                name = text(row.get("name")) or text(row.get("mac")) or "Unknown"
 +                ink = emmc_badge(row)
 +                label(7, y, name, "text", panel.small, 86 if ink else 116)
@@ -11035,15 +11060,13 @@ index 0000000..6e4be7e
 +                    box = (97, y, 122, y + 9)
 +                    draw.rounded_rectangle(box, radius=2, fill=COLORS[ink])
 +                    fonts.draw_centered(fonts.font("tiny"), image, box, "eMMC", contrast_ink(COLORS[ink]))
-+                color = module_color(row)
-+                label(
-+                    7,
-+                    y + 10,     # at y + 8 the smoothed edges of the name and of this line met
-+                    "OURS" if row.get("state") == "recognized" else (row.get("phase") or row.get("state")),
-+                    color,
-+                    panel.small,
-+                    116,
-+                )
++                if failure_summary(row):
++                    draw_cause(image, row, 7, y + 12)
++                    continue
++                status = status_label(row)
++                if status == "UNR" and row.get("port"):
++                    status += "  " + text(row["port"]).rsplit(" ", 1)[-1]
++                label(7, y + 10, status, module_color(row), panel.small, 116)
 +        else:
 +            station = (
 +                panel.data.get("station")
@@ -11479,10 +11502,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..87a2402
+index 0000000..c165eb9
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1136 @@
+@@ -0,0 +1,1128 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11495,7 +11518,7 @@ index 0000000..87a2402
 +
 +from . import cmprovision_fonts as fonts
 +from .cmprovision import power_edge
-+from .display_details import display_state
++from .display_details import display_state, failure_summary
 +
 +P = {
 +    "bg": (0, 0, 0), "fg": (255, 255, 255), "muted": (170, 170, 170), "dim": (110, 110, 110), "line": (70, 70, 74),
@@ -11524,6 +11547,7 @@ index 0000000..87a2402
 +# a module's state: its colour and its word
 +STATE = {"fail": ("bad", "FAILED"), "stale": ("warn", "SILENT"), "run": ("run", "RUNNING"), "ok": ("good", "DONE"),
 +         "verify": ("verify", "VERIFYING"),
++         "unrecognized": ("warn", "UNR"), "quiet": ("dim", "QUIET"),
 +         "unknown": ("dim", "UNKNOWN"), "recognized": ("accent", "OURS")}
 +TILES = (("failed", "FAILED", "bad"), ("stale", "SILENT", "warn"), ("running", "RUNNING", "run"), ("done", "DONE", "good"))
 +TILE_H = 38
@@ -11600,6 +11624,8 @@ index 0000000..87a2402
 +        right -= chip(img, d, right, 6.5, prep, "warn", fonts.font("code"), padx=2) + 3
 +    elif age:
 +        right -= chip(img, d, right, 6.5, age, "warn") + 3
++    elif panel.page == 0 and not panel.detail and (count := len(panel.unrecognized())):
++        right -= chip(img, d, right, 6.5, f"UNR {count}", "warn") + 3
 +    else:
 +        for i in range(len(PAGES)):
 +            cx = 104 + i * 5
@@ -11667,6 +11693,7 @@ index 0000000..87a2402
 +
 +
 +def overview(img, d, panel):
++    from .display_details import usb_prep_label
 +    body, big = header(img, d, panel, "Overview"), fonts.font("big")
 +    band = cap(body) + 5
 +    age = panel.age_label()
@@ -11677,9 +11704,12 @@ index 0000000..87a2402
 +        # the project in orange, the batch in grey after it: the colour parts them, a dot would cost the ETA its room
 +        project, parts = batch_line(panel)
 +        y = mid_y(body, 17, band)
-+        while parts and body.width(project + " " + " ".join(parts)) > LINE_W:
++        width = LINE_W
++        if usb_prep_label(panel.data, compact=True) and (count := len(panel.unrecognized())):
++            width -= chip(img, d, 126, cap_mid(body, y), f"UNR {count}", "warn", pady=1) + 3
++        while parts and body.width(project + " " + " ".join(parts)) > width:
 +            parts.pop()
-+        x = body.draw(img, 2, y, fonts.fit(body, project, LINE_W), P["accent"])
++        x = body.draw(img, 2, y, fonts.fit(body, project, width), P["accent"])
 +        if parts:
 +            body.draw(img, x, y, " " + " ".join(parts), P["muted"])
 +    n = counts(panel)
@@ -11780,7 +11810,7 @@ index 0000000..87a2402
 +# ---- Ports ----
 +
 +PORT_STATES = {"server": ("accent", "SERVER"), "free": ("line", "FREE"), "uplink": ("dim", "UPLINK"),
-+               "recognized": ("accent", "OURS"), "unrecognized": ("warn", "UNKNOWN"), "quiet": ("warn", "QUIET"), "boot": ("run", "BOOT")}
++               "recognized": STATE["recognized"], "unrecognized": STATE["unrecognized"], "quiet": STATE["quiet"], "boot": ("run", "BOOT")}
 +FILTER_STATE = {"ok": "ok", "run": "run", "fail": "fail", "stale": "stale"}
 +
 +
@@ -12011,7 +12041,7 @@ index 0000000..87a2402
 +        body.draw(img, 2, y, fonts.fit(body, step, LINE_W), P["muted"])
 +        y += body.h
 +        if text(module.get("state")) in ("fail", "stale"):
-+            for line in fonts.wrap(error, text(module.get("cause")) or text(module.get("detail")) or word, 124)[:2]:
++            for line in fonts.wrap(error, failure_summary(module) or word, 124)[:2]:
 +                error.draw(img, 2, y, line, P["fg"])
 +                y += error.h
 +            return
@@ -12097,15 +12127,6 @@ index 0000000..87a2402
 +    return step.split(": ", 1)[-1]
 +
 +
-+def device_kind(row):
-+    """unrecognized or quiet for a device on a port that is not a module ("" for a module): Errors marks its rows with
-+    kind, the snapshot's own record of the device says it in state."""
-+    from .cmprovision import text
-+
-+    kind = text(row.get("kind")) or text(row.get("state"))
-+    return kind if kind in UNKNOWN_KIND else ""
-+
-+
 +def step_of(row):
 +    """The step of a module: the server's label; from an older server only its phase, and not when that is the end
 +    itself ("failed", "done"): "failed failed" says nothing."""
@@ -12186,7 +12207,7 @@ index 0000000..87a2402
 +        y += row_h
 +
 +
-+UNKNOWN_KIND = {"unrecognized": "UNKNOWN", "quiet": "QUIET"}
++OBSERVED = ("unrecognized", "quiet")
 +
 +
 +def error_lines(row, error):
@@ -12194,8 +12215,7 @@ index 0000000..87a2402
 +    its step; a device that is not a module by what it says of itself."""
 +    from .cmprovision import text
 +
-+    kind = text(row.get("kind"))
-+    if kind:                                                # a device on a port, not a module
++    if text(row.get("state")) in OBSERVED:
 +        lines = [text(row.get("name")) or "Unknown device", text(row.get("detail")) or text(row.get("mac"))]
 +        return [fonts.fit(error, line[:LIST_CHARS], 115) for line in lines if line][:2]
 +    cause = text(row.get("cause"))
@@ -12230,9 +12250,8 @@ index 0000000..87a2402
 +    y = 18
 +    for i in range(lo + first, lo + last):
 +        row, row_h = rows[i], heights[i - lo]
-+        kind = text(row.get("kind"))
-+        if kind or text(row.get("state")) == "unknown":
-+            key, word = "dim", UNKNOWN_KIND.get(kind, "USB" if not kind else "UNKNOWN")
++        if text(row.get("state")) == "unknown":
++            key, word = "dim", "USB"
 +        else:
 +            key, word = STATE.get(display_state(row), STATE["unknown"])
 +        selected = i == panel.index
@@ -12265,9 +12284,7 @@ index 0000000..87a2402
 +    kind = panel.detail[0]
 +    module = row if kind == "module" else None
 +    if kind == "module":
-+        if device_kind(row):                                # a device on a port opened from Errors, not a module
-+            key, word = "dim", UNKNOWN_KIND[device_kind(row)]
-+        elif row.get("registered") is False:
++        if row.get("registered") is False and text(row.get("state")) not in OBSERVED:
 +            key, word = "dim", "USB"
 +        else:
 +            key, word = STATE.get(display_state(row), STATE["unknown"])
@@ -12337,17 +12354,15 @@ index 0000000..87a2402
 +        if value:
 +            lines.extend((colour, f, line) for line in fonts.wrap(f, value, width))
 +
-+    if text(row.get("state")) == "recognized":
-+        para("muted", body, text(row.get("detail")))
-+    elif device_kind(row):                                  # a device on a port: what it says of itself, its MAC
++    if text(row.get("state")) in ("recognized", *OBSERVED):
 +        para("muted", body, text(row.get("detail")))
 +    elif row.get("registered") is False:
 +        para("fg", error, "USB, no provisioning run")
 +    else:
-+        # the reason in full; an older server has only its failure text (detail)
-+        failed = text(row.get("state")) in ("fail", "stale")
-+        para("fg", error, text(row.get("reason")) or (text(row.get("cause")) if failed else "")
-+             or (text(row.get("detail")) if failed else ""))
++        summary = failure_summary(row)
++        para("fg", error, summary)
++        if text(row.get("reason")) != summary:
++            para("fg", error, text(row.get("reason")))
 +    para("muted", error, text(row.get("advice")))
 +    if row.get("code"):
 +        para("warn", error, "Code " + text(row.get("code")))
@@ -12621,11 +12636,11 @@ index 0000000..87a2402
 +        y += step
 diff --git a/fpms/integrations/cmprovision_power.py b/fpms/integrations/cmprovision_power.py
 new file mode 100644
-index 0000000..32d6366
+index 0000000..97e593b
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_power.py
-@@ -0,0 +1,208 @@
-+"""Lite station menu: appearance preferences and separately confirmed power actions."""
+@@ -0,0 +1,333 @@
++"""Lite station menu with display preferences and confirmed USB and power actions."""
 +import json
 +import re
 +import subprocess
@@ -12635,7 +12650,8 @@ index 0000000..32d6366
 +
 +COLOR_MODES = ('light', 'dark', 'auto')
 +SCREEN_TIMEOUTS = (15, 30, 60, 120, 300, 600, 1800, 3600, 0)
-+SYSTEM_ITEMS = ('Cancel', 'Restart', 'Shut down', 'Appearance >', 'Screen timeout >')
++SYSTEM_ITEMS = ('Cancel', 'Restart', 'Shut down', 'Appearance >', 'Screen timeout >', 'USB modes >')
++USB_STOP_HINT = 'Writes continue. Normal USB boot may erase boards.'
 +
 +
 +def timeout_label(seconds):
@@ -12650,7 +12666,7 @@ index 0000000..32d6366
 +    """The root display talks only to the package's fixed, bounded local bridge."""
 +    result = subprocess.run(["/usr/lib/cmprovision/station-power-panel"],
 +                            input=json.dumps(payload), text=True, capture_output=True,
-+                            timeout=15, check=False)
++                            timeout=65 if payload.get('operation') == 'usb-apply' else 15, check=False)
 +    if len(result.stdout) > 8192:
 +        raise RuntimeError("Power controller unavailable")
 +    response = json.loads(result.stdout)
@@ -12670,13 +12686,17 @@ index 0000000..32d6366
 +        self.appearance_saved = False
 +        self.timeout_seconds, self.timeout_index, self.timeout_saved = 60, SCREEN_TIMEOUTS.index(60), False
 +        self.observations = {}
++        self.usb = {}
 +
 +    def show(self):
 +        self.open, self.stage, self.index = True, "menu", 0
 +        self.token = None
 +        self.observations.clear()
++        self.usb = {}
 +
 +    def expire(self):
++        if self.stage in ('usb', 'usb_confirm') and self.clock() >= self.deadline:
++            self.stage = 'usb_expired'
 +        if self.stage in ("confirm", "interrupt") and self.clock() >= self.deadline:
 +            self.stage = "expired"
 +
@@ -12711,9 +12731,74 @@ index 0000000..32d6366
 +        self.observations[stage] = (confirmed, observed)
 +        return confirmed
 +
++    def _usb_menu(self):
++        self.stage, self.usb_index = 'usb', 0
++        result = self.client({'operation': 'usb-menu'})
++        if not isinstance(result, dict) or result.get('stage') != 'usb':
++            raise ValueError('USB controls unavailable')
++        mode, choices = result.get('mode'), result.get('actions')
++        if mode not in ('off', 'prep', 'batch') or not isinstance(choices, list):
++            raise ValueError('Invalid USB state')
++        if mode == 'off':
++            if choices not in ([], ['prep'], ['batch'], ['prep', 'batch']):
++                raise ValueError('Invalid USB choices')
++        elif choices != ['stop']:
++            raise ValueError('Invalid Stop action')
++        if mode == 'batch' or 'batch' in choices:
++            for field in ('project', 'image'):
++                value = result.get(field)
++                if not isinstance(value, str) or not value.strip() or len(value) > 512 or not value.isprintable():
++                    raise ValueError('Missing USB project details')
++        if mode == 'prep' and (type(result.get('minutes')) is not int or not 1 <= result['minutes'] <= 60):
++            raise ValueError('Invalid USB timer')
++        token = result.get('token')
++        if not isinstance(token, str) or not re.fullmatch('[0-9a-f]{64}', token):
++            raise ValueError('Invalid USB ticket')
++        self.usb, self.deadline = result, self.clock() + 120
++
++    def _usb_key(self, key):
++        if self.stage == 'usb':
++            choices = self.usb['actions']
++            if choices and key in ('UP', 'DOWN'):
++                self.usb_index = (self.usb_index + (1 if key == 'DOWN' else -1)) % len(choices)
++            elif choices and key == 'CENTER':
++                self.usb_action = choices[self.usb_index]
++                self.usb_scroll, self.stage = 0, 'usb_confirm'
++        elif self.stage == 'usb_confirm':
++            if key in ('UP', 'DOWN'):
++                limit = max(0, len(self.usb_lines()) - 5)
++                self.usb_scroll = min(limit, max(0, self.usb_scroll + (1 if key == 'DOWN' else -1)))
++            elif key == 'KEY1':
++                action = self.usb_action
++                token = self.usb.pop('token')
++                self.stage = 'usb_error'
++                result = self.client(dict(operation='usb-apply', action=action, token=token))
++                expected = 'off' if action == 'stop' else action
++                if (isinstance(result, dict) and result.get('stage') == 'usb-applied'
++                        and result.get('action') == action and result.get('mode') == expected):
++                    self.stage = 'usb_done'
++
++    def usb_lines(self):
++        if self.usb_action == 'batch':
++            values = ['Each CM4 until Stop', self.usb['project'], self.usb['image']]
++        elif self.usb_action == 'prep':
++            values = ['Bootloader only.', 'No OS image.', '1 h idle timeout.']
++        else:
++            values = [USB_STOP_HINT]
++            if self.usb['mode'] == 'batch':
++                values.append(self.usb['project'])
++        return [line for value in values for line in fonts.wrap(fonts.font('code'), value, 118)]
++
 +    def key(self, key):
 +        self.expire()
 +        if key == "KEY2":
++            if self.stage.startswith('usb'):
++                if token := self.usb.get('token'):
++                    try: self.client(dict(operation='usb-cancel', token=token))
++                    except Exception: pass
++                self.usb = {}
++                self.stage, self.index = 'menu', 5
++                return
 +            if self.stage in ('timeout', 'timeout_error'):
 +                self.stage, self.index = 'menu', 4
 +                return
@@ -12745,9 +12830,14 @@ index 0000000..32d6366
 +                        self.timeout_seconds = self._preference('screen-timeout', 'seconds', SCREEN_TIMEOUTS)
 +                        self.timeout_index = SCREEN_TIMEOUTS.index(self.timeout_seconds)
 +                        return
++                    if self.index == 5:
++                        self._usb_menu()
++                        return
 +                    self.action = ("reboot", "poweroff")[self.index - 1]
 +                    self._reply(self.client(dict(operation="prepare", action=self.action)), preparing=True)
 +                    self.deadline = self.clock() + 120
++            elif self.stage.startswith('usb'):
++                self._usb_key(key)
 +            elif self.stage == 'appearance':
 +                if key in ('UP', 'DOWN'):
 +                    self.mode_index = (self.mode_index + (1 if key == 'DOWN' else -1)) % len(COLOR_MODES)
@@ -12766,6 +12856,9 @@ index 0000000..32d6366
 +                self._reply(self.client(dict(operation="confirm", token=self.token,
 +                                             interrupt=self.stage == "interrupt")))
 +        except Exception:
++            if self.stage.startswith('usb'):
++                self.stage = 'usb_error'
++                return
 +            # A lost reply may mean the action was scheduled. Never retry a confirmation
 +            # automatically, and never show private command output on the display.
 +            self.stage = self.stage + '_error' if self.stage in ('appearance', 'timeout') else 'error'
@@ -12783,17 +12876,64 @@ index 0000000..32d6366
 +    draw.rectangle((0, 0, 17, 13), fill=p["accent"])
 +    fonts.draw_centered(small, img, (0, 0, 17, 13), "cm", p["bg"])
 +    caption = {'menu': 'Station', 'timeout': 'Timeout', 'appearance': 'Appearance'}.get(menu.stage.removesuffix('_error'), 'Power')
-+    title.draw(img, 22, 0, caption, p["fg"])
++    title.draw(img, 22, 0, 'USB modes' if menu.stage.startswith('usb') else caption, p["fg"])
 +    draw.line((0, 16, 127, 16), fill=p["line"])
 +    action = "Restart" if menu.action == "reboot" else "Shut down"
 +    stage = menu.stage
 +    if stage == "menu":
 +        for n, word in enumerate(SYSTEM_ITEMS):
-+            y = 21 + n * 16
++            y = 20 + n * 14
 +            if n == menu.index:
-+                draw.rectangle((1, y - 3, 126, y + 14), outline=p["accent"])
++                draw.rectangle((1, y - 2, 126, y + 11), outline=p["accent"])
 +            body.draw(img, 8, y, word, p["accent"] if n == menu.index else p["fg"])
 +        lines = ["CENTER Select", "KEY2 Back"]
++    elif stage.startswith('usb'):
++        labels = {'prep': 'USB Prep', 'batch': 'USB->ETH', 'stop': 'Stop'}
++        lines = ['KEY2 Back']
++        if stage == 'usb':
++            active = menu.usb['mode']
++            choices = menu.usb['actions']
++            if active == 'off':
++                hints = {'prep': 'Bootloader only' if 'prep' in choices else 'Check firmware',
++                         'batch': menu.usb.get('project') if 'batch' in choices else 'Set project in web'}
++                items = ('prep', 'batch')
++            else:
++                hints = {'stop': menu.usb['project'] if active == 'batch' else f"{menu.usb['minutes']} min left"}
++                items = ('stop',)
++                body.draw(img, 6, 25, labels[active] + ' on', p['accent'])
++            for n, item in enumerate(items):
++                y = 24 + n * 40 if active == 'off' else 55
++                selected = bool(choices) and item == choices[menu.usb_index]
++                if selected:
++                    draw.rectangle((1, y - 4, 126, y + 31), outline=p['accent'])
++                body.draw(img, 7, y, labels[item], p['accent'] if selected else p['fg'] if item in choices else p['muted'])
++                small.draw(img, 7, y + 16, fonts.fit(small, hints[item], 114), p['muted'])
++            if choices:
++                lines = ['CENTER Review', 'KEY2 Back']
++        elif stage == 'usb_confirm':
++            img.info['usb_review'] = True
++            item = menu.usb_action
++            heading = {'prep': 'Start USB Prep?', 'batch': 'Overwrite eMMC?', 'stop': 'Stop ' + labels.get(menu.usb['mode'], '') + '?'}[item]
++            body.draw(img, 3, 21, heading, p['warn'] if item == 'batch' else p['fg'])
++            details = menu.usb_lines()
++            for n, line in enumerate(details[menu.usb_scroll:menu.usb_scroll + 5]):
++                small.draw(img, 3, 40 + n * 12, line, p['muted'])
++            if len(details) > 5:
++                y = 40 + round(47 * menu.usb_scroll / (len(details) - 5))
++                draw.rectangle((124, y, 126, y + 10), fill=p['accent'])
++            lines = ['KEY1 Confirm', 'KEY2 Cancel']
++        else:
++            if stage == 'usb_done':
++                item = menu.usb_action
++                heading = 'Mode stopped' if item == 'stop' else labels[item] + ' on'
++                message = {'prep': 'Bootloader only. 1 h idle timeout.', 'batch': 'New boards will be flashed until Stop.',
++                           'stop': USB_STOP_HINT}[item]
++            else:
++                heading = 'Review expired' if stage == 'usb_expired' else 'Not confirmed'
++                message = 'Reopen USB modes or check the web UI.'
++            body.draw(img, 3, 24, heading, p['fg'])
++            for n, line in enumerate(fonts.wrap(small, message, 120)):
++                small.draw(img, 3, 46 + n * 12, line, p['muted'])
 +    elif stage in ('appearance', 'timeout'):
 +        if stage == 'appearance':
 +            choices, index, current = COLOR_MODES, menu.mode_index, menu.appearance_mode
@@ -13056,10 +13196,10 @@ index 0000000..b348bf3
 +    return result
 diff --git a/fpms/lite.py b/fpms/lite.py
 new file mode 100644
-index 0000000..143ebc8
+index 0000000..34effe8
 --- /dev/null
 +++ b/fpms/lite.py
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,294 @@
 +"""Compact station menu. No imports from the WLAN Pi application/provider."""
 +
 +import argparse
@@ -13086,6 +13226,32 @@ index 0000000..143ebc8
 +    20: "KEY2",
 +    16: "KEY3",
 +}
++
++
++class LcdInput:
++    """Only a fresh GPIO edge after a successful review frame can confirm USB."""
++
++    def __init__(self, panel):
++        self.panel = panel
++        self.review = None
++
++    def draw(self, screen, rotate):
++        self.review = None
++        image = self.panel.frame()
++        screen.drawImage(image.rotate(rotate))
++        if image.info.get('usb_review'):
++            menu = self.panel.power_menu
++            self.review = (menu.usb['token'], menu.usb_action, time.monotonic_ns())
++
++    def key(self, key, timestamp_ns):
++        menu = self.panel.power_menu
++        if key == 'KEY1' and menu and menu.open and menu.stage == 'usb_confirm':
++            # libgpiod timestamps falling edges with CLOCK_MONOTONIC, even while the menu blocks.
++            if (self.review is None or self.review[:2] != (menu.usb.get('token'), menu.usb_action)
++                    or timestamp_ns <= self.review[2]):
++                return
++        self.review = None
++        self.panel.key(key)
 +
 +
 +def wait_for_display(stopping, until=None):
@@ -13242,6 +13408,7 @@ index 0000000..143ebc8
 +    from .modules.screen.st7735 import ST7735
 +
 +    screen = ST7735()
++    lcd = LcdInput(panel)
 +    last_key, last_frame, last_heartbeat, sleeping = time.monotonic(), 0, 0, False
 +    with gpiod.request_lines(
 +        get_gpiochip(),
@@ -13275,13 +13442,14 @@ index 0000000..143ebc8
 +                idle = panel.should_sleep(now - last_key, args.sleep)
 +                if idle != sleeping:
 +                    sleeping, last_frame = idle, 0
++                    lcd.review = None
 +                    if sleeping:
 +                        screen.sleep()
 +                    else:
 +                        screen.wakeup()
 +                if not sleeping and now - last_frame >= 2:
 +                    try:
-+                        screen.drawImage(panel.frame().rotate(args.rotate))
++                        lcd.draw(screen, args.rotate)
 +                    except Exception:
 +                        logging.getLogger(__name__).exception("page not drawn")
 +                    last_frame = now
@@ -13302,7 +13470,7 @@ index 0000000..143ebc8
 +                                    "KEY1": "KEY3",
 +                                    "KEY3": "KEY1",
 +                                }.get(key, key)
-+                            panel.key(key)
++                            lcd.key(key, event.timestamp_ns)
 +                            if args.seconds:
 +                                print(
 +                                    json.dumps(
@@ -14337,10 +14505,10 @@ index 0000000..d024b09
 +    assert fonts.overlaps(ink) == []
 diff --git a/tests/test_cmprovision_power.py b/tests/test_cmprovision_power.py
 new file mode 100644
-index 0000000..b458119
+index 0000000..600f2ee
 --- /dev/null
 +++ b/tests/test_cmprovision_power.py
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,342 @@
 +"""Power controls use live authorization, never the display snapshot."""
 +import copy
 +from unittest.mock import Mock
@@ -14350,6 +14518,185 @@ index 0000000..b458119
 +from fpms.integrations.cmprovision import Panel
 +from fpms.integrations import cmprovision_fonts as fonts
 +from fpms.integrations.cmprovision_power import request
++
++
++class UsbClient:
++    def __init__(self, mode="off", choices=None):
++        self.calls = []
++        self.menu = dict(stage="usb", token="f"*64, mode=mode, project="Sensor lab",
++                         image="sensor-extended-release.img.gz", minutes=42,
++                         actions=choices if choices is not None else (["prep", "batch"] if mode == "off" else ["stop"]))
++
++    def __call__(self, payload):
++        self.calls.append(payload)
++        if payload["operation"] == "usb-menu":
++            return self.menu.copy()
++        if payload["operation"] == "usb-cancel":
++            return {"stage": "cancelled"}
++        action = payload["action"]
++        return dict(stage="usb-applied", action=action, mode="off" if action=="stop" else action)
++
++
++def usb_enter(p):
++    for k in ("KEY3", "UP", "CENTER"):
++        p.key(k)
++
++
++@pytest.mark.parametrize("theme", ["classic", "new"])
++@pytest.mark.parametrize("mode", ["dark", "light"])
++@pytest.mark.parametrize("state,action", [("off","batch"), ("off","prep"), ("batch","stop"), ("prep","stop")])
++def test_usb_physical_controls_require_a_different_confirmation_key(tmp_path, theme, mode, state, action):
++    client = UsbClient(state)
++    p = panel(tmp_path, client)
++    p.data["panel"].update(theme=theme, color_mode=mode)
++
++    def shot(expected):
++        fonts.start_recording()
++        im = p.frame()
++        ink, _ = fonts.stop_recording()
++        assert im.size == (128,128)
++        assert not fonts.overlaps(ink)
++        assert all(0 <= v < 128 for box in ink for v in box[:4])
++        assert expected in " ".join(line[4] for line in ink)
++        if action == "stop" and p.power_menu.stage in ("usb_confirm", "usb_done"):
++            assert "Normal USB boot may erase boards." in " ".join(line[4] for line in ink)
++
++    p.key("KEY3")
++    p.key("UP")
++    shot("USB modes")
++    p.key("CENTER")
++    shot("USB->ETH" if state != "prep" else "USB Prep")
++    if action == "batch":
++        p.key("DOWN")
++    p.key("CENTER")
++    p.key("CENTER")
++    assert client.calls == [{"operation":"usb-menu"}]
++    shot("Overwrite eMMC?" if action == "batch" else "Confirm")
++    p.key("KEY1")
++    p.key("KEY1")
++    assert client.calls[1:] == [dict(operation="usb-apply", token="f"*64, action=action)]
++    shot("Mode stopped" if action == "stop" else " on")
++    p.key("KEY2")
++    assert p.power_menu.stage == "menu" and p.power_menu.index == 5
++
++
++@pytest.mark.parametrize("state,action", [("off","batch"), ("off","prep"), ("batch","stop"), ("prep","stop")])
++def test_lcd_requires_fresh_key_after_displaying_the_usb_review(tmp_path, monkeypatch, state, action):
++    from fpms import lite
++    client = UsbClient(state)
++    p = panel(tmp_path, client)
++    lcd = lite.LcdInput(p)
++    screen = Mock()
++    monkeypatch.setattr(lite.time, "monotonic_ns", lambda: 100)
++    usb_enter(p)
++    if action == "batch":
++        lcd.key("DOWN", 1)
++    lcd.key("CENTER", 2)
++    lcd.key("KEY1", 3)  # same read as CENTER
++    assert p.power_menu.stage == "usb_confirm" and len(client.calls) == 1
++    lcd.draw(screen, 180)
++    lcd.key("KEY1", 99)  # queued before draw completed
++    screen.drawImage.side_effect = OSError("LCD disconnected")
++    with pytest.raises(OSError):
++        lcd.draw(screen, 0)
++    lcd.key("KEY1", 101)
++    assert p.power_menu.stage == "usb_confirm" and len(client.calls) == 1
++    screen.drawImage.side_effect = None
++    lcd.draw(screen, 0)
++    lcd.key("KEY1", 102)
++    assert client.calls[1:] == [dict(operation="usb-apply", token="f"*64, action=action)]
++
++
++def test_usb_cancel_expiry_and_unavailable_commands_never_write(tmp_path):
++    now = [0]
++    client = UsbClient()
++    p = panel(tmp_path, client, lambda: now[0])
++    usb_enter(p)
++    p.key("CENTER")
++    p.key("KEY2")
++    assert client.calls[-1] == dict(operation="usb-cancel", token="f"*64)
++    p.key("CENTER")
++    p.key("DOWN")
++    p.key("CENTER")
++    now[0] = 121
++    p.key("KEY1")
++    assert p.power_menu.stage == "usb_expired"
++    assert all(c["operation"] != "usb-apply" for c in client.calls)
++    for invalid in [dict(token="bad"), dict(mode="prep"), dict(actions=["stop"]), dict(image=None),
++                    dict(actions=["poweroff"]), dict(project="\n")]:
++        client = UsbClient()
++        client.menu.update(invalid)
++        p = panel(tmp_path, client)
++        usb_enter(p)
++        p.key("CENTER")
++        p.key("KEY1")
++        assert p.power_menu.stage == "usb_error" and len(client.calls) == 1
++    client = UsbClient(choices=[])
++    p = panel(tmp_path, client)
++    usb_enter(p)
++    p.key("CENTER")
++    p.key("KEY1")
++    assert p.power_menu.stage == "usb" and len(client.calls) == 1
++
++
++def test_usb_project_long_name_can_be_read_before_confirming(tmp_path):
++    client = UsbClient()
++    client.menu.update(project="S"*60, image="A"*90 + "end.img.gz")
++    p = panel(tmp_path, client)
++    usb_enter(p)
++    p.key("DOWN")
++    p.key("CENTER")
++    for _ in range(50):
++        p.key("DOWN")
++    fonts.start_recording()
++    p.frame()
++    ink, _ = fonts.stop_recording()
++    assert not fonts.overlaps(ink) and "end.img.gz" in "".join(line[4] for line in ink)
++    assert len(client.calls) == 1
++
++
++@pytest.mark.parametrize("state,action", [("off","batch"), ("off","prep"), ("batch","stop"), ("prep","stop")])
++def test_usb_touch_review_cannot_confirm_via_the_same_tap(tmp_path, state, action):
++    from fpms.integrations.cmprovision_touch import TouchMenu
++    client = UsbClient(state)
++    p = panel(tmp_path, client)
++    menu = TouchMenu(p)
++    menu.label = Mock(wraps=menu.label)
++
++    def tap(target):
++        menu.label.reset_mock()
++        assert menu.frame().size == (800,480)
++        if action == "stop" and p.power_menu.stage in ("usb_confirm", "usb_done"):
++            assert "Normal USB boot may erase boards." in " ".join(str(c.args[2]) for c in menu.label.call_args_list)
++        box = next(b for b,entry in menu.targets if entry == target)
++        x,y,right,bottom = box
++        assert 0 <= x < right < 800 and 0 <= y < bottom < 480 and bottom-y >= 43
++        menu.tap((x+right)//2,(y+bottom)//2)
++        return box
++
++    tap(("key","KEY3"))
++    tap(("system",5))
++    choice = tap(("usb",action))
++    assert p.power_menu.stage == "usb_confirm" and len(client.calls) == 1
++    confirm = tap(("key","KEY1"))
++    assert choice[2] < confirm[0] or choice[3] < confirm[1]
++    assert p.power_menu.stage == "usb_done"
++    assert client.calls[-1] == dict(operation="usb-apply",action=action,token="f"*64)
++    tap(("key","KEY2"))
++    assert p.power_menu.stage == "menu"
++
++
++def test_lost_apply_reply_is_not_success_and_cannot_repeat(tmp_path):
++    mock = Mock(side_effect=[UsbClient().menu, TimeoutError("private output")])
++    p = panel(tmp_path, mock)
++    usb_enter(p)
++    p.key("CENTER")
++    p.key("KEY1")
++    p.key("KEY1")
++    assert p.power_menu.stage == "usb_error" and mock.call_count == 2
++    assert p.frame().size == (128,128)
++    p.key("KEY2")
++    assert mock.call_count == 2
 +
 +
 +class Client:
@@ -14840,10 +15187,10 @@ index 0000000..e3e2077
 +    assert result.returncode == 0, result.stderr
 diff --git a/tests/test_cmprovision_v2.py b/tests/test_cmprovision_v2.py
 new file mode 100644
-index 0000000..b3906f8
+index 0000000..a4c29c5
 --- /dev/null
 +++ b/tests/test_cmprovision_v2.py
-@@ -0,0 +1,2093 @@
+@@ -0,0 +1,2161 @@
 +"""The second look of the cmprovision panel: buttons, the leave prompt, the age of the data, themes and every screen.
 +
 +The demo stand is the one of the mockups (docs/superpowers/specs/2026-10-30-fpms-panel-v2/mock3.py): one 2960-CX of 12
@@ -15013,8 +15360,24 @@ index 0000000..b3906f8
 +    assert p.key("CENTER") is True and p.page == 3 and p.detail is None
 +    calm = demo_snapshot()
 +    calm["modules"] = [m for m in calm["modules"] if m["state"] not in ("fail", "stale")]
++    calm["unknown"] = [dict(state="quiet", port="lab Gi0/2")]
 +    q = panel_with(tmp_path, calm)
 +    assert q.key("CENTER") is True and q.page == 0
++
++
++@pytest.mark.parametrize("theme", ["classic", "new"])
++def test_center_on_overview_finds_an_unrecognized_device_without_raising_an_alarm(tmp_path, theme):
++    snap = demo_snapshot()
++    snap["panel"] = dict(theme=theme)
++    snap["modules"] = [dict(state="unknown", phase="ready", serial="demo-usb")]
++    snap["unknown"].insert(0, dict(state="quiet", port="lab Gi0/2"))
++    p = panel_with(tmp_path, snap)
++    assert p.error_count() == 0
++    assert "UNR 1" in strings(drawn(p)[1])
++    assert p.key("CENTER") and p.page == 2 and p.selected()["state"] == "unrecognized"
++    assert all(row["state"] != "quiet" for row in p.rows())
++    assert p.key("CENTER") and p.detail_row()["state"] == "unrecognized"
++
 +
 +
 +def test_lite_key2_returns_to_overview(tmp_path):
@@ -15307,7 +15670,7 @@ index 0000000..b3906f8
 +    _, ink, _ = drawn(on_port(panel_with(tmp_path), 10))
 +    assert "FREE" in strings(ink) and "Nothing connected" in strings(ink)
 +    _, ink, _ = drawn(on_port(panel_with(tmp_path), 9))
-+    assert "UNKNOWN" in strings(ink) and "iPhone of Anna" in strings(ink)
++    assert "UNR" in strings(ink) and "iPhone of Anna" in strings(ink)
 +
 +
 +def test_no_switches(tmp_path):
@@ -15369,15 +15732,31 @@ index 0000000..b3906f8
 +    assert "SLOW +3:20" in strings(ink) and "63%" not in strings(ink)
 +
 +
-+def test_errors_list_failed_and_silent_first_then_unknown_greyed(tmp_path):
++def test_errors_list_failed_and_silent_first_then_unrecognized(tmp_path):
 +    p = panel_with(tmp_path)
 +    p.page = 3
 +    assert [r.get("name") for r in p.rows()] == ["wlanpi-c18", "wlanpi-4ae", "02:00:00:00:10:02", "iPhone of Anna"]
 +    p.index = 3
 +    img, ink, _ = drawn(p)
 +    s = strings(ink)
-+    assert "UNKNOWN" in s and "iPhone of Anna" in s and "Gi0/9" in s
++    assert "UNR" in s and "iPhone of Anna" in s and "Gi0/9" in s
 +    assert fonts.overlaps(ink) == []
++
++
++@pytest.mark.parametrize("theme", ["classic", "new"])
++@pytest.mark.parametrize("count", [1, 120])
++def test_unrecognized_count_fits_with_usb_eth_and_a_long_project(tmp_path, theme, count):
++    snap = demo_snapshot()
++    snap.update(usb_prep_batch_active=True, project="project-name-which-takes-the-whole-line",
++                panel=dict(theme=theme), unknown=[dict(state="unrecognized", port=f"lab GE1/0/{i}") for i in range(count)])
++    p = panel_with(tmp_path, snap)
++    frame, ink, _ = drawn(p)
++    assert f"UNR {count}" in strings(ink)
++    p.data["usb_prep_batch_active"] = False
++    header = (75, 0, 128, 22)
++    assert frame.crop(header).tobytes() != p.frame().crop(header).tobytes()
++    assert not fonts.overlaps(ink)
++
 +
 +
 +def test_the_error_counter_counts_only_modules(tmp_path):
@@ -15444,6 +15823,24 @@ index 0000000..b3906f8
 +    p.key("CENTER")
 +    assert p.detail is not None
 +    return p
++
++
++@pytest.mark.parametrize("theme", ["classic", "new"])
++def test_failed_preinstall_names_the_spi_problem_before_scrolling(tmp_path, theme):
++    snap = demo_snapshot()
++    snap["panel"]["theme"] = theme
++    row = snap["modules"][5]
++    row.update(detail="Error during preinstall. Return code 1.", port="assembly-switch Gi0/6")
++    p = panel_with(tmp_path, snap)
++    p.page = 1
++    p.index = 5
++    for action in (None, "CENTER"):
++        if action:
++            p.key(action)
++        _, ink, _ = drawn(p)
++        assert "EEPROM: no SPI chip" in " ".join(strings(ink))
++        assert "Error during" not in " ".join(strings(ink))
++        assert not fonts.overlaps(ink)
 +
 +
 +def test_a_failed_card(tmp_path):
@@ -15589,7 +15986,7 @@ index 0000000..b3906f8
 +    p = card_of(panel_with(tmp_path), 1, 8)            # Gi0/9: a device that is not a module
 +    _, ink, _ = drawn(p)
 +    s = strings(ink)
-+    assert {"Gi0/9", "UNKNOWN", "iPhone of Anna"} <= set(s)
++    assert {"Gi0/9", "UNR", "iPhone of Anna"} <= set(s)
 +    assert any("100M" in t for t in s) and any("2.1 W" in t for t in s)
 +    assert not any("MiB/s" in t for t in s)
 +    p = card_of(panel_with(tmp_path), 1, 9)            # Gi0/10: free
@@ -15745,6 +16142,19 @@ index 0000000..b3906f8
 +    return snap
 +
 +
++@pytest.mark.parametrize("page", [1, 2, 3])
++def test_classic_keeps_the_end_of_each_short_cause(tmp_path, page):
++    snap = classic_snapshot()
++    p = panel_with(tmp_path, snap)
++    p.page = page
++    p.index = 0 if page == 3 else 2
++    for cause in CAUSES:
++        p.data["modules"][2]["cause"] = cause
++        _, ink, _ = drawn(p)
++        assert cause.replace(NBSP, " ") in " ".join(strings(ink)), cause
++        assert fonts.overlaps(ink) == [], cause
++
++
 +def test_classic_card_lines_lose_no_letters(tmp_path):
 +    p = card_of(panel_with(tmp_path, classic_snapshot()), 3, 0)
 +    seen = set()
@@ -15854,9 +16264,14 @@ index 0000000..b3906f8
 +          f"Image gone from server (curl{NBSP}22)", f"Server refused resume (curl{NBSP}33)", f"Download cut (curl{NBSP}56)",
 +          f"Server unreachable (curl{NBSP}28)", f"Decompressor stopped (curl{NBSP}23)", f"Server name unknown (curl{NBSP}6)",
 +          "Not a valid image", "Image data corrupted", "Storage not writable", "eMMC I/O error", "No active project",
-+          "Image checksum not ready", "Not a disk image", "No eMMC or SD card", "Image larger than eMMC",
-+          "EEPROM: no SPI chip", "EEPROM image mismatch", "EEPROM download failed", "EEPROM flash failed",
-+          "New OS did not boot", "New OS did not report", "OS check failed", "Server error",
++          f"dd: bad executable format (curl{NBSP}23)", f"eMMC/SD I/O error (curl{NBSP}23)", "SD I/O error",
++          "Image checksum not ready", "Not a disk image", "eMMC/SD not detected", "Image larger than eMMC",
++          "EEPROM not detected", "EEPROM image mismatch", "EEPROM download failed", "EEPROM flash failed",
++          "New OS did not boot", "No OS report in 15 min", "OS check failed", "Server error", "MMC busy at startup",
++          "USB write closed by operator", "USB stopped before write", "USB board stopped reporting",
++          "OS check interrupted by USB boot", "Storage not detected", "Storage I/O error", "Post-install: HTTP 403",
++          "APT: invalid package path", "Package install failed (apt 100)", "Package checksum mismatch",
++          "Package download failed", "First boot script timed out", "First boot script failed", "Server template missing",
 +          "Pre-install script failed (code 255)", "Post-install script failed (code 255)", "SHA256 mismatch after write",
 +          "OS check install failed", "Storage check failed", "No report for 999 min", "Writing image failed",
 +          "Checking the OS failed", "Failed"]
@@ -17834,10 +18249,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..37d2d89
+index 0000000..6dd49ee
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,960 @@
+@@ -0,0 +1,1072 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -17851,9 +18266,9 @@ index 0000000..37d2d89
 +from . import cmprovision_touch_station as station_view
 +from . import cmprovision_touch_details as cards
 +from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, port_power, text
-+from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, timeout_label
++from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, USB_STOP_HINT, timeout_label
 +from .cmprovision_touch_style import DARK, LIGHT, brand, centered, connector_icon, fit, font, icon, icon_caption, wrap
-+from .display_details import display_state, elapsed, emmc_badge, faceplate_port_label, run_summary
++from .display_details import display_state, elapsed, emmc_badge, faceplate_port_label, failure_summary, transfer_rate
 +from .display_marquee import Marquee
 +
 +
@@ -18090,6 +18505,9 @@ index 0000000..37d2d89
 +            elif kind == "system":
 +                p.power_menu.index = value
 +                p.key("CENTER")
++            elif kind == "usb":
++                p.power_menu.usb_index = p.power_menu.usb["actions"].index(value)
++                p.key("CENTER")
 +            elif kind == "mode":
 +                p.power_menu.mode_index = COLOR_MODES.index(value)
 +                p.key("CENTER")
@@ -18201,15 +18619,10 @@ index 0000000..37d2d89
 +            self.label(start + 30, 440, title, 17, ink, 116, "bold" if active else "regular")
 +            self.targets.append((box, ("page", index)))
 +
-+    def modules(self):
-+        return objects(self.panel.data.get("modules")) + objects(self.panel.data.get("recognized"))
-+
 +    def device_line(self, box, row, action):
 +        x, y, right, bottom = box
-+        key, word = compact.STATE.get(display_state(row), ("muted", "UNKNOWN"))
++        key, word = cards.status(row)
 +        key = "muted" if key == "dim" else key
-+        if row.get("slow_write"):
-+            key, word = "warn", "Slow write"
 +        self.draw.rounded_rectangle((x + 1, y + 8, x + 4, bottom - 8), radius=2, fill=self.c[key])
 +        name_end = self.badge(right - 24, y + 13, word, key)
 +        ink = emmc_badge(row)
@@ -18225,13 +18638,19 @@ index 0000000..37d2d89
 +            hostname=True,
 +        )
 +        port = compact.short_port(row) or text(row.get("mac"))
-+        self.label(x + 16, y + 34, "   ·   ".join(filter(None, (port, run_summary(row)))), 15, "muted", right - x - 156)
++        summary = "   ·   ".join(filter(None, (port, cards.activity(row))))
++        self.label(x + 16, y + 34, summary, 15, key if failure_summary(row) else "muted", right - x - 156, hostname=True)
 +        self.mark(right - 16, y + 16, "next", 16)
 +        self.targets.append((box, action))
 +
 +    def overview(self):
 +        p = self.panel
-+        self.label(19, 76, "Overview", 30, width=320, weight="bold")
++        self.label(19, 76, "Overview", 30, width=172, weight="bold")
++        if count := len(p.unrecognized()):
++            caption = f"Unrecognized {count}"
++            x = 347 - self.pill_width(caption)
++            self.pill(x, 76, caption, "warn")
++            self.targets.append(((x - 5, 66, 352, 109), ("filter", "unrecognized")))
 +        self.label(20, 110, compact.batch_line(p)[0], 16, "muted", 325)
 +        tally = compact.counts(p)
 +        for i, (key, state, title, symbol, color) in enumerate(COUNTERS):
@@ -18252,7 +18671,7 @@ index 0000000..37d2d89
 +                for i, part in enumerate(re.split(r"(\d+)", text(row.get("port"))))
 +            )
 +
-+        rows = sorted(self.modules(), key=port_order)
++        rows = sorted(p.devices(), key=port_order)
 +        self.card((363, 67, 781, 123 + 46 * max(1, min(6, len(rows)))))
 +        self.draw.rounded_rectangle((364, 68, 780, 123), radius=10, fill=self.c["raised"])
 +        self.label(377, 78, "Devices on the stand", 19, width=285, weight="bold")
@@ -18273,7 +18692,7 @@ index 0000000..37d2d89
 +            if eta:
 +                self.label(373, y + 24, "ETA " + eta, 12, "fg", 70, "bold")
 +            state = text(row.get("state"))
-+            color, word = compact.STATE.get(display_state(row), ("muted", "UNKNOWN"))
++            color, word = cards.STATE.get(display_state(row), ("muted", "UNKNOWN"))
 +            caption = word if state == "recognized" else word.capitalize()
 +            percent = number(row.get("percent"), None)
 +            if state == "run" and percent is not None:
@@ -18292,9 +18711,12 @@ index 0000000..37d2d89
 +            if ink:
 +                name_end -= self.pill_width("eMMC") + 5
 +                self.pill(name_end, y + 11, "eMMC", ink)
++            note = failure_summary(row) or transfer_rate(row)
++            if note:
++                self.label(446, y + 25, note, 13, color, name_end - 452, "bold", hostname=True)
 +            self.label(
 +                446,
-+                y + 14,
++                y + 5 if note else y + 14,
 +                row.get("hostname") or row.get("name") or identity(row),
 +                16,
 +                width=name_end - 452,
@@ -18310,9 +18732,8 @@ index 0000000..37d2d89
 +        rows = p.rows()
 +        title = PAGES[p.page]
 +        if self.filter_state:
-+            title = (
-+                next(label for _, state, label, _, _ in COUNTERS if state == self.filter_state) + " devices"
-+            )
++            title = next((label for _, state, label, _, _ in COUNTERS if state == self.filter_state),
++                         "Unrecognized") + " devices"
 +            rows = [r for r in rows if r.get("state") == self.filter_state]
 +        self.label(20, 75, title, 30, width=440, weight="bold")
 +        self.header_pager(len(rows), 4, 780, 70)
@@ -18347,7 +18768,7 @@ index 0000000..37d2d89
 +            )
 +        device = self.port_device(row)
 +        if device:
-+            ink, word = compact.STATE.get(display_state(device), ("muted", "Unknown"))
++            ink, word = cards.status(device)
 +            return (
 +                text(device.get("hostname") or device.get("name") or identity(device)),
 +                word,
@@ -18419,6 +18840,7 @@ index 0000000..37d2d89
 +                self.targets.append(((18, 67, 343, 132), ("switch_info", rows[view["first"]]["pin"])))
 +        self.draw.line((20, 134, 779, 134), fill=self.c["line"])
 +        self.card((18, 137, 781, 336))
++        self.show_rate_key = False
 +        if view["slots"]:
 +            for i, (label, state) in enumerate(switch_supplies(switch)[:2]):
 +                lx = 34 + 77 * i
@@ -18437,6 +18859,10 @@ index 0000000..37d2d89
 +        self.mark(103, y + 3, "bolt", 17)
 +        self.label(126, y + 5, "PoE", 16, "muted", 45)
 +        self.label(183, y + 5, "?  No reading", 16, "muted", 145)
++        if self.show_rate_key:
++            self.mark(299, y + 3, "activity", 17, "run")
++            self.mark(321, y + 3, "check", 17, "verify")
++            self.label(344, y + 5, "M = MiB/s", 16, "muted", 76)
 +        self.logo(427, y, 23)
 +        self.label(456, y + 5, "This station", 16, "muted", 130)
 +        self.logo(589, y, 23, True)
@@ -18521,6 +18947,15 @@ index 0000000..37d2d89
 +        # A present but empty endpoint means the publisher could not establish a port-local identity.
 +        endpoint = text(row["endpoint"]) if "endpoint" in row else (device_name if device or local or peer else "")
 +        tail = text(device.get("mac")).replace(":", "")[-4:].upper() if width >= 72 and device and endpoint else ""
++        rate = transfer_rate(device, port=row)
++        # Compact banks already omit the MAC suffix, leaving the number row free.
++        rate_in_header = width < 72 and bool(rate)
++        if rate_in_header:
++            tail = rate
++        if row.get("state") == "unrecognized":
++            ink = "warn"
++            if not tail:
++                tail = "UNR"
 +        name = faceplate_port_label(row, model)
 +        logo_size = (16 if width < 60 else 22) if local or peer else 0
 +        tail_width = round(font(12, "mono").getlength(tail)) + 1 if tail else 0
@@ -18532,11 +18967,15 @@ index 0000000..37d2d89
 +        if logo_size:
 +            self.logo(badge_x, y + 2, logo_size, peer)
 +        elif tail and title_end + 2 <= badge_x:
-+            if title_end + 2 <= badge_x - 14 and device.get("state") in ("ok", "recognized"):
++            if device and title_end + 2 <= badge_x - 14 and device.get("state") in ("ok", "recognized"):
 +                self.mark(badge_x - 14, y + 9, "shield" if device.get("state") == "recognized" else "check", 12, ink)
++            if tail != "UNR" and row.get("state") == "unrecognized" and title_end + 2 <= badge_x - 27:
++                self.label(badge_x - 27, y + 9, "UNR", 12, "warn", 25, "mono")
 +            self.label(badge_x, y + 9, tail, 12, ink, tail_width, "mono")
++            if rate_in_header:
++                self.show_rate_key = True
 +        link, link_detail, link_ink = port_link(row)
-+        if industrial and row.get("link_up") is True:
++        if industrial and row.get("link_up") is True and not rate:
 +            link = link_detail
 +        if endpoint:
 +            label_width = width - 10
@@ -18550,7 +18989,7 @@ index 0000000..37d2d89
 +            self.label(x + 5, y + 22, endpoint, 14, width=label_width, weight="mono", hostname=True)
 +        elif port_connected(row, power_ink):
 +            self.label(x + 5, y + 22, "No ID", 14, "muted", width - 10)
-+        for dy, label, ink, symbol in (
++        for dy, label, reading_ink, symbol in (
 +            (39, link, link_ink, connector_icon(connector)),
 +            (58, power, "warn" if power_ink == "good" else power_ink, "bolt"),
 +        ):
@@ -18566,15 +19005,23 @@ index 0000000..37d2d89
 +                label = label.replace(" W", "W")
 +            if width >= 62 and font(size, "bold").getlength(label) <= available:
 +                icon_caption(
-+                    self.draw, x + 5, y + dy + 7, symbol, label, self.c[ink], self.c[ink], icon_size, size, 3
++                    self.draw, x + 5, y + dy + 7, symbol, label, self.c[reading_ink], self.c[reading_ink], icon_size, size, 3
 +                )
++                if rate and not rate_in_header and symbol != "bolt":
++                    rate_size = 12 if width < 90 else 13
++                    rate_width = round(font(rate_size, "bold").getlength(rate)) + 1
++                    left = right - 4 - rate_width
++                    link_end = x + 5 + icon_size + 3 + font(size, "bold").getlength(label)
++                    if left >= round(link_end) + 2:
++                        self.label(left, y + dy + 2, rate, rate_size, ink, rate_width, "bold")
++                        self.show_rate_key = True
 +            else:
 +                centered(
 +                    self.draw,
 +                    (x + 2, y + dy - 4, right - 2, y + dy + 17),
 +                    fit(label, font(size, "bold"), width - 4),
 +                    font(size, "bold"),
-+                    self.c[ink],
++                    self.c[reading_ink],
 +                )
 +
 +    def connections(self, rows, multiple, step):
@@ -18586,13 +19033,14 @@ index 0000000..37d2d89
 +        for i, row in enumerate(rows[self.offset : self.offset + step]):
 +            y = 168 + i * 56
 +            self.draw.line((19, y, 780, y), fill=self.c["line"])
-+            name, role, ink, _ = self.port_identity(row)
++            name, role, ink, device = self.port_identity(row)
 +            self.label(31, y + 10, row["portname"], 16, width=96, weight="mono")
 +            if multiple:
 +                self.label(31, y + 34, row["name"].rsplit(" ", 1)[0], 13, "muted", 96)
 +            self.label(132, y + 9, name, 18, width=368, weight="mono", hostname=True)
 +            if role:
-+                self.label(133, y + 33, role, 14, ink, 360, "bold")
++                summary = cards.activity(device) if device and len(row.get("serials") or []) == 1 else ""
++                self.label(133, y + 33, " · ".join(filter(None, (role, summary))), 14, ink, 360, "bold", hostname=True)
 +            link, _, lk = port_link(row)
 +            power, _, pk = port_power(row)
 +            self.mark(510, y + 20, connector_icon(row.get("panel_connector")), 16, lk)
@@ -18609,7 +19057,7 @@ index 0000000..37d2d89
 +    def port_devices(self, port):
 +        serials = port.get("serials") or []
 +        if serials:
-+            assigned = {d.get("serial"): d for d in self.modules() if d.get("serial") in serials}
++            assigned = {d.get("serial"): d for d in objects(self.panel.data.get("modules")) if d.get("serial") in serials}
 +            return [assigned[s] for s in serials if s in assigned]
 +        others = objects(self.panel.data.get("recognized")) + objects(self.panel.data.get("unknown"))
 +        return [d for d in others if (port.get("port_id") == d["port_id"] if d.get("port_id")
@@ -18647,8 +19095,74 @@ index 0000000..37d2d89
 +        else:
 +            cards.device(self, row)
 +
++    def usb_modes(self, menu):
++        stage = menu.stage
++        names = {"prep": "USB Prep", "batch": "USB → ETH", "stop": "Stop"}
++        if stage in ("usb_error", "usb_expired", "usb_done"):
++            if stage == "usb_done":
++                action = menu.usb_action
++                title = "USB mode stopped" if action == "stop" else names[action] + " enabled"
++                hint = {"prep": "Bootloader only. Stops after an hour of inactivity.",
++                        "batch": "New CM4 boards will be flashed until you select Stop.",
++                        "stop": USB_STOP_HINT}[action]
++            else:
++                title = "Review expired" if stage == "usb_expired" else "USB change not confirmed"
++                hint = "Reopen USB modes to check the station or use the web dashboard."
++            self.label(24, 164, title, 26, "good" if stage == "usb_done" else "warn", 740,
++                       "mono" if "→" in title else "bold")
++            self.label(24, 212, hint, 20, "muted")
++            self.button((24, 357, 201, 425), "Back", ("key", "KEY2"))
++            return
++        state = menu.usb
++        active = state["mode"]
++        if stage == "usb":
++            if active == "off":
++                for i, action in enumerate(("prep", "batch")):
++                    y = 135 + i * 120
++                    box = (19, y, 780, y + 106)
++                    self.card(box)
++                    ready = action in state["actions"]
++                    self.label(39, y + 18, names[action], 22, "fg" if ready else "muted", 410, "mono")
++                    if action == "prep":
++                        hint = "Bootloader only · 1 h idle timeout" if ready else "Check EEPROM firmware in the web UI"
++                    else:
++                        hint = "Flash eMMC · " + state["project"] if ready else "Select a ready CM4 project in the web UI"
++                    self.label(39, y + 62, hint, 18, "muted", 685, hostname=ready and action == "batch")
++                    if ready:
++                        self.mark(736, y + 43, "next", 20)
++                        self.targets.append((box, ("usb", action)))
++                return
++            self.label(24, 143, names[active] + " active", 25, "good", 740, "mono")
++            if active == "batch":
++                self.label(24, 198, state["project"], 22, width=740, weight="bold", hostname=True)
++                self.label(24, 239, state["image"], 19, "muted", 740, hostname=True)
++            else:
++                self.label(24, 202, f"Bootloader only · {state['minutes']} min left at last check", 20, "muted")
++            self.button((24, 315, 295, 388), "Stop batch" if active == "batch" else "Stop USB Prep", ("usb", "stop"))
++            return
++        action = menu.usb_action
++        batch = action == "batch"
++        title = ("Stop batch?" if active == "batch" else "Stop USB Prep?") if action == "stop" else "Start " + names[action] + "?"
++        self.label(24, 141, title, 25, "fg", 740, "mono" if batch else "bold")
++        if batch:
++            self.label(24, 191, state["project"], 21, width=740, weight="bold", hostname=True)
++            self.label(24, 227, state["image"], 19, "muted", 740, hostname=True)
++            hint = "Each new CM4 will have its eMMC overwritten until you select Stop."
++        elif action == "prep":
++            hint = "Updates the bootloader only. The installed OS is preserved. Stops after an idle hour."
++        else:
++            hint = USB_STOP_HINT
++        for n, line in enumerate(wrap(hint, font(20), 733)):
++            self.label(24, (281 if batch else 208) + n * 27, line, 20, "warn" if action != "prep" else "muted", 740)
++        self.button((24, 364, 207, 432), "Cancel", ("key", "KEY2"))
++        self.button((495, 364, 777, 432), "Overwrite eMMC" if batch else title[:-1], ("key", "KEY1"), True)
++
 +    def system(self, stage):
 +        menu = self.panel.power_menu
++        if stage.startswith("usb"):
++            self.title("USB modes")
++            self.usb_modes(menu)
++            return
 +        self.title(
 +            {"timeout": "Screen timeout", "appearance": "Appearance"}.get(
 +                stage.removesuffix("_error"), "System"
@@ -18680,6 +19194,19 @@ index 0000000..37d2d89
 +                        )
 +                    self.mark(right - 29, top + 23, "next", 16)
 +                    self.targets.append(((x + 2, top, right - 2, top + 65), ("system", entry)))
++            from .display_details import usb_prep_label
++
++            self.card((18, 346, 781, 427))
++            self.mark(34, 375, "Devices", 20)
++            self.label(64, 375, "USB modes", 19, "fg", 180, "bold")
++            self.label(248, 376, "Bootloader or project image", 17, "muted", 320)
++            status = usb_prep_label(self.panel.data)
++            if status:
++                self.pill(733 - self.pill_width(status, weight="mono"), 374, status, "accent", weight="mono")
++            else:
++                self.badge(733, 374, "Off", "muted")
++            self.mark(750, 377, "next", 16)
++            self.targets.append(((18, 346, 781, 427), ("system", 5)))
 +        elif stage == "appearance":
 +            self.label(24, 139, "Color mode", 19, "muted")
 +            for i, mode in enumerate(COLOR_MODES):
@@ -19079,10 +19606,10 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..43275b3
+index 0000000..348f0d4
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,1020 @@
 +from types import SimpleNamespace
 +import pytest
 +from PIL import Image, ImageDraw
@@ -19209,6 +19736,100 @@ index 0000000..43275b3
 +        assert menu.c["verify"] not in (menu.c["run"], menu.c["good"])
 +    assert row["state"] == "run"
 +
++
++
++def transfer_menu(tmp_path, monkeypatch, **fields):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.enabled, panel.age, panel.problem = True, 1, ""
++    row = dict(name="sensor", serial="demo", port="lab Gi0/4", **fields)
++    port = dict(name="Gi0/4", port_id="p4", serials=["demo"], number=4, state="module",
++                link_up=True, speed=1000, poe_state="delivering", watts=4.2, endpoint="sensor")
++    panel.data = dict(modules=[row], switches=[dict(name="lab", blocks=[dict(label="RJ45", rows=2, ports=[port])])])
++    menu, seen = TouchMenu(panel), []
++    original = menu.label
++
++    def record(x, y, value, size=20, color="fg", width=730, weight="regular", **kw):
++        seen.append((str(value), color, x, y, width, font(size, weight).getlength(str(value))))
++        original(x, y, value, size, color, width, weight, **kw)
++
++    monkeypatch.setattr(menu, "label", record)
++    return menu, row, port, seen
++
++
++@pytest.mark.parametrize("phase,ink", [("write", "run"), ("verify", "verify")])
++def test_rate_next_to_up_and_on_both_touch_cards(tmp_path, monkeypatch, phase, ink):
++    menu, row, port, seen = transfer_menu(tmp_path, monkeypatch, phase=phase, state="run", percent=41,
++                                          speed=25.5 * 1048576, eta=153)
++    panel = menu.panel
++    panel.page = 1
++    menu.frame()
++    assert any(label == "25.5M" and color == ink and length <= width
++               for label, color, x, y, width, length in seen)
++    assert any(label == "M = MiB/s" and length <= width for label, _, x, y, width, length in seen)
++    for page, card in [(0, None), (1, ("port", "0:Gi0/4")), (2, ("module", "demo"))]:
++        panel.page, panel.detail = page, card
++        seen.clear()
++        menu.frame()
++        assert any("25.5 MiB/s" in label and length <= width for label, _, x, y, width, length in seen)
++        if card:
++            for value in ("41%", "ETA 2:33"):
++                assert any(value in label and length <= width for label, _, x, y, width, length in seen)
++    for changes in (dict(phase="firstboot"), dict(phase=phase, state="ok"), dict(state="run", speed=None),
++                    dict(speed=0), dict(speed=float("nan"))):
++        row.update(changes)
++        seen.clear()
++        menu.frame()
++        assert not any("MiB/s" in label for label, *_ in seen)
++
++
++def test_active_industrial_socket_keeps_the_rate_suffix(tmp_path, monkeypatch):
++    menu, _, port, seen = transfer_menu(tmp_path, monkeypatch, phase="verify", state="run", speed=94.3 * 1048576)
++    menu.panel.page = 1
++    menu.frame()
++    seen.clear()
++    menu.map_tile(port, (0, 0, 83, 77), "S5735I-S8U4XN-V2", industrial=True)
++    assert any(label == "94.3M" and color == "verify" and 42 <= x and length <= width and x + width < 84
++               for label, color, x, y, width, length in seen)
++
++
++def test_narrow_socket_keeps_link_and_power_and_defers_rate_to_card(tmp_path, monkeypatch):
++    menu, _, port, seen = transfer_menu(tmp_path, monkeypatch, phase="verify", state="run", speed=100 * 1048576)
++    menu.panel.page = 1
++    bank = menu.panel.data["switches"][0]["blocks"][0]
++    bank["ports"].extend(dict(name=f"Gi0/{i}", number=i, state="free") for i in range(5, 32))
++    menu.frame()
++    assert any(label == "100M" and color == "verify" and length <= width and y < 190
++               for label, color, x, y, width, length in seen)
++    seen.clear()
++    menu.panel.data["panel"] = {"ports_map": "whole"}
++    menu.frame()
++    assert not any(label in ("100M", "100.0M", "M = MiB/s") for label, *_ in seen)
++    menu.panel.detail = ("port", "0:Gi0/4")
++    menu.frame()
++    assert {"Up · 1G", "Delivering · 4.2 W", "100.0 MiB/s"} <= {label for label, *_ in seen}
++
++
++def test_touch_never_uses_link_speed_or_attributes_shared_port_rate(tmp_path, monkeypatch):
++    menu, row, port, seen = transfer_menu(tmp_path, monkeypatch, phase="write", state="run", speed=25 * 1048576)
++    menu.panel.page = 1
++    for changes in (dict(link_up=False), dict(link_up=True, serials=["demo", "other"]), dict(serials=[])):
++        port.update(changes)
++        seen.clear()
++        menu.frame()
++        assert not any(label == "25.0M" or "MiB/s" in label for label, *_ in seen)
++
++
++def test_touch_failure_reason_surfaces_without_opening_diagnostics(tmp_path, monkeypatch):
++    menu, row, _, seen = transfer_menu(tmp_path, monkeypatch, phase="failed", state="fail",
++                                       detail="Error during preinstall. Return code 1.", cause="EEPROM: no SPI chip",
++                                       hardware={"model": "Compute Module 4"})
++    for page, card in [(0, None), (1, ("port", "0:Gi0/4")), (2, None), (3, None), (2, ("module", "demo"))]:
++        menu.panel.page, menu.panel.detail = page, card
++        seen.clear()
++        menu.frame()
++        lines = " ".join(label for label, *_ in seen)
++        assert row["cause"] in lines
++        assert "Error during" not in lines
 +
 +
 +def test_eta_survives_the_transition_to_first_boot_without_a_transfer_rate(tmp_path, monkeypatch):
@@ -19553,6 +20174,47 @@ index 0000000..43275b3
 +        (None, 1.8, "1.8 W"),
 +    ]:
 +        assert port_power({"poe_state": state, "watts": watts})[0] == short
++
++
++@pytest.mark.parametrize("mode", ["light", "dark"])
++def test_unrecognized_filter_keeps_observations_distinct_from_runs_and_link_only(tmp_path, mode, monkeypatch):
++    from fpms.integrations.cmprovision import identity
++    p = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    p.enabled, p.age = True, 1
++    device = dict(name="test-ap", port="rack Gi0/3", port_id="third", state="unrecognized", mac="02:00:00:00:00:42")
++    p.data = dict(panel=dict(color_mode=mode), modules=[dict(name="usb", serial="usb", state="unknown")],
++                  recognized=[dict(port="rack Gi0/1", name="peer", state="recognized")],
++                  unknown=[dict(port="rack Gi0/2", state="quiet", name="quiet port"), device])
++    menu = TouchMenu(p)
++    seen = []
++    badge = menu.badge
++    def record(right, y, caption, color):
++        seen.append((caption, color))
++        return badge(right, y, caption, color)
++    monkeypatch.setattr(menu, "badge", record)
++    def tap(action):
++        left, top, right, bottom = next(box for box, a in menu.targets if a == action)
++        assert min(right-left+1, bottom-top+1) >= 44
++        seen.clear()
++        menu.tap((left+right)//2, (top+bottom)//2)
++        menu.frame()
++
++    menu.frame()
++    assert len([1 for _, (kind, _) in menu.targets if kind == "device"]) == 3
++    assert p.error_count() == 0
++    tap(("filter", "unrecognized"))
++    assert seen == [("Unrecognized", "warn")]
++    tap(("row", identity(device)))
++    assert p.detail_row() == device and ("Unrecognized", "warn") in seen
++    tap(("key", "KEY2"))
++    tap(("key", "KEY2"))
++    tap(("device", identity(device)))
++    assert p.detail_row() == device
++    p.data["unknown"].pop()
++    assert p.detail_row() is None
++    tap(("key", "KEY2"))
++    assert ("filter", "unrecognized") not in [a for _, a in menu.targets]
++
 +
 +
 +def test_quiet_neighbors_on_identically_named_switches_keep_their_physical_identity(tmp_path):

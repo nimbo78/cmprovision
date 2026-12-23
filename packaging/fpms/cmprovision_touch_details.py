@@ -2,8 +2,10 @@
 import time
 from . import display_details as fields
 from .cmprovision import identity, text
-from .cmprovision_new import STATE
+from .cmprovision_new import STATE as COMPACT_STATE
 from .cmprovision_touch_style import connector_icon, font, wrap
+
+STATE = {**COMPACT_STATE, "unrecognized": ("warn", "Unrecognized"), "quiet": ("muted", "Link only")}
 
 
 def facts(menu, pairs, top, empty, per_page=5):
@@ -24,6 +26,19 @@ def facts(menu, pairs, top, empty, per_page=5):
         menu.label(209, y, value, 17, width=550)
         if i+1 < count:
             menu.draw.line((34, y+25, 764, y+25), fill=menu.c["line"])
+
+
+def status(row):
+    if row.get("state") == "run":
+        if row.get("slow_write"):
+            return "warn", "Slow write"
+        if row.get("phase") == "write":
+            return "run", "WRITING"
+    return STATE.get(fields.display_state(row), ("muted", "UNKNOWN"))
+
+
+def activity(row):
+    return fields.failure_summary(row) or fields.run_summary(row, include_rate=True)
 
 
 def port(menu, row, switch, link, power):
@@ -100,18 +115,18 @@ def port(menu, row, switch, link, power):
     name, role, ink, device = menu.port_identity(row)
     menu.label(36, 236, "Connected device" if len(members) <= 1 else f"{len(members)} devices on this port",
                15, "muted", 435, "bold")
-    if role:
-        menu.badge(760, 230, role, ink)
-    timing = fields.run_summary(device or {})
-    if timing:
-        menu.label(358, 236, timing, 15, "muted", 187, "bold")
+    end = menu.badge(760, 230, role, ink) if role else 760
+    summary = activity(device) if device and len(row.get("serials") or []) == 1 else ""
+    if summary:
+        menu.label(247, 235, summary, 17, ink, end - 260, "bold", hostname=True)
     menu.label(36, 265, name, 25, width=570, weight="mono", hostname=True)
     spec = dict(fields.hardware_rows(device or {}))
     if spec:
         caption = " · ".join(str(val) for val in (spec.get("Model"), spec.get("Revision") and
             "rev "+spec["Revision"], spec.get("RAM") and spec["RAM"]+" RAM", spec.get("eMMC") and spec["eMMC"]+" eMMC") if val)
     elif device:
-        caption = device.get("detail") or device.get("mac") or ""
+        caption = device.get("detail") if not summary else None
+        caption = caption or device.get("mac") or ""
     else:
         station = fields.record(row.get("station")) if row.get("state") != "free" and row.get("link_up") is not False else {}
         caption = " · ".join(text(v) for v in (station.get("address"), station.get("version")) if v) or ("PoE is delivering power without carrier" if
@@ -125,11 +140,8 @@ def port(menu, row, switch, link, power):
 
 def device(menu, row):
     menu.title(row.get("hostname") or row.get("name") or identity(row), hostname=True)
-    state = fields.display_state(row)
-    if state in STATE:
-        ink, caption = STATE[state]
-        if row.get("slow_write"):
-            ink, caption = "warn", "Slow write"
+    ink, caption = status(row)
+    if fields.display_state(row) in STATE:
         menu.badge(659, 77, caption, "muted" if ink == "dim" else ink)
     observation = row.get("state") in ("recognized", "unrecognized", "quiet")
     tabs = ["Overview"]
@@ -140,17 +152,26 @@ def device(menu, row):
     tab = menu.section if menu.section in tabs else tabs[0]
     for i, title in enumerate(tabs):
         menu.button((18+i*183,125,192+i*183,169), title, ("tab", title), title == tab)
-    timing = fields.run_summary(row)
-    if timing:
-        menu.label(579, 137, timing, 18, ink, 193, "bold")
+    cause = text(fields.failure_summary(row)).strip()
+    if cause:
+        lines = wrap(cause, font(16, "bold"), 204)
+        menu.label(574, 128 if len(lines) > 1 else 138, lines[0], 16, ink, 204, "bold")
+        if len(lines) > 1:
+            menu.label(574, 150, " ".join(lines[1:]), 16, ink, 204, "bold", hostname=True)
+    else:
+        timing, rate = fields.run_summary(row), fields.transfer_rate(row)
+        if timing:
+            menu.label(574, 128 if rate else 137, timing, 17, ink, 204, "bold")
+        if rate:
+            menu.label(574, 150 if timing else 137, rate, 17, ink, 204, "bold")
     if tab == "Run":
         facts(menu, fields.run_rows(row), 179, "No run details yet", 6)
     elif tab == "Diagnostics":
         facts(menu, fields.diagnostic_rows(row, time.time()), 179, "No diagnostic report yet", 6)
     elif observation:
         port = menu.observed_port(row)
-        pairs = fields.observed_rows(row, port)
-        if not pairs or (not port and row.get("detail")):
+        pairs = fields.rows(("Port", row.get("port"))) + fields.observed_rows(row, port)
+        if row.get("detail") and not any(value == row["detail"] for _, value in pairs):
             pairs += fields.rows(("Observation", row.get("detail")))
         facts(menu, pairs, 179, "No device identity reported", 6)
     else:

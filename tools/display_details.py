@@ -1,6 +1,6 @@
 """Read-only field lists shared by HDMI and HyperPixel. All fields in older snapshots are optional."""
-import math
 import re
+import sys
 import time
 
 
@@ -82,7 +82,7 @@ def rows(*pairs):
 
 
 def numeric(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    return type(value) in (int, float) and 0 <= value <= sys.float_info.max
 
 
 def elapsed(value):
@@ -182,25 +182,55 @@ def has_run(device):
         "recognized", "unrecognized", "quiet") and bool(device.get("registered") or device.get("phase") or device.get("serial"))
 
 
-def run_summary(device):
+def failure_summary(device):
+    """Use the server's diagnosis. A saved hardware warning need not explain this failure."""
+    if device.get("state") not in ("fail", "stale"):
+        return ""
+    cause = device.get("cause")
+    if cause == "Failed":
+        cause = None
+    return next((s.strip() for s in (cause, device.get("reason"), device.get("detail"))
+                 if isinstance(s, str) and s.strip()), "")
+
+
+def transfer_rate(device, *, port=None):
+    """Module bytes/s, compact only on a live port with one unambiguous owner."""
+    if not device or device.get("state") not in (None, "run") or device.get("phase") not in ("write", "verify"):
+        return ""
+    speed = device.get("speed")
+    if not numeric(speed) or not speed:
+        return ""
+    mib = speed / 1048576
+    value = f"{mib:.1f}" if mib >= 0.05 else "<0.1"
+    if port is None:
+        return value + " MiB/s"
+    # The switch's own speed is the Ethernet link in Mbit/s.
+    if (device.get("state") != "run" or port.get("link_up") is not True or
+            not device.get("serial") or port.get("serials") != [device["serial"]] or
+            (device.get("port_id") and port.get("port_id") and device["port_id"] != port["port_id"])):
+        return ""
+    return f"{mib:.0f}M" if mib >= 100 else value + "M"
+
+
+def run_summary(device, *, include_rate=False):
     if device.get("state") != "run":
         return ""
     percent = device.get("percent")
     eta = elapsed(device.get("eta"))
-    return " · ".join(item for item in (f"{int(percent)}%" if numeric(percent) and percent <= 100 else "",
-                                         "ETA "+eta if eta else "") if item)
+    parts = (f"{int(percent)}%" if numeric(percent) and percent <= 100 else "",
+             transfer_rate(device) if include_rate else "", "ETA "+eta if eta else "")
+    return " · ".join(filter(None, parts))
 
 
 def run_rows(device):
     if not has_run(device):
         return []
-    speed = device.get("speed")
     progress = device.get("percent")
     active = device.get("state") == "run" or (not device.get("state") and device.get("phase") in ("write", "verify"))
     return rows(("Project", device.get("project")), ("Image", device.get("image")),
                 ("Phase", "Slow write" if device.get("slow_write") else device.get("step") or device.get("phase")),
                 ("Progress", f"{progress}%" if numeric(progress) else None),
-                ("Rate", f"{speed/1048576:.1f} MiB/s" if active and numeric(speed) and speed > 0 else None),
+                ("Rate", transfer_rate(device)),
                 ("ETA", elapsed(device.get("eta")) if active else None), ("Cycle", elapsed(device.get("cycle"))),
                 ("OS check", device.get("os_state")), ("Started", device.get("started")), ("Finished", device.get("finished")))
 
@@ -211,7 +241,7 @@ def diagnostic_rows(device, now):
     source = report.get("source")
     stamp = elapsed(max(0, now-received)) if numeric(received) and numeric(now) else None
     result = rows(("Report", " · ".join(str(v) for v in (source, stamp and stamp+" ago") if v)),
-                  ("Finding", device.get("cause") or report.get("title")),
+                  ("Finding", device.get("cause") or report.get("title") or failure_summary(device)),
                   ("Reason", device.get("reason")), ("Code", device.get("code")),
                   ("Next step", device.get("advice")))
     for issue in entries(report.get("issues"))[:4]:

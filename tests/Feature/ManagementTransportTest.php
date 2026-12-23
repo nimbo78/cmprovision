@@ -160,6 +160,13 @@ class ManagementTransportTest extends TestCase
             $this->app->instance(\App\Support\ManagementOrigin::class, new \App\Support\ManagementOrigin($file));
             $this->get('http://fixture.invalid/setup')->assertRedirect('https://management.example:9443/setup')
                 ->assertHeaderMissing('Set-Cookie');
+            foreach (['dashboard', 'ports', 'cms', 'images', 'projects', 'settings', 'console'] as $page) {
+                $this->get('http://fixture.invalid/'.$page)->assertRedirect('https://management.example:9443/'.$page)
+                    ->assertHeaderMissing('Set-Cookie');
+            }
+            $this->get('http://fixture.invalid/dashboard?from=browser')->assertForbidden()->assertHeaderMissing('Location');
+            $this->post('http://fixture.invalid/dashboard')->assertForbidden()->assertHeaderMissing('Location');
+            $this->get('http://fixture.invalid/settings/backup')->assertForbidden()->assertHeaderMissing('Location');
             $this->get('https://fixture.invalid/login')->assertStatus(421)->assertHeaderMissing('Set-Cookie');
             $this->get('http://fixture.invalid/login?from=browser')->assertForbidden()->assertHeaderMissing('Location');
             $this->withHeader('Authorization', 'Bearer fixture')->get('http://fixture.invalid/login')

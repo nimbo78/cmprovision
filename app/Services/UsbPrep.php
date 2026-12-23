@@ -59,10 +59,12 @@ class UsbPrep
         return $json === null ? null : json_decode($json, true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function start(?array $review = null): void
+    /** A local confirmation must still match the reviewed state inside the write transaction. */
+    public function start(?array $review = null, ?callable $check = null): void
     {
-        $this->change(function () use ($review) {
-            DB::transaction(function () use ($review) {
+        $this->change(function () use ($review, $check) {
+            DB::transaction(function () use ($review, $check) {
+                if ($check) $check();
                 if ($this->batch() !== null || ($review !== null && ($this->until() ?? 0) > now()->timestamp)) {
                     throw new RuntimeException('Stop the current USB preparation before starting a project batch.');
                 }
@@ -86,10 +88,11 @@ class UsbPrep
         });
     }
 
-    public function stop(?string $expectedBatch = null): void
+    public function stop(?string $expectedBatch = null, ?callable $check = null): void
     {
-        $this->change(function () use ($expectedBatch) {
-            DB::transaction(function () use ($expectedBatch) {
+        $this->change(function () use ($expectedBatch, $check) {
+            DB::transaction(function () use ($expectedBatch, $check) {
+                if ($check) $check();
                 if (($this->batch()['id'] ?? null) !== $expectedBatch) {
                     throw new RuntimeException('USB Prep changed. Refresh the Dashboard before stopping it.');
                 }
@@ -192,12 +195,7 @@ class UsbPrep
     {
         return UsbPrepBoard::where('state', 'running')
             ->with('module:serial,mac,cid,project_id,phase,progress_updated_at,report_token,provisioning_board')
-            ->get()->filter(function (UsbPrepBoard $board) {
-                $cm = $board->module;
-                return $cm?->report_token && $board->run && hash_equals($board->run, hash('sha256', $cm->report_token))
-                    && $cm->mac === $board->mac && $cm->cid && strcasecmp($board->cid, $cm->cid) === 0
-                    && $cm->project_id === $board->project_id;
-            })->keyBy('serial');
+            ->get()->filter(fn (UsbPrepBoard $board) => $board->matchesAttempt())->keyBy('serial');
     }
 
     /** Recheck the displayed attempt and last progress under the same lock as module reports. */

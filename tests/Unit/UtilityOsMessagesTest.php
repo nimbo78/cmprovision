@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Http\Controllers\ScriptExecuteController;
+use App\Models\Cm;
 use App\Support\FailureAdvice;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -66,8 +67,13 @@ class UtilityOsMessagesTest extends TestCase
         $this->assertStringContainsString('identical', self::sections()['flashrom-identical']);
         $this->assertStringNotContainsString('identical', self::sections()['flashrom-written']);
         $this->assertStringContainsString('VERIFIED.', self::sections()['flashrom-written']);
-        $advice = new \ReflectionMethod(FailureAdvice::class, 'eepromAdvice');
-        $this->assertStringContainsString('flashrom found no SPI flash chip', $advice->invoke(null, self::sections()['flashrom-missing']));
-        $this->assertStringContainsString('does not match the active project', $advice->invoke(null, self::sections()['sha256-mismatch']));
+        $cm = new Cm();
+        $cm->phase = 'failed';
+        $cm->phase_detail = 'Error during preinstall. Return code 1.';
+        $cm->eeprom_result = 'failed';
+        $cm->pre_script_output = self::sections()['flashrom-missing'];
+        $this->assertStringContainsString('flashrom found no SPI flash chip', FailureAdvice::for($cm)['advice']);
+        $cm->pre_script_output = self::sections()['sha256-mismatch'];
+        $this->assertStringContainsString('does not match the active project', FailureAdvice::for($cm)['advice']);
     }
 }

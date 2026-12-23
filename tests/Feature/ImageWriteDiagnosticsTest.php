@@ -7,6 +7,8 @@ use App\Models\Cmlog;
 use App\Models\Image;
 use App\Models\Project;
 use App\Models\Setting;
+use App\Support\FailureAdvice;
+use App\Support\ShortCause;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
@@ -111,6 +113,14 @@ class ImageWriteDiagnosticsTest extends TestCase
 
         $entry = Cmlog::where('loglevel', 'error')->firstOrFail();
         $this->assertStringContainsString('not a valid compressed image', $entry->msg);
+    }
+
+    public function test_a_writer_that_cannot_run_is_not_a_bad_image_or_storage_failure(): void
+    {
+        $this->postWriteLog("/tmp/script: line 12: /usr/bin/dd: cannot execute binary file: Exec format error\ncurl exit code 23\n", 126);
+        $cm = Cm::firstOrFail();
+        $this->assertSame("dd: bad executable format (curl\u{00a0}23)", ShortCause::for($cm)['cause']);
+        $this->assertStringContainsString('utility OS', FailureAdvice::for($cm)['advice']);
     }
 
     public function test_unknown_failure_keeps_the_raw_output_only()

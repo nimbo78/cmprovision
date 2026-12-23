@@ -66,6 +66,17 @@ class WallboardTest extends TestCase
         $this->assertSame('failed', $cm->fresh()->phase, 'a snapshot does not restart or alter a run');
     }
 
+    public function test_displays_get_the_specific_failure_without_the_script_output(): void
+    {
+        $cm = $this->stand();
+        $cm->update(['phase_detail' => 'Error during postinstall. Return code 22.',
+            'post_script_output' => "private log line\ncurl: (22) The requested URL returned error: 403\n"]);
+        $module = app(WallboardSnapshot::class)->current()['modules'][0];
+        $this->assertSame('Post-install: HTTP 403', $module['cause']);
+        $this->assertSame('exit 22', $module['code']);
+        $this->assertStringNotContainsString('private log line', json_encode($module));
+    }
+
     public function test_watched_snapshot_is_published_with_the_last_switch_reading_while_a_new_poll_is_due(): void
     {
         $this->stand();

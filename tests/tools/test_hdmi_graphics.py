@@ -148,6 +148,22 @@ class GraphicsTest(unittest.TestCase):
             self.assertIn(value, labels)
         self.assertGreaterEqual(labels.count("assembly-west"), 3)  # roster, current front panel and card
 
+    def test_failure_cause_replaces_the_generic_stage_on_every_slide(self):
+        data = example()
+        row = data["modules"][0]
+        row.update(state="fail", phase="failed", cause="EEPROM: no SPI chip", percent=None,
+                   detail="Error during preinstall. Return code 1.", advice="Check the carrier board.")
+        for view in ("desk", "map", "flow", "engineer"):
+            with self.subTest(view=view):
+                _, items = self.draw(data, view=view)
+                labels = "\n".join(label for label, _ in items)
+                self.assertIn(row["cause"], labels)
+                self.assertNotIn("Error during preinstall", labels)
+        row.update(cause="eMMC I/O error", detail="Error during dd. Return code 1.")
+        self.assertEqual(self.graphics.result(board, row), row["cause"])
+        del row["cause"]
+        self.assertEqual(self.graphics.result(board, row), row["detail"])
+
     def test_usb_prep_badge_expires_without_a_new_snapshot(self):
         data = dict(example(), usb_prep_until=110)
         for view in ("desk", "map", "flow", "engineer", "tour"):
@@ -655,6 +671,65 @@ class GraphicsTest(unittest.TestCase):
         sw["answering"] = False
         self.assertNotIn("6.5 W", board.frame(data, 160, 40, view="engineer", now=102).plain())
 
+    def test_port_rate_shares_the_link_row_and_keeps_its_unit(self):
+        data = example()
+        writer = data["modules"][0]
+        writer.update(speed=25.5*1048576)
+        verifier = dict(writer, serial="s2", phase="verify", speed=94.3*1048576, name="second")
+        slow = dict(writer, serial="s3", speed=4.2*1048576, name="third")
+        data["modules"].extend([verifier, slow])
+        rack = huawei_rack()
+        rack["blocks"].append(bank("STACK", 2, [dict(number=n, name=f"10GE1/0/{n}") for n in (5, 6)]))
+        for sw, view in [(industrial(), "desk"), (catalyst(24), "map"), (rack, "map")]:
+            data["switches"] = [sw]
+            ports = sw["blocks"][0]["ports"]
+            for port, module, watts in zip(ports, data["modules"], [4.1, 4.2, 4.3]):
+                port.update(state="module", serials=[module["serial"]], link_up=True,
+                            speed=100 if module is slow else 1000, watts=watts)
+                module["port"] = sw["name"] + " " + port["name"]
+            for size in [(1280, 720), (1920, 1080), (3840, 2160)]:
+                with self.subTest(model=sw["model"], size=size, view=view):
+                    _, items = self.draw(data, size=size, view=view)
+                    labels = dict(items)
+                    self.assertIn("M = MiB/s", labels)
+                    for rate, watts, link in (("25.5M", "4.1 W", "1G"), ("94.3M", "4.2 W", "1G"),
+                                              ("4.2M", "4.3 W", "100M")):
+                        rx, ry = labels[rate]
+                        px, py = labels[watts]
+                        self.assertIn((link, (px, ry)), items)
+                        self.assertGreater(rx, px)
+                        self.assertLess(ry, py)
+
+    def test_fiber_only_transfer_also_shows_the_rate_key(self):
+        for sw in (huawei_rack(), catalyst(48)):
+            port = sw["blocks"][4]["ports"][0]
+            port.update(state="module", serials=["s1"], link_up=True, speed=1000)
+            _, items = self.draw(dict(example(), switches=[sw]), view="map")
+            self.assertIn("25.0M", dict(items))
+            self.assertIn("M = MiB/s", dict(items))
+
+    def test_port_rate_requires_one_active_module_on_a_live_link(self):
+        data = example()
+        target = data["switches"][1]["blocks"][0]["ports"][0]
+        module = data["modules"][0]
+        for changes, device in [(dict(link_up=False), {}), (dict(link_up=None), {}),
+                                (dict(serials=["s1", "absent"]), {}), ({}, dict(state="stale")),
+                                ({}, dict(phase="firstboot")), ({}, dict(speed=None))]:
+            target.update(dict(serials=["s1"], link_up=True, speed=1000) | changes)
+            data["modules"] = [dict(module, **device)]
+            _, items = self.draw(data, view="desk")
+            self.assertNotIn("25.0M", dict(items))
+            self.assertNotIn("M = MiB/s", dict(items))
+
+    def test_text_port_rates_leave_link_and_poe_readings_intact(self):
+        data = example()
+        for sw in (industrial(), data["switches"][1]):
+            data["switches"] = [sw]
+            sw["blocks"][0]["ports"][0].update(state="module", serials=["s1"], link_up=True, speed=1000, watts=4.2)
+            text = board.frame(data, 160, 40, now=102, view="desk").plain()
+            for word in ("25.0M", "1G", "4.2 W"):
+                self.assertIn(word, text)
+
     def test_front_panel_shows_each_endpoint_with_independent_link_and_poe_rows(self):
         ports = [
             port(21, "module", ["s1"], endpoint="writer", link_up=False, speed=1000, poe_state="delivering", watts=6.5),
@@ -967,6 +1042,31 @@ class GraphicsTest(unittest.TestCase):
             self.assertIn("No managed switch", labels)
             self.assertIn("Alt+F8", labels)
             self.assertTrue(all(0 <= y < 576 for _, (_, y) in items))
+
+    def test_unrecognized_has_a_count_and_its_own_card_without_a_run(self):
+        data = example()
+        data.update(modules=[], recognized=[], counts={}, switches=[switch("rack", bank("RJ45", 2, [
+            port(1, "unrecognized"), port(2, "quiet")]))],
+            unknown=[dict(state="quiet", name="quiet port", port="rack Gi0/2"),
+                     dict(state="unrecognized", name="test-ap", port="rack Gi0/1", mac="02:00:00:00:00:42")])
+        for view in ("desk", "map", "flow", "engineer"):
+            with self.subTest(view=view):
+                _, items = self.draw(data, view=view, selected=1 if view == "engineer" else 0,
+                                     show_device_card=view != "map")
+                labels = [word for word, _ in items]
+                self.assertIn("UNR", [word for word, (_, y) in items if y < 160])
+                self.assertIn("Unrecognized", labels)
+                self.assertIn("test-ap", labels)
+                self.assertFalse(any("Cycle " in word or "Waiting for" in word for word in labels))
+                if view == "map":
+                    self.assertEqual(labels.count("Unrecognized"), 1)
+                    self.assertIn("1 device · 1 link only", labels)
+                    self.assertTrue(any("1 unrecognized · 1 link only" in line for line in labels))
+                if view == "flow":
+                    self.assertNotIn("quiet port", labels)
+        data["unknown"].pop()
+        _, items = self.draw(data, view="flow")
+        self.assertNotIn("UNR", [word for word, _ in items])
 
     def test_unrecognized_quiet_and_verified_sensor_remain_distinct(self):
         data = example()

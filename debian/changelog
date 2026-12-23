@@ -1,3 +1,15 @@
+cmprovision4 (2.31.6) trixie; urgency=medium
+
+  * Show diagnosed failures in the web lists and on station displays.
+    Separate unrecognized devices from link-only ports and show rates
+    on HDMI and HyperPixel port maps.
+  * Control USB Prep and active-project USB batches from local panels.
+    Bind confirmations to the reviewed operation and project.
+  * Detect compatible DisplayPort and USB graphics outputs.
+  * Redirect clean HTTP page bookmarks to the configured HTTPS origin.
+
+ -- cmprovision contributors <cmprovision@localhost>  Wed, 23 Dec 2026 04:43:23 +0000
+
 cmprovision4 (2.31.5) trixie; urgency=medium
 
   * Keep one recovery point each for cmprovision and Utility OS.

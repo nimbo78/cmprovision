@@ -55,6 +55,7 @@ class Buffer:
 
 class Hardware:
     def __init__(self, folder):
+        self.node = '/dev/dri/card1'
         self.vt = folder / 'active'
         self.vt.write_text('tty8')
         self.status = folder / 'card1-HDMI-A-1' / 'status'
@@ -118,7 +119,7 @@ class Hardware:
         return invoke
 
     def open_card(self, path):
-        assert str(path) == '/dev/dri/card1'
+        assert str(path) == self.node
         self.opened.append(path)
         self.master = True  # Opening an idle primary DRM node obtains master implicitly.
         return self.card
@@ -216,6 +217,43 @@ class HdmiOutputTest(unittest.TestCase):
         self.assertFalse(self.hw.master)
         return screen
 
+    def test_displayport_on_another_card_can_light_up_and_release_without_touching_dpi(self):
+        hw = self.hw
+        hw.hotplug()
+        hw.status.write_text('disconnected')
+        connector = hw.status.parent.parent / 'card2-DP-1'
+        connector.mkdir()
+        (connector / 'status').write_text('connected')
+        hw.hdmi.fullname = 'DP-1'
+        hw.node = '/dev/dri/card2'
+        screen = self.open()
+        self.assertEqual(hw.opened, [hw.node])
+        screen.show(Image.new('RGB', screen.size, 'orange'))
+        self.assertEqual(hw.hdmi.live['CRTC_ID'], hw.crtc.id)
+        (connector / 'status').write_text('disconnected')
+        with self.assertRaises(OSError):
+            screen.show(Image.new('RGB', screen.size))
+        screen.close()
+        self.assertEqual(hw.hdmi.live['CRTC_ID'], 0)
+        self.assertEqual(hw.dpi.live['CRTC_ID'], 81)
+
+    def test_usb_graphics_uses_kernel_connector_id_when_the_library_lacks_its_name(self):
+        hw = self.hw
+        hw.status.write_text('disconnected')
+        usb = hw.status.parent.parent / 'card1-USB-1'
+        usb.mkdir()
+        (usb / 'status').write_text('connected')
+        (usb / 'connector_id').write_text(str(hw.hdmi.id))
+        hw.hdmi.fullname = 'Unknown-1'
+        self.assertIs(self.open().connector, hw.hdmi)
+
+    def test_hdmi_has_priority_over_displayport_on_an_earlier_card(self):
+        dp = self.hw.status.parent.parent / 'card0-DP-1'
+        dp.mkdir()
+        (dp / 'status').write_text('connected')
+        self.assertIs(self.open().connector, self.hw.hdmi)
+        self.assertEqual(self.hw.opened, ['/dev/dri/card1'])
+
     def test_resolution_uses_the_enabled_hdmi_route_and_current_mode(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / 'card1').touch()
@@ -243,6 +281,10 @@ class HdmiOutputTest(unittest.TestCase):
             self.assertEqual(object_id, query.call_args.args[1])
         for free in (drm.drmModeFreeConnector, drm.drmModeFreeEncoder, drm.drmModeFreeCrtc):
             free.assert_called_once()
+        (root / 'card1-HDMI-A-2').rename(root / 'card1-DP-2')
+        with patch.object(ctypes, 'CDLL', return_value=drm):
+            self.assertEqual((1280, 720), self.module.hdmi_resolution(root, root))
+        self.assertEqual(44, drm.drmModeGetConnectorCurrent.call_args.args[1])
 
     def test_only_hdmi_overlay_receives_a_full_color_frame_then_reveals_the_console(self):
         screen = self.open()

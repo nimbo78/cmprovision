@@ -305,6 +305,18 @@ class RendererLoopTest(unittest.TestCase):
                          [('tour', 0), ('tour', 0), ('tour', 1), ('tour', 1),
                           ('engineer', 2), ('engineer', 2), ('tour', 2)])
 
+    def test_auto_gives_only_identified_endpoints_a_device_slot(self):
+        data = dict(version=1, generated_at=1000, counts={}, modules=[],
+                    unknown=[dict(state="quiet", port_id="link"), dict(state="unrecognized", port_id="ap")],
+                    switches=[dict(name="rack", blocks=[])], hdmi_auto_slide_types=["map", "device"],
+                    hdmi_slide_timings=dict(map_rotation=24))
+        frames = self.timed_auto(data, [7, 14, 30, 31])
+        self.assertEqual([frame["tick"] for frame in frames], [0, 1, 1, 1, 2])
+        data["hdmi_auto_slide_types"] = ["map", "diagnostics"]
+        frames = self.timed_auto(data, [7, 24])
+        self.assertFalse(any(frame["show_device_card"] for frame in frames))
+        self.assertEqual([frame["view"] for frame in frames], ["tour", "tour", "engineer"])
+
     def test_map_only_skips_short_device_slots_and_even_urgent_diagnostics(self):
         data = dict(version=1, generated_at=1000, counts={},
             modules=[dict(serial="sensor", state="fail")],

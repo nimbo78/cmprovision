@@ -1,4 +1,4 @@
-"""Present Pillow frames on a dedicated active or newly connected HDMI output."""
+"""Present Pillow frames on a dedicated external KMS output."""
 
 import ctypes
 from contextlib import contextmanager
@@ -44,16 +44,25 @@ def _read_mode(get, free, record, fd, object_id):
         free(value)
 
 
+def connected_outputs(root):
+    """External video connectors only. Prefer HDMI on initial selection."""
+    for kind in ('HDMI-[AB]', 'DP', 'USB'):
+        for connector in sorted(root.glob(f'card[0-9]*-{kind}-[0-9]*')):
+            try:
+                if (connector / 'status').read_text().strip() == 'connected':
+                    yield connector
+            except OSError:
+                continue  # USB graphics adapters may disappear at any point.
+
+
 def hdmi_resolution(root=DRM_SYS, devices=Path('/dev/dri')):
-    """Read the current HDMI scanout dimensions without probing or setting a mode."""
+    """Read the current external scanout dimensions without probing or setting a mode."""
     try:
         drm = ctypes.CDLL('libdrm.so.2')
     except OSError:
         return None
-    for connector in sorted(root.glob('card[0-9]*-HDMI-A-*')):
+    for connector in connected_outputs(root):
         try:
-            if (connector / 'status').read_text().strip() != 'connected':
-                continue
             if (connector / 'enabled').read_text().strip() != 'enabled':
                 continue
             connector_id = int((connector / 'connector_id').read_text())
@@ -82,7 +91,7 @@ def _require_wallboard_vt():
 
 def _logical_size(width, height):
     if width <= 0 or height <= 0:
-        raise OSError(errno.EINVAL, 'Invalid HDMI mode')
+        raise OSError(errno.EINVAL, 'Invalid display mode')
     if width <= 2160 and height <= 900:
         return width, height
     if width * 900 > height * 2160:
@@ -153,7 +162,7 @@ class _HdmiOutput:
                 raise OSError(errno.ENOSYS, 'Cannot safely release a shared primary framebuffer')
             mode = connector.get_default_mode()
             if mode is None:
-                raise OSError(errno.ENODEV, 'HDMI has no preferred mode')
+                raise OSError(errno.ENODEV, 'Display has no preferred mode')
             self.mode_blob = mode.to_blob(card)
             self.mode_id = self.mode_blob.id
         else:
@@ -161,7 +170,7 @@ class _HdmiOutput:
             self.mode_id = self.crtc.get_prop_value('MODE_ID')
             self.crtc.refresh()
             if not self.crtc.mode_valid or not self.mode_id or not self._routed():
-                raise OSError(errno.ENODEV, 'HDMI requires an active, dedicated CRTC')
+                raise OSError(errno.ENODEV, 'Display requires an active, dedicated CRTC')
             mode = self.crtc.mode
         self.native = (mode.hdisplay, mode.vdisplay)
         self.size = _logical_size(*self.native)
@@ -211,7 +220,7 @@ class _HdmiOutput:
         with self.master.hold(self.card.fd):
             _require_wallboard_vt()
             if self.status.read_text().strip() != 'connected':
-                raise OSError(errno.ENODEV, 'HDMI was disconnected')
+                raise OSError(errno.ENODEV, 'Display was disconnected')
             candidates = self.connector.get_possible_crtcs() if start_mode else [self.crtc]
             for crtc in candidates:
                 if not (self._free_route(crtc) if start_mode else self._routed()):
@@ -222,13 +231,13 @@ class _HdmiOutput:
                         request = self._request(crtc, plane, self.buffers[0], start_mode)
                         if request.test(allow_modeset=start_mode) == 0:
                             return crtc, plane
-        raise OSError(errno.ENOSPC, 'No free HDMI pipeline capable of presenting this mode')
+        raise OSError(errno.ENOSPC, 'No free display pipeline capable of presenting this mode')
 
     def show(self, image):
         if self.card is None or image.mode != 'RGB' or image.size != self.size:
-            raise OSError(errno.EINVAL, 'HDMI output is closed or frame geometry is invalid')
+            raise OSError(errno.EINVAL, 'Display output is closed or frame geometry is invalid')
         if self.pending:
-            raise OSError(errno.EBUSY, 'Previous HDMI flip is unconfirmed')
+            raise OSError(errno.EBUSY, 'Previous display flip is unconfirmed')
         _require_wallboard_vt()
         back = 1 if self.front == 0 else 0
         try:
@@ -237,24 +246,24 @@ class _HdmiOutput:
                 start_mode = self.mode_blob is not None and self.front is None
                 if (self.status.read_text().strip() != 'connected'
                         or not (self._free_route(self.crtc) if start_mode else self._routed())):
-                    raise OSError(errno.ENODEV, 'HDMI connector or mode changed')
+                    raise OSError(errno.ENODEV, 'Display connector or mode changed')
                 owner = (0, 0) if self.front is None else (self.crtc.id, self.buffers[self.front].id)
                 if self._plane_state(self.plane) != owner:
-                    raise OSError(errno.EBUSY, 'HDMI plane changed owner')
+                    raise OSError(errno.EBUSY, 'Display plane changed owner')
                 request = self._request(self.crtc, self.plane, self.buffers[back], start_mode)
                 _require_wallboard_vt()
                 token = self.buffers[back].id
                 result = request.commit(token, allow_modeset=start_mode)
                 if result:
-                    raise OSError(-result if result < -1 else errno.EIO, 'Cannot present the HDMI frame')
+                    raise OSError(-result if result < -1 else errno.EIO, 'Cannot present the display frame')
                 self.front, self.pending = back, True
             # The synchronous ioctl would keep master through vblank and prevent a
             # simultaneous DPI update. Wait on this card FD after returning master.
             if not select.select([self.card.fd], [], [], 0.5)[0]:
-                raise OSError(errno.ETIMEDOUT, 'HDMI page flip timed out')
+                raise OSError(errno.ETIMEDOUT, 'Display page flip timed out')
             if not any(event.type == self.kms.DrmEventType.FLIP_COMPLETE and event.data == token
                        for event in self.card.read_events()):
-                raise OSError(errno.EIO, 'Missing HDMI page flip completion')
+                raise OSError(errno.EIO, 'Missing display page flip completion')
             self.pending = False
         except (RuntimeError, ValueError, BufferError) as error:
             raise OSError(errno.EIO, str(error)) from error
@@ -277,7 +286,7 @@ class _HdmiOutput:
                             request.add(self.connector, {'CRTC_ID': 0})
                             request.add(self.crtc, {'ACTIVE': 0, 'MODE_ID': 0})
                         if request.commit_sync(allow_modeset=owned_primary) != 0:
-                            raise OSError(errno.EIO, 'Cannot release the HDMI output')
+                            raise OSError(errno.EIO, 'Cannot release the display output')
                         owned_primary = False
         except (RuntimeError, ValueError) as error:
             raise OSError(errno.EIO, str(error)) from error
@@ -294,17 +303,20 @@ class _HdmiOutput:
 
 
 def open_output():
-    """Open a connected HDMI output for tty8; callers can retry after an OSError."""
+    """Open an external display for tty8; callers can retry after an OSError."""
     _require_wallboard_vt()
     import pykms as kms
 
     master = _Master()
-    error_number, reason = errno.ENODEV, 'No connected HDMI output'
-    for status in sorted(DRM_SYS.glob('card[0-9]*-HDMI-*/status')):
+    error_number, reason = errno.ENODEV, 'No connected external display'
+    for output in connected_outputs(DRM_SYS):
         try:
-            if status.read_text().strip() != 'connected':
-                continue
-            node, name = status.parent.name.split('-', 1)
+            node, name = output.name.split('-', 1)
+            # Some libkms++ versions do not name DRM_MODE_CONNECTOR_USB.
+            try:
+                connector_id = int((output / 'connector_id').read_text())
+            except FileNotFoundError:
+                connector_id = None
             card = kms.Card('/dev/dri/' + node)
             # The opener of an idle card receives master even without capabilities.
             # An FD opened during a peer's commit may need reopening to qualify.
@@ -314,9 +326,10 @@ def open_output():
             if not card.has_atomic:
                 raise OSError(errno.ENOSYS, 'Atomic KMS is unavailable')
             for connector in card.connectors:
-                if connector.fullname == name and connector.connected():
-                    return _HdmiOutput(kms, master, card, connector, status)
-            error_number, reason = errno.ENODEV, 'HDMI connector is unavailable'
+                match = connector.id == connector_id if connector_id is not None else connector.fullname == name
+                if match and connector.connected():
+                    return _HdmiOutput(kms, master, card, connector, output / 'status')
+            error_number, reason = errno.ENODEV, 'External connector is unavailable'
         except OSError as error:
             error_number, reason = error.errno or errno.EIO, error.strerror or str(error)
         except (RuntimeError, ValueError) as error:

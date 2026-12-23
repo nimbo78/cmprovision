@@ -4,6 +4,8 @@
 
 [Operations](operations.md) · [Full USB provisioning](usb-provisioning.md) · [M4+ hardware](hardware/wlanpi-m4-plus.md)
 
+Both USB modes can also be started and stopped from the [HyperPixel or Waveshare panel](fpms-display.md#usb-modes). The panel uses the active project for USB → ETH.
+
 ## Write one project to a batch of CM4s
 
 The **USB → ETH** badge identifies the hybrid workflow. USB starts the board and Ethernet carries the image. The Dashboard shows the badge during review. Once **Accepting USB boards** appears, the badge stays on HDMI and HyperPixel until **Stop**. Small FPMS panels and text HDMI show **USB->ETH**. The **USB Prep** badge on these displays is reserved for the timed bootloader-only mode.
@@ -14,7 +16,7 @@ The **USB → ETH** badge identifies the hybrid workflow. USB starts the board a
 4. The Dashboard lists each board with its serial, hostname when known, and write status. Open its link for the device log. After **Done** or **Failed**, polling and reconnecting the board leave the eMMC untouched. Select **Flash again** once to authorize one more write to that board. With USB and Ethernet connected, Utility OS can pick it up without a reboot.
 
 **Retry requested** means the station is waiting for the board to collect the job. Reconnect a removed board in USB boot mode. If the station shows **Retry blocked**, read the reason in the board's row. The previous write result stays in the device log. If the project or image changed, stop the batch and review the new selection before starting another batch.
-5. Select **Stop** when the last board has started writing. This closes the batch immediately. Boards already writing finish verification. Subsequent ordinary provisioning uses the normal stand workflow.
+5. Select **Stop** when the last board has started writing. This closes the batch immediately. Boards already writing finish verification. If `rpiboot` was already running before the batch, normal USB provisioning may erase a new board or one still booting. Check the active project and USB boot service before connecting another board.
 
 The CM4 loads Utility OS into RAM over USB. It prepares its EEPROM, downloads the image over Ethernet, writes eMMC and verifies the uncompressed SHA-256 by reading the image back. If the project specifies EEPROM firmware, its settings apply. Otherwise the board gets the firmware and settings configured in USB prep. For enrolled boards, use an image-only project with the [enrolled USB profile](enrolled-cm4-boot.md#physically-connected-cm4) to preserve the site key.
 

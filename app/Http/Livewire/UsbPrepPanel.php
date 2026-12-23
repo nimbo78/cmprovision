@@ -4,6 +4,7 @@ namespace App\Http\Livewire;
 
 use App\Models\Project;
 use App\Services\UsbPrep;
+use App\Support\ShortCause;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
@@ -127,11 +128,20 @@ class UsbPrepPanel extends Component
         $minutes = $batch ? 0 : max(0, (int) ceil((($prep->until() ?? 0) - now()->timestamp) / 60));
         $active = $batch !== null || $minutes > 0;
         $writes = $prep->runningWrites();
+        $batchBoards = $batch ? $prep->boards($batch['id']) : [];
+        $batchFailures = [];
+        if ($batch) {
+            foreach ($batchBoards->where('state', 'failed')->load('module') as $board) {
+                if ($board->matchesAttempt() && $board->module->phase === 'failed' && $board->error === $board->module->phase_detail)
+                    $batchFailures[$board->serial] = ShortCause::webFailure($board->module);
+            }
+        }
 
         return view('livewire.usb-prep-panel', [
             'batch' => $batch,
             'activeProject' => !$active && !$this->choosing ? $this->activeUsbProject() : null,
-            'batchBoards' => $batch ? $prep->boards($batch['id']) : [],
+            'batchBoards' => $batchBoards,
+            'batchFailures' => $batchFailures,
             'silentWrites' => $prep->silentWrites($writes),
             'verifying' => $writes->filter(fn ($board) => $board->module->phase === 'verify'),
             'projects' => $this->choosing && !$this->review ? Project::where('device', 'cm4')->whereNull('station_setup')

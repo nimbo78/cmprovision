@@ -57,6 +57,16 @@ class FpmsAppearanceCommandTest extends TestCase
         $this->assertSame($before, Setting::orderBy('key')->get()->toArray());
     }
 
+    public function test_usb_menu_uses_the_local_json_protocol_and_never_accepts_a_project_override(): void
+    {
+        $reply = $this->request(['operation' => 'usb-menu']);
+        $this->assertTrue($reply['ok']);
+        $this->assertSame('off', $reply['result']['mode']);
+        $this->assertNotContains('batch', $reply['result']['actions']);
+        $this->assertFalse($this->request(['operation' => 'usb-apply', 'token' => $reply['result']['token'],
+            'action' => 'batch', 'project_id' => 1])['ok']);
+    }
+
     public function test_each_mode_persists_without_changing_layout_ports_hdmi_or_running_modules(): void
     {
         FpmsPanelSettings::save('classic', 'whole', 'auto');

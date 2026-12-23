@@ -68,9 +68,11 @@ class UsbPrepPagesTest extends TestCase
         $this->assertTrue(app(UsbPrep::class)->active());
         $this->assertButton('Stop', 'Stop USB prep', $panel->html());
         $panel->assertSee('Bootloader only')->assertSee('60 min left')->assertDontSee('USB → ETH')
-            ->assertSee('Connect a board over USB')->assertSee('Waiting for a board');
+            ->assertSee('Connect a board over USB')->assertSee('Waiting for a board')
+            ->assertSee('Normal USB boot may erase new boards');
 
         $panel->call('stop');
+        $panel->assertDontSee('Normal USB boot may erase new boards');
         $this->assertFalse(app(UsbPrep::class)->active());
         $this->assertSame(['start', 'stop'], $this->rpibootActions);
         $this->assertButton('Bootloader only', 'Bootloader only', $panel->html());
@@ -199,7 +201,8 @@ class UsbPrepPagesTest extends TestCase
 
         $panel->call('chooseProject')->set('projectId', $project->id)->call('reviewProject')
             ->call('editProject')->assertSee('Select a project')->call('reviewProject')->call('startProject')
-            ->assertSee('USB → ETH')->assertSee('Accepting USB boards')->assertSee('Waiting for the first USB board')->assertDontSee('min left');
+            ->assertSee('USB → ETH')->assertSee('Accepting USB boards')->assertSee('Waiting for the first USB board')->assertDontSee('min left')
+            ->assertSee('Normal USB boot may erase new boards');
         $batch = $this->currentBatch();
         $this->assertSame($project->id, $batch['project_id']);
         $panel->call('stop', $batch['id'])->assertDontSee('Release board')->assertSee('Choose project');
@@ -305,6 +308,33 @@ class UsbPrepPagesTest extends TestCase
         $this->assertSame('done', $board->refresh()->state);
         $panel->call('stop', $old['id'])->assertSee('Accepting USB boards');
         $this->assertSame($new['id'], $prep->batch()['id']);
+    }
+
+    public function test_usb_prep_shows_the_flashrom_diagnosis_and_keeps_the_return_code(): void
+    {
+        $panel = Livewire::test(UsbPrepPanel::class)->call('start');
+        $this->board(['phase' => 'failed', 'phase_detail' => 'Error during preinstall. Return code 1.',
+            'eeprom_result' => 'failed', 'pre_script_output' => "private log line\nNo EEPROM/flash device found.\n"]);
+        $panel->call('$refresh')->assertSee('SPI flash not detected (flashrom)')
+            ->assertSee('Error during preinstall. Return code 1.')->assertDontSee('private log line');
+    }
+
+    public function test_usb_batch_only_explains_the_matching_attempt(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $board = $this->batchBoard($batch, 1, 'failed');
+        $board->update(['error' => 'Error during preinstall. Return code 1.']);
+        $cm = $board->module;
+        $cm->update(['phase_detail' => $board->error, 'report_token' => $board->serial, 'project_id' => $batch['project_id'],
+            'eeprom_result' => 'failed', 'pre_script_output' => "private log line\nNo EEPROM/flash device found.\n"]);
+
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('SPI flash not detected (flashrom)')
+            ->assertSee($board->error)->assertDontSee('private log line');
+        $cm->update(['report_token' => 'another-attempt']);
+        $panel->call('$refresh')->assertDontSee('SPI flash not detected')->assertSee($board->error);
     }
 
     public function test_the_tile_says_what_to_do_next_for_the_board_prepared_last()

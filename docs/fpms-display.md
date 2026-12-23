@@ -47,12 +47,13 @@ For an image dedicated to this panel that should start directly, select the
 4. Tap the tabs at the bottom to navigate. The first tap after the screen goes dark wakes it. The square and non-touch HyperPixel models use different hardware.
 
 - **Overview** shows four batch counters and six devices at a time. Tap a counter to filter by status or a row to open a device. The arrows page through the stand. **Back** returns to the same list and page.
+- Tap the amber **Unrecognized** count to see just those devices. Tap a row for its switch port, MAC address and available discovery details. A link without traffic appears as **Link only** in Errors and stays out of this count.
 - **Ports** opens on the switch map. The arrows select responding switches. Offline switches appear in a compact status list and rejoin the map after a successful poll. On the Huawei S5735I-S8U4XN-V2, four 10G SFP+ cages form the upper row. Eight 1G RJ45 PoE ports form the lower row, with a gap between GE4 and GE5. Each row is numbered from left to right. Tap a tile to see the full interface name and link status. Copper ports also show PoE.
 - **Connected** lists names, Ethernet link and PoE separately, including a powered port with no carrier. Watts or `On` indicate delivered power, `Idle` means waiting for a device, `Off` means disabled and `?` means no reading. Tap a port and then its device name for diagnostics.
   An overflowing hostname scrolls within its row on the map, in the list and in port details. It pauses at both ends so you can read the prefix and suffix. A short name stays still.
 - Open **Devices** and tap a name for diagnostics. **Errors** brings failed, silent and unrecognized devices into one list.
 - **Station** shows the management network, address, Wi-Fi RSSI and transmit link rate, or Ethernet speed. In **Station health**, each stopped service has a red badge with its name. Services disabled by configuration have neutral badges. Tap the strip for details, or tap the active rescue AP badge for its Wi-Fi QR.
-- **System** groups appearance and screen timeout under **Display** and separates the station power controls.
+- **System** groups display, station power and [USB modes](#usb-modes) separately.
 
 HyperPixel uses a dedicated DPI overlay. If HDMI mirrors the same display pipeline or no overlay plane is free, FPMS waits. The station and device data come from the same snapshot as the HDMI wallboard. [Pimoroni display setup](https://github.com/pimoroni/hyperpixel4)
 
@@ -61,6 +62,10 @@ On `wlanpi-d62` the matched controller provided three physical calibration point
 ### Inspect a port or device
 
 Tap a port on the map or the connected list. **Port info** opens the Ethernet and PoE readings, chassis serial, connector and learned MACs. LLDP/CDP neighbors can provide a platform, remote interface and management address. If several modules share a port, **Choose device** lists them individually.
+
+During writing or verification, `35.6M` means the module averages 35.6 MiB/s for that phase. Blue means writing and teal means verifying. The rate appears beside **Up** or, in compact banks, beside the port number. It requires a live link, one module and room for the entire reading. Tap the port or open **Device details** for the rate with units, overall progress and time remaining. The rate disappears when the transfer ends.
+
+For failures, **Overview**, **Errors** and the cards show the short cause when available. `EEPROM not detected` refers to bootloader flash. `MMC busy at startup` means the target did not initialize and its controller reported a busy card. `eMMC I/O error` indicates a write error on an identified eMMC. If the card type is unknown, the label reads `eMMC/SD I/O error`. `No OS report in 15 min` means the station did not receive the first boot result. Check the module log before replacing hardware.
 
 **Device details** opens **Overview** with MAC, serial and reported hardware. **Run** shows the project and image associated with that run, progress, transfer rate and OS check. **Diagnostics** identifies the saved report by source and age and shows findings and next steps. For a sensor verified by another station, the card shows who flashed it and the signed boot count. **Back** returns to your selection.
 
@@ -96,6 +101,19 @@ It uses the same FPMS setting as **Settings → Displays → FPMS display**; HDM
 its own color mode. Auto continues to follow the station's sunrise/sunset calculation.
 If saving is not confirmed, reopen Appearance to read the saved mode. Restart and
 shutdown still require their separate **KEY1** confirmation.
+
+## USB modes
+
+Use the matching `cmprovision4` and `fpms-lite` packages. An operator with physical access to the panel can authorize writes to connected boards. Keep the station in a trusted workspace.
+
+1. On HyperPixel, tap **System → USB modes**. On Waveshare, press **KEY3**, move up once from **Cancel** to **USB modes** and press the joystick centre.
+2. Select **USB Prep** for the bootloader only. It preserves the installed OS and stops after one idle hour. Select **USB → ETH** to write the active CM4 eMMC project over Ethernet. If unavailable, check the project, image and EEPROM firmware in the web UI.
+3. Review the project and image. On Waveshare use up/down to read long names. **Overwrite eMMC** on HyperPixel or **KEY1** on Waveshare authorizes erasing and writing **each new USB-connected CM4** until Stop. Use **Cancel** or **KEY2** to leave without starting. A review expires after two minutes.
+4. To stop either mode, reopen **USB modes**, select **Stop** and confirm. Active writes continue. To pick another project or repeat a completed board within a batch, use [USB Prep on the Dashboard](usb-prep.md).
+
+**Stop ends only the selected mode.** If `rpiboot` was already running, normal USB provisioning stays available and may erase the next board, including one still booting. Check the active project and the USB boot service before connecting another board. On Waveshare, wait for the review screen before pressing **KEY1**. Earlier presses are ignored.
+
+If the panel cannot confirm the change, check the current mode in the web UI before retrying. USB modes use the same USB boot service as the Dashboard and leave DHCP and the station role unchanged.
 
 ## Screen timeout
 
@@ -188,8 +206,8 @@ misc-fixed 5x7 for port numbers. Their licences are installed with them.
 | --- | --- |
 | Overview | The project and its batch (`stage1-test 37 done 6:20`: done and ETA of the batch), the modules on the stand in four tiles (FAILED and SILENT filled in their colour when above zero, RUNNING, DONE) and the whole stand as small cells |
 | Ports | The switch of the selected port as on its front, the selected port below: its module, step and percent, the bar with speed and ETA while it runs, or what went wrong in up to two lines; what else is on a port (this server: `cm`; another cmprovision station: `cm` in an outline, told by its LLDP description `cmprovision <version> station` — the stand's provisioner when its address is 172.20.0.1, a second station otherwise; a device by what it says of itself; its link speed and PoE). A station finds its own port by the MAC of its interface on the stand network, at .1 or not |
-| Devices | The modules on the stand in port order: state, or percent and bar while running, `SLOW +m:ss` when past its batch |
-| Errors | Failed and silent modules first, with a short cause from the server (`Download cut (curl 18)`, `EEPROM: no SPI chip`, `No report for 6 min`); then USB observations and devices on ports that are not modules, greyed. The red count in the header counts modules only |
+| Devices | Local modules with progress, verified sensors (`OURS`) and unrecognized devices (`UNR`) |
+| Errors | Failed and silent modules first, then USB observations, unrecognized devices and links without traffic (`QUIET`). Only failed and silent modules enter the red count. |
 | Station | The provisioner and its version; how it reaches the management network: the Wi-Fi network, signal in dBm and quality in colour (as the web UI rates it), rate, band, generation, address, or `Wi-Fi not connected`, the built-in spare in use, a wired uplink, `No uplink`; then its health, problems first: the stand link and any other link (a USB Ethernet), services, switches (`silent N min`), free space |
 
 A sensor verified by the shared station key appears as `OURS` on Ports and in Devices, with the flashing station and marked boot in its card. It is not counted as a local run or listed as an error. Like the web page, recognition lasts only while the sensor emits its configured temporary mark.
@@ -202,12 +220,12 @@ the diagnostics (a healthy report has no title), MAC, serial and switch.
 | --- | --- | --- |
 | Left / right | Previous / next page | Left: back to the list |
 | Up / down | Select a row or a port; scroll Station | Scroll the text |
-| Joystick centre | Open the card (on Overview with failures: Errors) | Back to the list |
+| Joystick centre | Open the card. From Overview, open Errors for failed or silent modules. Otherwise, when `UNR` appears, jump to the first unrecognized device in Devices. | Back to the list |
 | Button 1 | Overview | Overview |
 | Button 2 | Overview | Back to the list |
-| Button 3 | Station power menu (Lite only) | Station power menu (Lite only) |
+| Button 3 | System menu (Lite only) | System menu (Lite only) |
 
-The controls cannot erase storage, start provisioning, change a project or switch off PoE.
+Only [USB modes](#usb-modes) can start a USB batch. The panel cannot change the active project or switch off PoE.
 In Lite's power menu, up/down selects Cancel, Restart or Shut down; the centre opens confirmation.
 KEY1 confirms, KEY2 cancels. Unfinished provisioning requires a separate KEY1 confirmation based on live
 server data. Confirmations expire after two minutes; no action is taken from a display snapshot.

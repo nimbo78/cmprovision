@@ -365,6 +365,26 @@ class ProvisioningStatusTest extends TestCase
         Livewire::test(ProvisioningStatus::class)->assertSee('e4:5f:01:00:00:05');
     }
 
+    public function test_failed_rows_show_the_specific_flashrom_cause_without_exposing_script_output(): void
+    {
+        $this->module('1000000000000a81', [
+            'phase' => 'failed', 'phase_started_at' => now(), 'phase_detail' => 'Error during preinstall. Return code 1.',
+            'eeprom_result' => 'failed', 'pre_script_output' => "private log line\nNo EEPROM/flash device found.\n",
+        ]);
+        $this->module('1000000000000a82', [
+            'phase' => 'failed', 'phase_started_at' => now(), 'phase_detail' => 'Missing eMMC/SD card.',
+        ]);
+
+        Livewire::test(ProvisioningStatus::class)
+            ->assertSeeHtml('<span class="text-neg">: SPI flash not detected (flashrom)</span>')
+            ->assertSeeHtml('title="Failed: flashrom found no SPI flash chip on the module. Error during preinstall. Return code 1."')
+            ->assertSeeHtml('<span class="text-neg">: Missing eMMC/SD card.</span>')
+            ->assertDontSee('private log line');
+
+        Livewire::test(\App\Http\Livewire\Cms::class)->set('projectId', 0)
+            ->assertSee('SPI flash not detected (flashrom)')->assertDontSee('private log line');
+    }
+
     public function test_a_long_failure_reason_wraps_and_a_narrow_table_scrolls()
     {
         // one line of the reason no longer widens the table past Progress, Time and Identify
@@ -372,6 +392,7 @@ class ProvisioningStatusTest extends TestCase
         $this->module('1000000000000a09', ['phase' => 'failed', 'phase_detail' => $reason, 'phase_started_at' => now()]);
 
         Livewire::test(ProvisioningStatus::class)
+            ->assertSeeHtml('<span class="text-neg">: Download cut</span>')
             ->assertSeeHtml('<div class="line-clamp-2" title="Failed: '.e($reason).'">')
             ->assertSeeHtml('<div class="cmp-card cmp-card-scroll">');
     }
