@@ -114,6 +114,30 @@ class RoamingHttpsTest(unittest.TestCase):
         self.tool.follow(h, self.first)
         self.assertFalse(journal.exists())
         self.assertEqual(h.LEGACY_CONFIG.read_text(), config)
+        self.restart.assert_called_once()
+
+    def test_interrupted_move_retries_on_new_network_without_binding_the_old_address(self):
+        h = self.https
+        old = h.ORIGIN.read_text()
+        config = h.LEGACY_CONFIG.read_text()
+        changed = config.replace(self.first, self.next)
+        journal = h.STATE/'roaming-pending.json'
+        journal.write_text(h.json.dumps([[self.leaf.decode()]*2, [config, changed], [old, 'https://'+self.next+'\n']]))
+        h.LEGACY_CONFIG.write_text(changed)
+        h.LEGACY_CONFIG.chmod(0o600)
+
+        def bind_current_address():
+            if self.first in h.LEGACY_CONFIG.read_text():
+                raise OSError('old address is no longer local')
+
+        self.restart.side_effect = bind_current_address
+        self.tool.follow(h, self.next)
+        self.restart.assert_called_once()
+        self.probe.assert_called_once_with('https://'+self.next, legacy_only=True)
+        self.assertFalse(journal.exists())
+        self.assertEqual(h.LEGACY_CONFIG.read_text(), changed)
+        self.assertEqual(h.ORIGIN.read_text(), 'https://'+self.next+'\n')
+        self.assertEqual(h.LEGACY_CONFIG.stat().st_mode & 0o777, 0o600)
 
     def test_never_overrides_another_site_or_external_origin(self):
         h = self.https

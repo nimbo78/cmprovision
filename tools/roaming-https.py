@@ -80,19 +80,27 @@ def follow(h, address):
     paths = (h.LEGACY_CERTIFICATE, h.LEGACY_CONFIG, h.ORIGIN)
     journal = h.STATE/'roaming-pending.json'
 
+    def replace(path, data):
+        h.publish(path, data, path.stat().st_mode & 0o777)
+
     def undo():
         changes = json.loads(journal.read_text())
         if any(path.read_text() not in pair for path, pair in zip(paths, changes, strict=True)):
             raise ValueError('The HTTPS files were edited during a move. Review the saved configuration.')
         for path, (original, _) in zip(paths, changes, strict=True):
-            h.publish(path, original.encode())
+            replace(path, original.encode())
         journal.unlink()
-        restart()
 
-    if journal.exists():
+    recovering = journal.exists()
+    if recovering:
         undo()
     endpoint = h.legacy_management_endpoint()
-    if not endpoint or h.ORIGIN.read_text().strip() != endpoint[0] or endpoint[0] == 'https://'+address:
+    if not endpoint or h.ORIGIN.read_text().strip() != endpoint[0]:
+        return
+    # After a move the old IP may no longer be local. Bind only the current address.
+    if endpoint[0] == 'https://'+address:
+        if recovering:
+            restart()
         return
     previous, current = endpoint
     old = previous.removeprefix('https://')
@@ -106,14 +114,15 @@ def follow(h, address):
     changes = [(path.read_text(), data) for path, data in zip(paths, contents, strict=True)]
     h.publish(journal, json.dumps(changes).encode(), 0o600)
     try:
-        h.publish(h.LEGACY_CERTIFICATE, new_leaf)
-        h.publish(h.LEGACY_CONFIG, updated.encode())
+        replace(h.LEGACY_CERTIFICATE, new_leaf)
+        replace(h.LEGACY_CONFIG, updated.encode())
         restart()
         h.probe_external('https://'+address, legacy_only=True)
-        h.publish(h.ORIGIN, contents[2].encode())
+        replace(h.ORIGIN, contents[2].encode())
         journal.unlink()
     except BaseException:
         undo()
+        restart()
         raise
 
 
