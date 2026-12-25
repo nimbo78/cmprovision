@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ScriptExecuteController;
+use App\Http\Controllers\UsbLinkController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -15,6 +16,8 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::any('/scriptexecute', ScriptExecuteController::class);
+Route::get('/usb-ready', [UsbLinkController::class, 'ready']);
+Route::get('/uploads/{file}', [UsbLinkController::class, 'download']);
 Route::any('/scriptexecute/secure', ScriptExecuteController::class)->name('module.enrolled');
 Route::post('/station-setup', \App\Http\Controllers\StationSetupController::class);
 

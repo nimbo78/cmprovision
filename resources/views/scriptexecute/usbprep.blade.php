@@ -1,5 +1,5 @@
 {{ '#!/bin/sh' }}
-{{ $server === \App\Support\ModuleTransport::ENROLLED ? '# cmprovision-transport spki-v1' : '' }}
+{{ $server === \App\Support\ModuleTransport::ENROLLED ? '# cmprovision-transport spki-v1' : '# cmprovision-usb-bootloader' }}
 @php($endpoint = \App\Support\ModuleTransport::endpoint($server))
 @php($requestCommand = \App\Support\ModuleTransport::command($endpoint))
 {{-- USB preparation (2.12): the bootloader and nothing else. The module booted over USB, takes the image of the bootloader
@@ -32,6 +32,7 @@ report() {
 
 # Live status for the web interface; best effort
 progress_mark() {
+    screen_progress eeprom
     {{ $requestCommand }} --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "{{ $endpoint }}" \
         --header "X-Cmprovision-Run: $REPORT_TOKEN" \
         --data-urlencode "serial={{ $cm->serial }}" --data-urlencode "progress=$1" \

@@ -210,6 +210,14 @@ SH);
         $this->assertSame([], glob($this->dir.'/tmp/cmprovision-usb-batch.*'));
     }
 
+    public function test_waiting_for_a_previous_writer_includes_the_local_boot_id_in_the_poll(): void
+    {
+        $this->park($this->script(false, [], ['usbBatchRunning' => true]), ['410 0 -']);
+        $this->assertStringContainsString('usb_after=1&usb_boot_id=00000000-0000-4000-8000-000000000002 ',
+            file_get_contents($this->dir.'/polls'));
+        $this->assertFileDoesNotExist($this->dir.'/writes');
+    }
+
     public static function refused(): array
     {
         return [

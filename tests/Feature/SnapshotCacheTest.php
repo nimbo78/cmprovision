@@ -48,6 +48,35 @@ class SnapshotCacheTest extends TestCase
         $this->assertNull($state['error']);
     }
 
+    public function test_boot_clock_rollback_discards_a_future_switch_reading_until_the_next_poll(): void
+    {
+        Carbon::setTestNow('2026-10-12 10:00:00');
+        $cache = $this->cache();
+        $cache->current();
+        Carbon::setTestNow('2026-10-12 09:59:59');
+        $cache->current();
+        $this->assertSame(1, $this->polls, 'a one-second correction keeps the poll floor');
+        Carbon::setTestNow('2026-09-12 10:00:00');
+
+        $this->assertNull($cache->last()['snapshot']);
+        $this->assertSame(1, $this->polls);
+        $this->assertSame(now()->timestamp, $cache->current()['checked_at']);
+        $cache->current();
+        $this->assertSame(2, $this->polls);
+    }
+
+    public function test_clock_sync_during_a_poll_does_not_extend_its_lifetime_by_days(): void
+    {
+        Carbon::setTestNow('2026-09-12 10:00:00');
+        $cache = $this->cache();
+        $this->slow = 30 * 86400;
+        $cache->current();
+        $this->slow = 0;
+        Carbon::setTestNow(Carbon::now()->addSeconds(SnapshotCache::FRESH_SECONDS));
+        $cache->current();
+        $this->assertSame(2, $this->polls);
+    }
+
     public function test_a_freshness_request_cannot_poll_before_ten_seconds(): void
     {
         Carbon::setTestNow('2026-10-12 10:00:00.800');

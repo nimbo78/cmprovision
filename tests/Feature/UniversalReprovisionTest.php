@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 class UniversalReprovisionTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Support\ReprovisionImage;
     private string $leases;
     private Project $project;
     private User $user;
@@ -18,8 +18,7 @@ class UniversalReprovisionTest extends TestCase
     private FakeReprovisionStation $station;
     protected function setUp(): void {
         parent::setUp();$this->user=User::factory()->create();$this->actingAs($this->user);
-        $image=Image::forceCreate(['filename'=>'test.img.gz','filename_extension'=>'gz','filename_on_server'=>'test.img.gz',
-            'sha256'=>str_repeat('a',64),'uncompressed_size'=>8388608]);
+        $image = $this->reprovisionImage();
         $this->project=Project::create(['name'=>'Current primary project','device'=>'cm4','storage'=>'/dev/mmcblk0','image_id'=>$image->id,'label_moment'=>'never']);
         Setting::updateOrCreate(['key'=>'active_project'],['value'=>$this->project->id]);
         $this->leases=tempnam(sys_get_temp_dir(),'cm-lease-');file_put_contents($this->leases,'0 02:00:00:00:00:20 172.20.0.20 first-time *');
@@ -144,7 +143,7 @@ class UniversalReprovisionTest extends TestCase
         $reply->assertStatus(503);$this->assertSame(0,Cm::count());
     }
     public function test_network_gate_blocks_destructive_dispatch(): void {
-        $gate=$this->createMock(NetworkChangeGate::class);$gate->method('start')->willReturn(response('busy',503));$this->app->instance(NetworkChangeGate::class,$gate);
+        $gate=$this->createStub(NetworkChangeGate::class);$gate->method('start')->willReturn(response('busy',503));$this->app->instance(NetworkChangeGate::class,$gate);
         $op=$this->check();
         try {$this->wipe($op);$this->fail('Maintenance ignored');}catch(\RuntimeException $e){$this->assertStringContainsString('station operation',$e->getMessage());}
         $this->assertSame(0,$this->shell->wipes());$this->assertSame('checked',$op->fresh()->state);

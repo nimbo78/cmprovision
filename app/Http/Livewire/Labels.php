@@ -6,8 +6,10 @@ use Livewire\Attributes\Title;
 use App\Http\Livewire\Concerns\SortsColumns;
 use App\Support\ColumnSort;
 use Livewire\Component;
+use App\Models\Cm;
 use App\Models\Label;
 use App\Services\Configuration\Definitions;
+use App\Services\LabelPrinter;
 
 #[Title('Labels')]
 class Labels extends Component
@@ -243,9 +245,9 @@ class Labels extends Component
 
     public function previewLabel(): string
     {
-        return strtr((string) $this->template, [
-            '$serial' => '1000000012345678', '$mac' => '11:22:33:44:55:66', '$hostname' => 'wlanpi-a1b',
-            '$provisionboard' => 'sw01 Gi0/3', '$switch' => 'sw01', '$port' => 'Gi0/3',
-        ]);
+        return LabelPrinter::render((string) $this->template, new Cm([
+            'serial' => '1000000012345678', 'mac' => '06:22:33:44:55:66', 'hostname' => 'wlanpi-a1b',
+            'provisioning_board' => 'sw01 Gi0/3', 'switch_name' => 'sw01', 'switch_port' => 'Gi0/3',
+        ]));
     }
 }

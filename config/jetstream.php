@@ -32,7 +32,7 @@ return [
 
     'auth_session' => Laravel\Jetstream\Http\Middleware\AuthenticateSession::class,
 
-    'guard' => 'sanctum',
+    'guard' => 'web',
 
     /*
     |--------------------------------------------------------------------------

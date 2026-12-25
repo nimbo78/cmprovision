@@ -1,4 +1,4 @@
-<div class="cmp-page" @if ($CMs->contains(fn ($module) => $module->isRunning())) wire:poll.5s @endif>
+<div class="cmp-page" @if ($CMs->contains(fn ($module) => $module->isRunning()) || $prints->whereIn('state', \App\Models\SensorPrint::PENDING)->isNotEmpty()) wire:poll.5s @endif>
     <div class="cmp-title">
         <h1>CMs</h1>
         <span class="text-fg-muted">{{ $CMs->count() === $total ? number_format($total) : number_format($CMs->count()).' of '.number_format($total) }} {{ $total === 1 ? 'module' : 'modules' }}</span>
@@ -27,9 +27,8 @@
         </div>
     </div>
 
-    @if (session()->has('message'))
-        <div class="cmp-flash" role="status">{{ session('message') }}</div>
-    @endif
+    @include('livewire.partials.label-batch', ['offerBatch' => true])
+    @php($selectedLabels = $this->labelBatch?->items ?? [])
 
     <div class="cmp-card overflow-x-auto">
         <table class="cmp-table in-scroll">
@@ -51,13 +50,32 @@
                     <tr wire:key="cm-{{ $c->id }}">
                         @php($hasName = trim((string) $c->hostname) !== '')
                         @php($storage = \App\Support\ModuleHardware::forModule($c))
+                        @php($ticket = $prints->get($c->id))
                         <td class="mono">
                             <div class="flex items-center gap-1.5">
+                                @if ($printer['mode'] !== 'off' && ($kinds = \App\Support\SensorLabel::kinds($c)))
+                                    @php($picked = isset($selectedLabels[$c->id]))
+                                    <input type="checkbox" class="form-checkbox" wire:key="label-{{ $c->id }}-{{ (int) $picked }}"
+                                           aria-label="Select {{ $kinds[0] }} label for {{ $c->displayName() }}" @checked($picked)
+                                           @if ($picked)
+                                               wire:change="removeLabel('{{ $this->labelBatch->revision }}', {{ $c->id }})"
+                                           @else
+                                               wire:change="selectLabel('{{ \App\Services\SensorLabelPrinter::endpoint($printer) }}', {{ $c->id }}, '{{ \App\Support\SensorLabel::run($c) }}')"
+                                               @disabled(count($selectedLabels) >= \App\Models\SensorLabelBatch::LIMIT)
+                                           @endif
+                                           wire:loading.attr="disabled">
+                                @endif
+                                @include('livewire.partials.sensor-label-action', ['module' => $c])
                                 <a href="{{ route('cm', $c->mac) }}" class="text-link hover:underline">{{ $c->mac ?: $c->serial }}</a>
                                 @unless ($hasName)
                                     @include('livewire.partials.emmc-health', ['hw' => $storage])
                                 @endunless
                             </div>
+                            @if ($ticket && $ticket->run === \App\Support\SensorLabel::run($c))
+                                <div role="status" @class(['mt-1 text-xs max-w-[24em] whitespace-normal', 'text-neg' => in_array($ticket->state, ['failed', 'unknown']), 'text-fg-muted' => !in_array($ticket->state, ['failed', 'unknown'])])>
+                                    {{ \App\Services\SensorLabelPrinter::NAMES[$ticket->kind] }} · {{ $ticket->summary() }}
+                                </div>
+                            @endif
                         </td>
                         <td class="mono">
                             @if ($hasName)
@@ -103,4 +121,7 @@
             </tbody>
         </table>
     </div>
+    @if ($printTarget)
+        @include('livewire.partials.sensor-label-dialog', ['printerEnabled' => $printer['mode'] !== 'off'])
+    @endif
 </div>

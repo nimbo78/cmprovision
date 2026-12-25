@@ -12,13 +12,13 @@ use Tests\TestCase;
 
 class UniversalReprovisionPagesTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Support\ReprovisionImage;
     private string $leases;
     private FakeSensorShell $shell;
     private FakeReprovisionStation $station;
     protected function setUp(): void {
         parent::setUp();$this->actingAs(User::factory()->create());
-        $image=Image::forceCreate(['filename'=>'test.img.gz','filename_extension'=>'gz','filename_on_server'=>'test.img.gz','sha256'=>str_repeat('a',64),'uncompressed_size'=>8388608]);
+        $image = $this->reprovisionImage();
         $p=Project::create(['name'=>'Next project','device'=>'cm4','storage'=>'/dev/mmcblk0','image_id'=>$image->id,'label_moment'=>'never']);
         Setting::updateOrCreate(['key'=>'active_project'],['value'=>$p->id]);
         $this->leases=tempnam(sys_get_temp_dir(),'lease-');file_put_contents($this->leases,'0 02:00:00:00:00:20 172.20.0.20 first-time *');

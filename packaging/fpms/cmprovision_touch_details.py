@@ -134,7 +134,9 @@ def port(menu, row, switch, link, power):
     menu.label(36, 305, caption, 17, "muted", 706)
     if members:
         action = ("section", "members") if len(members)>1 else ("port_device", identity(members[0]))
-        menu.button((30,344,769,391), "Choose device" if len(members)>1 else "Device details", action, True)
+        printable = len(members) == 1 and menu.labels.offer(members[0], (555,344,769,391), long=True)
+        menu.button((30,344,544 if printable else 769,391),
+                    "Choose device" if len(members)>1 else "Device details", action, True)
         menu.targets.append(((18,221,781,341), action))
 
 
@@ -150,8 +152,10 @@ def device(menu, row):
     if not observation or row.get("diagnostics"):
         tabs.append("Diagnostics")
     tab = menu.section if menu.section in tabs else tabs[0]
+    printable = menu.labels.offer(row, (432,125,558,169))
+    pitch = 138 if printable else 183
     for i, title in enumerate(tabs):
-        menu.button((18+i*183,125,192+i*183,169), title, ("tab", title), title == tab)
+        menu.button((18+i*pitch,125,9+(i+1)*pitch,169), title, ("tab", title), title == tab)
     cause = text(fields.failure_summary(row)).strip()
     if cause:
         lines = wrap(cause, font(16, "bold"), 204)

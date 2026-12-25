@@ -5,8 +5,11 @@ namespace App\Http\Livewire;
 use App\Http\Livewire\Concerns\SortsColumns;
 use App\Models\Cm;
 use App\Models\Project;
+use App\Models\SensorPrint;
+use App\Services\SensorLabelPrinter;
 use App\Services\NetBoxExport;
 use App\Support\ColumnSort;
+use App\Support\SensorLabel;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
@@ -14,10 +17,25 @@ use Livewire\Component;
 #[Title('CMs')]
 class Cms extends Component
 {
-    use SortsColumns;
+    use SortsColumns, Concerns\PrintsSensorLabels;
 
     public $projectId = -1;
     public $search = '';
+
+    public function mount(): void
+    {
+        $job = request()->integer('printJob');
+        if (!$job) return;
+        $ticket = SensorPrint::with('cm')->find($job);
+        if (!$ticket?->cm || $ticket->run !== SensorLabel::run($ticket->cm)) {
+            session()->flash('message', 'This print job no longer matches the module. Open the latest result.');
+            return;
+        }
+        $this->projectId = 0;
+        $this->search = $ticket->cm->mac;
+        $this->previewLabel($ticket->cm_id, $ticket->run);
+        if (isset($this->artwork[$ticket->kind])) $this->labelKind = $ticket->kind;
+    }
 
     /* The columns that sort the list by a click on their header; with none chosen the order is Cm::newestFirst() */
     protected function columns(): array
@@ -58,8 +76,11 @@ class Cms extends Component
             $this->projectId = Project::getActiveId();
 
         $list = $this->cms();
+        $latest = SensorPrint::selectRaw('MAX(id)')->whereIntegerInRaw('cm_id', $list->pluck('id'))->groupBy('cm_id');
         return view('livewire.cms', [
             'CMs' => $list,
+            'prints' => SensorPrint::whereIn('id', $latest)->get()->keyBy('cm_id'),
+            'printer' => SensorLabelPrinter::settings(),
             'netboxCount' => NetBoxExport::exportable($list)->count(),
             'netboxMacFile' => NetBoxExport::settings()['mac_style'] !== 'column',
             // not 'sort' and 'dir': the properties of the same names (what the address says) would be the ones the view sees

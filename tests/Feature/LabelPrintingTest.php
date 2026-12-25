@@ -89,6 +89,20 @@ class LabelPrintingTest extends TestCase
         $this->assertSame(0, Cmlog::where('msg', 'like', 'Label command output%')->count());
     }
 
+    public function test_the_label_and_test_print_distinguish_netbox_serial_from_module_serial()
+    {
+        $template = '$netbox_serial|$serial|$mac';
+        Livewire::test(Labels::class)
+            ->set('printer_type', 'command')->set('print_command', 'cat $file')
+            ->set('template', $template)->set('file_extension', 'txt')
+            ->call('printTestLabel')->assertSee('062233445566|1000000012345678|06:22:33:44:55:66');
+
+        $this->projectPrintingWith('cat $file');
+        Label::first()->update(['template' => $template]);
+        $this->start('1000000000000e01');
+        $this->assertTrue(Cmlog::where('msg', 'like', '%e45f01000001|1000000000000e01|e4:5f:01:00:00:01%')->exists());
+    }
+
     public function test_the_test_label_fills_the_switch_and_the_port()
     {
         Livewire::test(Labels::class)

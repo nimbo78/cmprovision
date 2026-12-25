@@ -1,2 +1,14 @@
+# NIIMBOT CDC printers only. The print worker also requires model 777 before a page can start.
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ATTRS{idVendor}=="3513", ENV{ID_MM_DEVICE_IGNORE}="1", GROUP="www-data", MODE="0660"
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ATTRS{manufacturer}==i"*NIIMBOT*", ENV{ID_MM_DEVICE_IGNORE}="1", GROUP="www-data", MODE="0660"
+# PyUSB access only to the PT-E550W and PT-P700 printer devices (not Editor Lite).
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2060|2061", GROUP="www-data", MODE="0660"
 # Dedicated read-only CDC ACM function; do not let modem probing consume its protocol.
 SUBSYSTEM=="tty", ATTRS{manufacturer}=="cmprovision", ATTRS{product}=="cmprovision diagnostics", ENV{ID_MM_DEVICE_IGNORE}="1", GROUP="dialout", MODE="0660"
+# Two stages of the same boot ROM share a bounded service on this physical port.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0a5c", ATTR{idProduct}=="2711", TAG+="systemd", ENV{SYSTEMD_WANTS}+="cmprovision-usb-boot-rescan@%k.service"
+# Only the companion ECM function. Never claim an ordinary USB NIC or a console cable.
+# Renaming emits a move event that rebuilds udev's device properties. Reassert
+# ownership and the systemd dependency on that event, and only rename on add.
+ACTION=="add|move", SUBSYSTEM=="net", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ATTRS{manufacturer}=="cmprovision", ATTRS{product}=="cmprovision diagnostics", ENV{NM_UNMANAGED}="1", ENV{ID_NET_MANAGED_BY}="io.cmprovision", TAG+="systemd", ENV{SYSTEMD_WANTS}+="cmprovision-usb-link@$env{IFINDEX}.service"
+ACTION=="add", SUBSYSTEM=="net", ENV{ID_NET_MANAGED_BY}=="io.cmprovision", NAME:="cmpusb$env{IFINDEX}"

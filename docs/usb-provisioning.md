@@ -12,13 +12,11 @@ OS into RAM through `rpiboot`, then writes the active project's image to its sto
 To select one project for a series of USB-connected CM4s while other boards
 use the stand's active project, start a [USB prep batch](usb-prep.md#write-one-project-to-a-batch-of-cm4s).
 
-**Ethernet is still required.** USB carries the boot files; the utility OS obtains
-its DHCP lease, provisioning script and image through the target's Ethernet port.
-This workflow does not expose the target as a USB drive and does not use Raspberry
-Pi Imager or the installed system's USB Ethernet gadget. Utility OS 2026.10.1 also
-provides a [USB diagnostic fallback](module-diagnostics.md#automatic-usb-fallback)
-when its Ethernet report cannot be obtained; this does not replace Ethernet for
-provisioning scripts or images.
+**Use Ethernet for normal provisioning.** USB carries the boot files. In an explicitly
+started [USB prep session](usb-prep.md#usb-fallback), compatible CM4 utility images
+can also fetch the script and selected image over the programming cable if the
+physical link stays down for 60 seconds. The CM4 writes its own eMMC. This is
+independent of [USB diagnostics](module-diagnostics.md#automatic-usb-fallback).
 
 These instructions cover CM4 targets. For two WLAN Pi M4+ units, use the
 [carrier-board guide](hardware/wlanpi-m4-plus.md) to identify their connectors and BOOT/OTG controls.
@@ -113,7 +111,7 @@ This ordinary boot does not turn a completed USB run's **OS check: skipped** int
 
 To change the boot order without writing an OS image, use the separate [illustrated USB prep guide](usb-prep.md). It covers the stages, M4+ jumpers, Dashboard states and expected results.
 
-**Bootloader only** prepares EEPROM. **USB → ETH** opens the image and EEPROM review for a batch. Use **Change project** to choose a different project for this batch. After confirmation, each newly connected CM4 downloads the image over Ethernet, writes eMMC and verifies it in the same USB boot. **Stop** closes intake. Boards already writing finish their runs.
+**Bootloader only** prepares EEPROM. **USB → ETH** opens the image and EEPROM review for a batch. Use **Change project** to choose a different project for this batch. After confirmation, each newly connected CM4 downloads the image, writes eMMC and verifies it in the same USB boot. **Stop** closes intake. Boards already writing finish their runs.
 
 ## Troubleshooting
 

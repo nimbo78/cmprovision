@@ -16,6 +16,7 @@ import math
 import os
 from pathlib import Path
 import re
+from select import select
 import signal
 import stat
 import struct
@@ -1396,7 +1397,9 @@ def display(screen):
                                passports, rotation_seconds, visible_tour_tick)
 
     curses.curs_set(0)
-    screen.timeout(1000)
+    # ncurses can extend a timed getch for days when NTP corrects the boot clock.
+    # Keep input nonblocking and wait for keys with a relative kernel timeout.
+    screen.timeout(0)
     screen.keypad(True)
     reader = Reader()
     graphics = Presentation.for_console(sys.stdin.fileno(), active_vt)
@@ -1509,7 +1512,7 @@ def display(screen):
                     # A previous text-only access card must not reappear underneath the overlay.
                     screen.erase()
                     screen.refresh()
-                screen.timeout(max(1, round(1000 * graphics.motion.delay(time.monotonic(), 0.25))))
+                delay = max(0.001, graphics.motion.delay(time.monotonic(), 0.25))
             else:
                 rows, cols = screen.getmaxyx()
                 width, height, ox, oy = viewport(cols, rows)
@@ -1521,7 +1524,7 @@ def display(screen):
                     canvas = frame(data, width, height, shown_index, shown_view, now=now, tick=tick, paused=paused,
                                    step=int(time.monotonic() / SCROLL_SECONDS), switch_offset=switch_offset,
                                    show_device_card=show_device_card)
-                screen.timeout(int(SCROLL_SECONDS * 1000) if canvas.scrolls else 1000)
+                delay = SCROLL_SECONDS if canvas.scrolls else 1.0
                 verifying = any(ink == 'verify' for row in canvas.cells for _, ink in row)
                 if graphical or (palette, bool(access), verifying) != palette_name:
                     inks = colors(palette, qr=bool(access), verifying=verifying)
@@ -1530,6 +1533,11 @@ def display(screen):
                     screen.clearok(True)
                 paint_console(screen, canvas, ox, oy, inks)
             graphical = showing
+            if STOP:
+                break
+            readable, _, _ = select([sys.stdin], [], [], delay)
+            if not readable:
+                continue
             key = screen.getch()
             if key in (curses.KEY_RIGHT, ord('n'), curses.KEY_LEFT, ord('b')):
                 delta = 1 if key in (curses.KEY_RIGHT, ord('n')) else -1

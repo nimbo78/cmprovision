@@ -278,6 +278,7 @@ class ImageResumeStartTest extends TestCase
             'a card of another size' => ['size'],
             'the storage was written since' => ['written'],
             'a mark past the pieces of the copy' => ['past'],
+            'Ethernet after an interrupted USB fallback' => ['fallback'],
         ];
     }
 
@@ -329,6 +330,9 @@ class ImageResumeStartTest extends TestCase
             case 'past':
                 $this->cm()->update(['durable_bytes' => 5 * self::MIB]);   // the copy has pieces 0-3: piece 4 is none of them
                 break;
+            case 'fallback':
+                $this->cm()->update(['usb_fallback' => true]);
+                break;
         }
 
         $script = $this->get($start)->assertOk()->getContent();
@@ -337,6 +341,10 @@ class ImageResumeStartTest extends TestCase
         $this->assertStringContainsString('vcgencmd bootloader_version', $script);
         $this->assertNull($this->cm()->durable_bytes);
         $this->assertCount(1, $this->cm()->timeline, 'a new run');
+        if ($case === 'fallback') {
+            $this->assertFalse($this->cm()->usb_fallback);
+            $this->durable(2);
+        }
         if ($case === 'file')
             Queue::assertPushed(SplitImage::class);
     }

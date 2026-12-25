@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\Image;
 use App\Services\ImageFetcher;
 use App\Services\ImageSpace;
+use App\Services\S3ImageCatalog;
 use App\Support\ImageSourceException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -58,7 +59,7 @@ class DownloadImage implements ShouldQueue
             return;   // another slice of this image is running
         }
         try {
-            $this->slice($image, $fetcher, $space);
+            $this->slice($image, $image->source_type === 's3' ? app(S3ImageCatalog::class) : $fetcher, $space);
         } finally {
             $lock->release();
         }

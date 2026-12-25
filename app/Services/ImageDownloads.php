@@ -84,6 +84,15 @@ class ImageDownloads
         if ($image->download_state !== 'failed') {
             return;
         }
+        if ($image->source_type === 's3' && !$image->expected_sha256) {
+            // A converted ZIP no longer has the original signed file name and length.
+            $image->download_error = 'Add the original ZIP again from the signed S3 catalog.';
+            $image->save();
+            return;
+        }
+        // The file may have been replaced while a verification worker was down.
+        $image->sha256 = '';
+        $image->uncompressed_sha256 = $image->uncompressed_size = null;
         $image->download_error = null;
         if (is_file($image->imagepath())) {
             $zip = $image->filename_extension === 'zip';

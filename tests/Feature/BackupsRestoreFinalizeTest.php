@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\PrintSensorLabel;
+use App\Jobs\SyncNetBoxDevice;
+use App\Models\SensorPrint;
 use App\Models\Setting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +15,28 @@ use Tests\TestCase;
 class BackupsRestoreFinalizeTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_both_restore_paths_retire_outbound_work_without_replaying_it(): void
+    {
+        foreach (['--usb-prep-only', ''] as $option) {
+            $tickets = [];
+            foreach (SensorPrint::PENDING as $state) {
+                $tickets[] = SensorPrint::create(['run' => 'sample', 'kind' => 'probe', 'state' => $state]);
+            }
+            foreach ([PrintSensorLabel::class, SyncNetBoxDevice::class, 'unrelated'] as $job) {
+                DB::table('jobs')->insert(['queue' => 'default', 'payload' => json_encode(['displayName' => $job]),
+                    'attempts' => 0, 'reserved_at' => null, 'available_at' => time(), 'created_at' => time()]);
+            }
+            $this->artisan(trim('backups:restore-finalize '.$option))->assertSuccessful();
+            $this->assertSame($option ? ['unrelated'] : [], DB::table('jobs')->pluck('payload')
+                ->map(fn ($payload) => json_decode($payload)->displayName)->all());
+            foreach ($tickets as $ticket) {
+                $this->assertSame('unknown', $ticket->refresh()->state);
+                $this->assertStringContainsString('Check the printout', $ticket->summary());
+            }
+            $this->assertFalse(SensorPrint::whereIn('state', SensorPrint::PENDING)->exists());
+        }
+    }
 
     public function test_restored_runtime_state_is_inert_and_missing_payloads_disable_project(): void
     {

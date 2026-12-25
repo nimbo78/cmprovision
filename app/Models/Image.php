@@ -8,6 +8,7 @@ use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use RuntimeException;
 
 class Image extends Model
 {
@@ -32,6 +33,38 @@ class Image extends Model
     function isReady(): bool
     {
         return $this->download_state === null && $this->download_error === null;
+    }
+
+    /** A data-only restore can leave a completed download row without its file. */
+    public function hasLocalFile(): bool
+    {
+        return $this->sourceStat($this->imagepath(), $this->download_total) !== null;
+    }
+
+    private function sourceStat(string $path, ?int $expected): ?array
+    {
+        clearstatcache(true, $path);
+        $stat = is_file($path) && is_readable($path) ? @stat($path) : false;
+        if (!$stat || !$stat['size'] || ($expected !== null && $stat['size'] !== $expected)) return null;
+        return $stat;
+    }
+
+    /** Check the actual source before authorizing an erase, including after operator review. */
+    public function provisioningSource(bool $split): array
+    {
+        $split = $split && $this->splitReady();
+        $source = $split ? $this->splitPath() : $this->imagepath();
+        $offsets = $split ? $this->splitOffsets() : [];
+        $stat = $this->sourceStat($source, $split ? end($offsets) : $this->download_total);
+        if (!$stat) {
+            throw new RuntimeException($split ? 'The split image length does not match its stored offsets.'
+                : 'The selected image file is missing or unreadable, or its size has changed.');
+        }
+        if (!preg_match('/\A[0-9a-f]{64}\z/', (string) $this->uncompressed_sha256)
+            || $this->uncompressed_size <= 0 || $this->uncompressed_size % 512 !== 0) {
+            throw new RuntimeException('The uncompressed image size and SHA-256 must be ready for verification.');
+        }
+        return [$source, $stat, $offsets];
     }
 
     /* What the Images page says of an image that is not ready; '' for a ready one */
@@ -117,19 +150,33 @@ class Image extends Model
                 return trim(($source['repo'] ?? 'GitHub').' '.($source['tag'] ?? ''));
             case 'raspberrypi':
                 return 'Raspberry Pi OS catalog'.(isset($source['name']) ? ': '.$source['name'] : '');
+            case 's3':
+                return trim('S3 catalog '.($source['version'] ?? ''));
         }
 
         return (isset($source['url']) ? parse_url($source['url'], PHP_URL_HOST) : null) ?: 'a link';
     }
 
+    /** Two versions published the same day can have identical file names. */
+    public function projectLabel(): string
+    {
+        return $this->source_type === 's3' ? $this->filename.' · '.$this->sourceLabel() : (string) $this->filename;
+    }
+
     /* how the file is checked against what its source published */
     function checksumLabel(): ?string
     {
+        // The source is known when queued. Only a completed download has passed verification.
+        if (!$this->isReady() && $this->checksum_source !== 'none') {
+            return null;
+        }
+
         $labels = [
             'github-digest' => 'verified against the GitHub digest',
             'sums-file' => 'verified against the release checksum list',
             'sha256-file' => 'verified against the published .sha256 file',
             'catalog' => 'verified against the Raspberry Pi catalog',
+            's3' => 'verified against the signed S3 catalog',
             'user' => 'verified against the checksum you gave',
             'none' => 'no published checksum',
         ];

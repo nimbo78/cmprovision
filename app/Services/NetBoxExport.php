@@ -57,7 +57,7 @@ class NetBoxExport
     public static function exportable(iterable $cms): Collection
     {
         return collect($cms)->filter(function (Cm $cm) {
-            return $cm->phase === 'done' && $cm->usb_prep_at === null;
+            return $cm->phase === 'done' && $cm->usb_prep_at === null && $cm->netBoxSerial() !== '';
         })->values();
     }
 
@@ -98,7 +98,7 @@ class NetBoxExport
             if ($kind === 'devices')
                 $rows[] = ['name' => $name, 'role' => $settings['role'], 'manufacturer' => $settings['manufacturer'],
                     'device_type' => $settings['device_type'], 'status' => $settings['status'], 'site' => $settings['site'],
-                    'serial' => (string) $cm->serial, 'comments' => self::comment($cm)];
+                    'serial' => $cm->netBoxSerial(), 'comments' => self::comment($cm)];
             elseif ($kind === 'interfaces')
                 $rows[] = array_merge(['device' => $name, 'name' => $settings['interface'], 'type' => $settings['interface_type']],
                     $settings['mac_style'] === 'column' ? ['mac_address' => $mac] : []);
@@ -124,10 +124,10 @@ class NetBoxExport
         return $names;
     }
 
-    protected static function usable($hostname): bool
+    public static function usable($hostname): bool
     {
         $hostname = (string) $hostname;
-        return $hostname !== '' && strlen($hostname) <= self::MAX_NAME && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $hostname) === 1;
+        return $hostname !== '' && strlen($hostname) <= self::MAX_NAME && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', $hostname) === 1;
     }
 
     /* What the device's comments say about where it came from; it starts with a letter whatever the project is called */

@@ -24,7 +24,7 @@
                         <p class="text-sm mt-3">Set the current primary web address in <a class="text-link underline" href="{{ route('settings',['tab'=>'ethernet']) }}#reprovision-primary">Settings → Ethernet &amp; VLANs</a>.</p>
                     @endif
                 @else
-                    <p class="text-sm text-fg-muted mt-2">Next project: {{ $project?->name ?? 'none' }}<br>Image: {{ $project?->image?->filename ?? 'none' }}</p>
+                    <p class="text-sm text-fg-muted mt-2">Next project: {{ $project?->name ?? 'none' }}<br>Image: {{ $project?->image?->projectLabel() ?? 'none' }}</p>
                     @if ($station['error'] ?? null)<p class="text-sm text-warn mt-2">{{ $station['error'] }}</p>@endif
                     @if ($blocker)<p class="text-sm text-warn mt-2">{{ $blocker }}</p>@endif
                     @if (!$operation)

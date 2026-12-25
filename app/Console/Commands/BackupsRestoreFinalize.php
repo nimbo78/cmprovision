@@ -2,7 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\PrintSensorLabel;
+use App\Jobs\SyncNetBoxDevice;
 use App\Models\Cm;
+use App\Models\SensorPrint;
 use App\Models\Setting;
 use App\Services\UsbPrep;
 use Illuminate\Console\Command;
@@ -21,7 +24,19 @@ class BackupsRestoreFinalize extends Command
         DB::transaction(function () {
             $reason = 'Interrupted before station backup restoration. Start a fresh run.';
             if (Schema::hasTable('usb_prep_boards')) app(UsbPrep::class)->cancelRestoredWrites($reason);
-            if ($this->option('usb-prep-only')) return;
+            // Either restore may be older than a completed physical print or an inventory update.
+            if (Schema::hasTable('sensor_prints')) {
+                SensorPrint::whereIn('state', SensorPrint::PENDING)->update([
+                    'state' => 'unknown', 'note' => 'Restored from backup. Delivery is uncertain.',
+                ]);
+            }
+            if ($this->option('usb-prep-only')) {
+                if (Schema::hasTable('jobs')) {
+                    DB::table('jobs')->whereRaw('json_valid(payload)')
+                        ->whereIn('payload->displayName', [PrintSensorLabel::class, SyncNetBoxDevice::class])->delete();
+                }
+                return;
+            }
             foreach (['jobs', 'failed_jobs', 'job_batches', 'sessions', 'cache', 'cache_locks', 'password_resets',
                 'password_reset_tokens', 'configuration_transfer_operations', 'station_setup_runs'] as $table) {
                 if (Schema::hasTable($table)) DB::table($table)->delete();

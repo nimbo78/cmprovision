@@ -96,6 +96,17 @@ class UsbPrepBootService
         }
     }
 
+    /** A status read must never start, restore or reconcile the boot service. */
+    public function status(): string
+    {
+        try {
+            $state = $this->state();
+            return $state['LoadState'] === 'masked' ? 'masked' : $state['ActiveState'];
+        } catch (RuntimeException) {
+            return 'unknown';
+        }
+    }
+
     private function state(): array
     {
         $output = $this->run(['/bin/systemctl', 'show', '--property=LoadState,UnitFileState,ActiveState', self::UNIT], 'read');

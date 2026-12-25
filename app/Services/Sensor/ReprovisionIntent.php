@@ -15,7 +15,11 @@ class ReprovisionIntent
         $data = $project->only($project->getFillable());
         $data['id'] = $project->id;
         $data['image'] = $project->image?->only(['id','filename_on_server','sha256','uncompressed_sha256','uncompressed_size','split_filename','split_piece_mb']);
-        $data['scripts'] = $project->scripts()->orderBy('scripts.id')->get()->map(fn ($s) => $s->only(['id','name','script_type','bg','priority','script']))->all();
+        // USB batch fingerprints already include the ordered IDs separately. Preserve their stored format.
+        $scripts = $eepromSha === null ? $project->orderedScripts() : $project->scripts()->orderBy('scripts.id');
+        $data['scripts'] = $scripts->get()->map(fn ($s) => $s->only(['id','name','script_type','bg','priority','script']))->all();
+        if ($project->getRawOriginal('station_setup') !== null)
+            $data['setup_hash'] = hash('sha256', $project->getRawOriginal('station_setup'));
         $data['packages'] = $project->packages()->orderBy('packages.id')->get()->map(fn ($p) => $p->only(['id','filename_on_server','sha256']))->all();
         $data['label'] = $project->label?->getAttributes();
         $data['eeprom'] = $eepromSha ?? Setting::find('active_eeprom_sha256')?->value;

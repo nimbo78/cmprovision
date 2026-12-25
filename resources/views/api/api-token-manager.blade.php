@@ -7,6 +7,10 @@
 
         <x-slot name="description">
             {{ __('API tokens allow third-party services to authenticate with our application on your behalf.') }}
+            <span class="block mt-2">{{ __('For MCP and API v1, select stand:read. This disables legacy API access for this token.') }}</span>
+            <span class="block mt-2">{{ __('Add stand:usb for USB Prep, USB → ETH, Flash again and Mark interrupted. USB batches can overwrite attached boards immediately.') }}</span>
+            <span class="block mt-2">{{ __('Only add stand:reprovision for a trusted operator. It allows erasing a module after a separate confirmation.') }}</span>
+            <span class="block mt-2 break-all">MCP · <code>{{ url('/api/mcp') }}</code></span>
         </x-slot>
 
         <x-slot name="form">
@@ -125,6 +129,7 @@
         </x-slot>
 
         <x-slot name="content">
+            <p class="mb-4 text-sm text-fg-muted">{{ __('Stand permissions disable the legacy API. Use stand:read for monitoring. Trusted operators can also use stand:usb for immediate USB actions or stand:reprovision for confirmed network erasure.') }}</p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 @foreach (Laravel\Jetstream\Jetstream::$permissions as $permission)
                     <label class="flex items-center">

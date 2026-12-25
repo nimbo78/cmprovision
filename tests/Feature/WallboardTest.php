@@ -7,6 +7,8 @@ use App\Models\Cm;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\UsbDiagnosticReport;
+use App\Services\FpmsLabels;
+use App\Services\SensorLabelPrinter;
 use App\Services\Switch\MacTable;
 use App\Services\Switch\SwitchSnapshot;
 use App\Services\Wallboard;
@@ -64,6 +66,18 @@ class WallboardTest extends TestCase
         $this->assertArrayNotHasKey('config', $snapshot['switches'][0]);
         $this->assertArrayNotHasKey('storage_diagnostics', $snapshot['modules'][0]);
         $this->assertSame('failed', $cm->fresh()->phase, 'a snapshot does not restart or alter a run');
+    }
+
+    public function test_only_printable_runs_get_a_panel_reference_with_no_destination_or_credentials(): void
+    {
+        $cm = $this->stand();
+        $snapshot = app(WallboardSnapshot::class);
+        $this->assertArrayNotHasKey('label_ref', $snapshot->current()['modules'][0]);
+        Setting::updateOrCreate(['key' => SensorLabelPrinter::SETTINGS],
+            ['value' => json_encode(['mode' => 'e550w-wifi', 'address' => '192.0.2.90', 'tape' => 24])]);
+        $view = $snapshot->current();
+        $this->assertSame(FpmsLabels::reference($cm->fresh()), $view['modules'][0]['label_ref']);
+        $this->assertStringNotContainsString('192.0.2.90', json_encode($view));
     }
 
     public function test_displays_get_the_specific_failure_without_the_script_output(): void
@@ -481,6 +495,24 @@ class WallboardTest extends TestCase
         $this->assertSame(now()->getTimestamp(), $data['switches'][0]['silent_since']);
     }
 
+    public function test_a_usb_only_write_stays_visible_without_claiming_a_switch_port(): void
+    {
+        $this->freezeTime();
+        $this->stand();
+        $usb = Cm::create(['serial' => '00000000000000ab', 'mac' => '02:00:00:00:00:ab',
+            'usb_fallback' => true, 'phase' => 'write', 'provisioning_started_at' => now(), 'phase_started_at' => now()]);
+        $row = fn () => collect(app(WallboardSnapshot::class)->current()['modules'])->firstWhere('serial', $usb->serial);
+        $active = $row();
+        $this->assertTrue($active['usb_fallback']);
+        $this->assertSame('USB · No link at start', $active['port']);
+        $this->assertArrayNotHasKey('port_id', $active);
+        $usb->update(['phase' => 'done', 'phase_started_at' => now()]);
+        $this->travel(8)->seconds();
+        $this->assertSame('done', $row()['phase']);
+        $this->travel(Cm::ON_BENCH_SECONDS)->seconds();
+        $this->assertNull($row());
+    }
+
     public function test_reboot_keeps_progress_while_the_switch_relearns_the_mac_without_claiming_a_port(): void
     {
         $this->freezeTime();
@@ -520,6 +552,34 @@ class WallboardTest extends TestCase
         $this->assertSame([$current->serial], array_column($data['modules'], 'serial'));
         $this->assertSame([], $data['switches']);
         $this->assertSame('write', $old->fresh()->phase);
+    }
+
+    public function test_boot_clock_rollback_does_not_replay_previous_runs_or_usb_observations(): void
+    {
+        $this->freezeTime();
+        $later = now()->addDays(30);
+        Cm::create(['serial' => '1000000000000011', 'mac' => '02:00:00:00:00:11', 'phase' => 'done', 'polled_at' => $later]);
+        $run = Cm::create(['serial' => '1000000000000012', 'mac' => '02:00:00:00:00:12', 'phase' => 'write', 'provisioning_started_at' => $later]);
+        UsbDiagnosticReport::create(['serial' => '1000000000000013', 'boot_id' => 'boot', 'event_id' => 'event',
+            'usb_path' => '/dev/ttyACM0', 'report' => [], 'received_at' => $later]);
+        $current = Cm::create(['serial' => '1000000000000014', 'mac' => '02:00:00:00:00:14', 'phase' => 'done', 'polled_at' => now()]);
+
+        $display = app(WallboardSnapshot::class);
+        $this->assertSame([$current->serial], array_column($display->current(cacheOnly: true)['modules'], 'serial'));
+        $this->assertSame('write', $run->fresh()->phase);
+        $this->travelTo($later);
+        $this->assertCount(3, $display->current(cacheOnly: true)['modules']);
+    }
+
+    public function test_boot_clock_rollback_does_not_replay_unmapped_os_checks(): void
+    {
+        $mapped = $this->stand();
+        $later = now()->addDays(30);
+        Cm::create(['serial' => '1000000000000021', 'mac' => '02:00:00:00:00:21', 'phase' => 'firstboot', 'os_check' => 'waiting', 'phase_started_at' => $later]);
+        Cm::create(['serial' => '1000000000000022', 'mac' => '02:00:00:00:00:22', 'phase' => 'done', 'os_check' => 'passed', 'os_checked_at' => $later]);
+        Cm::create(['serial' => '1000000000000023', 'mac' => '02:00:00:00:00:23', 'phase' => 'failed', 'os_check' => 'failed', 'phase_started_at' => $later]);
+
+        $this->assertSame([$mapped->serial], array_column(app(WallboardSnapshot::class)->current()['modules'], 'serial'));
     }
 
     public function test_a_module_is_named_by_its_host_name_or_its_mac_and_never_by_its_serial()

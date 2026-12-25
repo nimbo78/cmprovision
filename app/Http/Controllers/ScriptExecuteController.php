@@ -25,6 +25,7 @@ use App\Models\UsbPrepBoard;
 use App\Services\EepromFlashScript;
 use App\Services\EepromImage;
 use App\Services\UsbPrep;
+use App\Support\ModuleTransport;
 use App\Services\LabelPrinter;
 use App\Support\ImagePieces;
 use App\Support\ModuleDiagnostics;
@@ -171,6 +172,8 @@ exit 1
                     return response('Unknown provisioning run.', 404);
                 if ($cm->pinned_transport && !$req->routeIs('module.enrolled'))
                     return response('', 403);
+                if ($cm->usb_fallback !== (ModuleTransport::usbSerial($req) !== null))
+                    return response('', 403);
                 $token = $req->header('X-Cmprovision-Run');
                 if ($cm->report_token !== null && (!is_string($token) || !hash_equals($cm->report_token, $token)))
                     return response('This report belongs to another provisioning run.', 409);
@@ -210,6 +213,10 @@ exit 1
     protected function moduleMarkKey(Request $req)
     {
         $cm = Cm::where('serial', $this->serial)->first();
+        $usbLink = ModuleTransport::usbSerial($req) !== null;
+        if ($usbLink !== (bool) $cm?->usb_fallback || ($usbLink && (!$cm->report_token
+            || !hash_equals($cm->report_token, (string) $req->header('X-Cmprovision-Run')))))
+            return response('', 403)->header('Cache-Control', 'no-store');
         if ($cm?->pinned_transport && (!$req->routeIs('module.enrolled') || !$cm->report_token ||
             !hash_equals($cm->report_token, (string) $req->header('X-Cmprovision-Run'))))
             return response('', 403)->header('Cache-Control', 'no-store');
@@ -222,6 +229,7 @@ exit 1
     /* Address of this server as the module reached it, for the links in the module's script */
     protected function moduleServer(Request $req)
     {
+        if (ModuleTransport::usbSerial($req) !== null) return ModuleTransport::USB_HOST;
         return $req->routeIs('module.enrolled') ? \App\Support\ModuleTransport::ENROLLED : $req->getHttpHost();
     }
 
@@ -235,6 +243,7 @@ exit 1
             'serial' => $this->serial,
             'storage' => $this->cm?->provisioning_storage ?: '/dev/mmcblk0',
             'diagnosticsToken' => $this->cm?->diagnostics_token,
+            'refusedUsbBatch' => $this->cm?->usb_fallback ? ($this->usbProject['id'] ?? null) : null,
         ])->header('Content-Type', 'text/plain');
     }
 
@@ -305,7 +314,7 @@ exit 1
     /** Polls from the parked script must never fall back to the stand project after Stop. */
     private function usbBatchPollUrl(Request $req, string $batch, int $attempt): string
     {
-        $hardware = $req->only(['serial', 'model', 'storagesize', 'mac', 'inversejumper', 'memorysize', 'temp', 'cid', 'csd', 'bootmode', 'uos']);
+        $hardware = $req->only(['serial', 'model', 'storagesize', 'mac', 'inversejumper', 'memorysize', 'temp', 'cid', 'csd', 'bootmode', 'uos', 'usb_fallback']);
         return \App\Support\ModuleTransport::endpoint($this->moduleServer($req)).'?'.http_build_query(
             array_filter($hardware, 'is_string') + ['usb_batch' => $batch, 'usb_after' => $attempt], '', '&', PHP_QUERY_RFC3986);
     }
@@ -337,14 +346,27 @@ exit 1
         }
         $mac = Cm::normalizeMac($req->query('mac'));
         $cid = $req->query('cid');
+        // A CM4 without mmcblk0 has no CID, CSD or capacity. Record only a refusal,
+        // never replace an identified target or grant a write from a parked poll.
+        $missing = !$poll && $cid === null && $req->query('csd') === null
+            && in_array($req->query('storagesize'), [null, '0'], true)
+            && $this->serial !== '0000000000000000' && $mac !== '00:00:00:00:00:00'
+            && Cm::isMac($mac) && !(hexdec($mac[1]) & 1)
+            && (!$previous || ($previous->phase === 'failed' && $previous->mac === $mac && !$previous->cid && !$previous->storage))
+            && (!$record || ($record->missingStorage() && $record->mac === $mac));
+        $detected = is_string($cid) && preg_match('/\A[0-9a-f]{32}\z/i', $cid);
         if (!is_string($this->serial) || !preg_match('/\A[0-9a-f]{16}\z/', $this->serial)
             || !preg_match('/\b(CM4|Compute Module 4)\b/i', (string) $req->query('model')) || !Cm::isMac($mac)
-            || !is_string($cid) || !preg_match('/\A[0-9a-f]{32}\z/i', $cid)
+            || (!$detected && !$missing)
             || ($previous && ($previous->serial !== $this->serial || ($previous->mac && $previous->mac !== $mac)
                 || ($previous->cid && strcasecmp($previous->cid, $cid) !== 0)))
-            || ($board && ($board->mac !== $mac || strcasecmp($board->cid, $cid) !== 0 || $board->origin !== $this->moduleServer($req)))) {
+            || ($board && ($board->mac !== $mac || $board->origin !== $this->moduleServer($req)
+                || ($board->missingStorage() ? $poll : strcasecmp($board->cid, $cid) !== 0)))) {
             return $this->failureScript($req, 'The USB target serial, MAC, eMMC or station address does not match.');
         }
+        // Only a fresh start can detect a newly available disk. There is no parked writer.
+        if ($board?->missingStorage()) $board = null;
+        $recoveryBoot = null;
         if ($poll) {
             $after = $req->query('usb_after');
             if (!$board || !is_string($after) || ($after !== (string) $board->attempt
@@ -352,11 +374,19 @@ exit 1
                 return response('', 410)->header('Cache-Control', 'no-store');
             }
             if ($after === (string) $board->attempt && $board->state !== 'retry') {
-                return response()->noContent()->header('Cache-Control', 'no-store');
+                if ($board->project_id !== $batch['project_id'] || $board->image_sha !== $batch['image_sha']
+                    || !$usb->recoverOnBoot($board, $previous, $req->query('usb_boot_id')))
+                    return response()->noContent()->header('Cache-Control', 'no-store');
+                $recoveryBoot = $req->query('usb_boot_id');
+                $board->state = 'retry';
             }
         }
         $reissue = $board?->state === 'issued' && $previous?->report_token
             && hash_equals($board->run, hash('sha256', $previous->report_token));
+        if ($reissue && $board->boot_id) {
+            if ($poll && $req->query('usb_boot_id') !== $board->boot_id) return response('', 410);
+            $recoveryBoot = $board->boot_id;
+        }
         if ($reissue && ($script = Cache::get('usb-project-script:'.$board->run))) {
             return response(Crypt::decryptString($script))->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
         }
@@ -367,18 +397,22 @@ exit 1
             if ($poll) return response()->noContent()->header('Cache-Control', 'no-store');
         }
         if ($board && !$reissue && $board->state !== 'retry') {
+            $awaitingBoot = in_array($board->state, ['running', 'interrupted'], true);
             return response()->view('scriptexecute.usb-batch-wait', [
                 'server' => $this->moduleServer($req), 'serial' => $this->serial,
                 'usbBatchId' => $batch['id'], 'usbBatchAttempt' => $board->run,
                 'usbBatchPollUrl' => $this->usbBatchPollUrl($req, $batch['id'], $board->attempt),
-                'usbBatchFailed' => in_array($board->state, ['failed', 'blocked'], true), 'usbBatchRunning' => $board->state === 'running',
-                'diagnosticsToken' => $previous?->diagnostics_token,
+                'usbBatchFailed' => in_array($board->state, ['failed', 'blocked'], true),
+                'usbBatchRunning' => $awaitingBoot,
+                // A returning board announces its boot unbound until it receives a new attempt.
+                'diagnosticsToken' => $awaitingBoot ? null : $previous?->diagnostics_token,
             ])->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
         }
         if (!$reissue && $previous?->isRunning()) return $this->failureScript($req, 'This board already has a running project.');
         $selected = Project::findOrFail($batch['project_id']);
         $selected->verify = true;
-        $this->usbProject = $batch + ['mac' => $mac, 'cid' => strtolower($cid), 'origin' => $this->moduleServer($req),
+        $this->usbProject = $batch + ['mac' => $mac, 'cid' => strtolower((string) $cid), 'origin' => $this->moduleServer($req),
+            'recovery_boot' => $recoveryBoot,
             'hostname' => $previous?->hostname ?: $record?->hostname,
             'attempt' => $reissue ? $board->attempt : (($board?->attempt ?? 0) + 1)];
         return $selected;
@@ -421,6 +455,16 @@ exit 1
         }
         $usb = app(UsbPrep::class);
         $prep = $usbBoot && $usb->active();
+        $fallback = ModuleTransport::usbSerial($req) !== null;
+        if ($fallback) {
+            if ($req->query('bootmode') !== '3' || !preg_match('/\b(CM4|Compute Module 4)\b/i', $model)
+                || !is_string($req->query('usb_fallback')) || $previous?->pinned_transport
+                || ($previous && $previous->serial !== $this->serial)) return response('', 403);
+            // Recheck the exact mode inside the claim transaction. An expired timer or
+            // a stopped batch must never fall through to the stand's ordinary project.
+            if (!$prep || $req->query('usb_fallback') !== ($usb->batch()['id'] ?? 'bootloader'))
+                return response('', $req->has('usb_batch') ? 410 : 409)->header('Cache-Control', 'no-store');
+        }
         $selected = $this->usbProjectForStart($req, $previous, $usb);
         if ($selected !== null && !($selected instanceof Project)) return $selected;
         if ($selected) $prep = false;
@@ -497,7 +541,7 @@ exit 1
 
         $bootmode = $req->query('bootmode');
         // with switches the board is looked up in the background (ResolveBoards): the module gets its script at once
-        $lookUp = !$prep && $req->query('mac') && EthernetSwitch::enabled()->exists();
+        $lookUp = !$prep && !$fallback && $req->query('mac') && EthernetSwitch::enabled()->exists();
         // with "Split the image into pieces" the module writes the pieces copy. One whose file is gone (a restore without the
         // uploads) is made again in the background: saving the project makes it in the first place, and a failed one waits
         // for Retry on the Images page. Queueing it must not fail the start.
@@ -520,6 +564,7 @@ exit 1
             'diagnostics_token' => Str::random(40),
             'report_token' => Str::random(40),
             'pinned_transport' => $enrolled,
+            'usb_fallback' => $fallback,
             'station_setup_required' => $project?->getRawOriginal('station_setup') !== null,
             'storage_diagnostics' => null,
             'storage_diagnostics_at' => null,
@@ -576,8 +621,10 @@ exit 1
                 'mac' => $this->usbProject['mac'], 'cid' => $this->usbProject['cid'], 'origin' => $this->usbProject['origin'],
                 'hostname' => $this->usbProject['hostname'],
                 'state' => 'issued', 'attempt' => $this->usbProject['attempt'], 'run' => $this->usbProject['run'],
-                'boot_id' => null, 'error' => null,
+                'boot_id' => $this->usbProject['recovery_boot'], 'error' => null,
             ]);
+            // End the claim in this transaction, before the attempt can be seen as issued.
+            if ($this->usbProject['cid'] === '') return $this->refuse('Missing eMMC/SD card.');
         }
         return [$prep, $project, $image, $split, $history];
     }
@@ -817,6 +864,7 @@ exit 1
         }
         return [
             'mac'    => $this->macOf($req),
+            'mac_unreported' => !Cm::isMac(Cm::normalizeMac($req->query('mac'))),
             'model'  => $req->query('model'),
             'memory_in_gb' => $req->query("memorysize") ? round( ($req->query("memorysize")+200000)/1024/1024 ) : null,
             'storage' => $req->query('storagesize') ? $req->query('storagesize')*512 : null,
@@ -824,7 +872,7 @@ exit 1
             'csd' => $req->query('csd'),
             'temp1' => $req->query('temp'),
             'utility_os' => self::utilityOsOf($req),
-            'provisioning_board' => $board,
+            'provisioning_board' => ModuleTransport::usbSerial($req) !== null ? 'USB fallback · No link at start' : $board,
             'switch_id' => null,
             'switch_name' => null,
             'switch_port' => null,
@@ -987,7 +1035,7 @@ exit 1
         if (!$board || $board->origin !== $this->moduleServer($req) || !is_string($boot) || !Str::isUuid($boot)) return response('', 409);
         $ack = response("USB-BEGIN ".$board->run." ".$boot."\n")->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
         if ($board->state === 'running' && $board->boot_id === $boot) return $ack;
-        if ($board->state !== 'issued') return response('', 409);
+        if ($board->state !== 'issued' || ($board->boot_id && $board->boot_id !== $boot)) return response('', 409);
         $prep = app(UsbPrep::class);
         $batch = $prep->batch();
         if (!$batch || $batch['id'] !== $board->batch_id || $batch['project_id'] !== $board->project_id) return response('', 409);
@@ -1315,6 +1363,7 @@ exit 1
         abort_unless($req->isMethod('POST'), 405);
         $cm = Cm::where('serial', $this->serial)->firstOrFail();
         abort_if($cm->pinned_transport && !$req->routeIs('module.enrolled'), 403);
+        abort_if($cm->usb_fallback !== (ModuleTransport::usbSerial($req) !== null), 403);
         $token = $req->input('diagnostics_token');
         abort_unless(is_string($token) && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $token), 403);
         $file = $req->file('diagnostics');
@@ -1323,7 +1372,7 @@ exit 1
         try
         {
             $report = ModuleDiagnostics::parse($file->get(), $cm);
-            $report['source'] = 'ethernet';
+            $report['source'] = $cm->usb_fallback ? 'usb' : 'ethernet';
         }
         catch (\InvalidArgumentException $e)
         {

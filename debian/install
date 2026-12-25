@@ -19,6 +19,9 @@ debian/cmprovision etc/nginx/sites-available
 debian/nginx/update-maintenance.conf usr/share/cmprovision/nginx
 debian/nginx/http-transport.conf usr/share/cmprovision/nginx
 debian/nginx/stand-download.conf usr/share/cmprovision/nginx
+debian/nginx/usb-link.conf usr/share/cmprovision/nginx
+debian/cmprovision-usb-link@.service lib/systemd/system
+debian/cmprovision-usb-boot-rescan@.service lib/systemd/system
 debian/cmprovision-management-https-check.service lib/systemd/system
 debian/cmprovision-management-stage.service lib/systemd/system
 debian/cmprovision-dnsmasq.service lib/systemd/system

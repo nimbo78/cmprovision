@@ -12,12 +12,18 @@
       <div class="bg-panel px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
         <h2 id="sources-headline" class="font-semibold text-xl text-fg leading-tight mb-4">Add an image from the internet</h2>
 
-        <div class="cmp-seg mb-4" role="group" aria-label="Source">
+        <div class="cmp-seg mb-4 {{ $hasS3 ? 'cmp-image-sources' : '' }}" role="group" aria-label="Source">
           <button type="button" wire:click="$set('tab', 'github')" aria-pressed="{{ $tab === 'github' ? 'true' : 'false' }}">GitHub release</button>
           <button type="button" wire:click="$set('tab', 'raspberrypi')" aria-pressed="{{ $tab === 'raspberrypi' ? 'true' : 'false' }}">Raspberry Pi OS</button>
+          @if ($hasS3)
+          <button type="button" wire:click="$set('tab', 's3')" wire:loading.attr="disabled" aria-pressed="{{ $tab === 's3' ? 'true' : 'false' }}">S3 catalog</button>
+          @endif
           <button type="button" wire:click="$set('tab', 'url')" aria-pressed="{{ $tab === 'url' ? 'true' : 'false' }}">Any link</button>
         </div>
 
+        @if ($hasS3)
+        <p wire:loading.delay wire:target="tab,loadS3,fetchS3" class="text-sm text-fg-muted mb-3" role="status">Checking the image source…</p>
+        @endif
         @if ($error)
         <div class="bg-neg-bg border-t-4 border-neg-bar rounded-b text-neg px-4 py-3 shadow-md my-3" role="alert">
           <p class="text-sm">{{ $error }}</p>
@@ -96,6 +102,34 @@
           </div>
           @empty
           <p class="px-3 py-2 text-sm text-fg-muted">{{ $error ? 'The list could not be had.' : 'No images to show.' }}</p>
+          @endforelse
+        </div>
+        @endif
+
+        @if ($tab === 's3')
+        <div class="cmp-s3-head flex items-center justify-between gap-3 mb-3">
+          <p class="text-sm text-fg-muted">Each download is verified. Assign images in Projects.</p>
+          <button type="button" wire:click="loadS3" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">Refresh</button>
+        </div>
+        <div class="cmp-s3-list max-h-96 overflow-y-auto border border-pline rounded" role="region" aria-label="S3 images">
+          @forelse ($s3Images as $i => $entry)
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-pline text-sm" wire:key="s3-{{ $i }}-{{ $entry['sha256'] }}">
+            <div class="min-w-0">
+              <strong>{{ $entry['filename'] }}</strong>
+              <div class="text-fg-muted">{{ $entry['version'] }} · {{ \App\Models\Image::size($entry['size']) }}</div>
+              <details class="text-xs text-fg-muted">
+                <summary class="cursor-pointer">SHA-256</summary>
+                <code>{{ $entry['sha256'] }}</code>
+              </details>
+            </div>
+            @if (in_array($entry['sha256'], $s3Installed, true))
+            <span class="cmp-chip cmp-chip-ok">On station</span>
+            @else
+            <button type="button" wire:click="fetchS3({{ $i }})" wire:loading.attr="disabled" class="cmp-btn cmp-btn-small" aria-label="Download {{ $entry['filename'] }} {{ $entry['version'] }}">Download</button>
+            @endif
+          </div>
+          @empty
+          @if (!$error)<p class="px-3 py-2 text-sm text-fg-muted">No images published yet.</p>@endif
           @endforelse
         </div>
         @endif

@@ -94,9 +94,8 @@ class ImageSourcesPageTest extends TestCase
             ->assertSee('Waiting')
             ->assertSee('Checking')
             ->assertSee('WLAN-Pi/pi-gen 26.10-DeadEye')
-            ->assertSee('verified against the GitHub digest')
+            ->assertDontSee('verified against')
             ->assertSee('no published checksum')
-            ->assertSee('verified against the checksum you gave')
             ->assertSeeHtml('wire:poll.5s')
             ->assertSeeHtml('width: 34%');
     }

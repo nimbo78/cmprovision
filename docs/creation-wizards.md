@@ -33,6 +33,7 @@ Choose a name, output extension and printer method, then configure its command o
 | Variable | Sample |
 | --- | --- |
 | `$serial` | `1000000012345678` |
+| `$netbox_serial` | `112233445566` |
 | `$mac` | `11:22:33:44:55:66` |
 | `$hostname` | `wlanpi-a1b` |
 | `$provisionboard` | `sw01 Gi0/3` |

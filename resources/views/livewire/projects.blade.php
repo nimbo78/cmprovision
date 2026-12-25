@@ -36,7 +36,7 @@
                                 @if ($activeProject == $p->id) <b>{{ $p->name }}</b> (active project) @else {{ $p->name }} @endif
                                 <x-project-boot-warning :resumable="$p->split_image && $p->image_id" :firmware="$p->eeprom_firmware" :settings="$p->eeprom_settings" />
                             </td>
-                            <td>@if ($p->image) {{ $p->image->filename }} @else - @endif</td>
+                            <td>@if ($p->image) {{ $p->image->projectLabel() }} @else - @endif</td>
                             <td>
                                 <div class="cmp-row-actions">
                                     <button type="button" wire:click="setActive({{ $p->id }})" class="cmp-btn cmp-btn-small cmp-set-active mr-1">Set active</button>

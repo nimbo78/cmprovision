@@ -9,18 +9,22 @@ use App\Models\Cmlog;
    wrong, or what the command says, lands in the module's log; $ip is the module's address when it asked */
 class LabelPrinter
 {
+    public static function render(string $template, Cm $cm): string
+    {
+        return strtr($template, [
+            '$netbox_serial' => $cm->netBoxSerial(),
+            '$serial' => (string) $cm->serial, '$mac' => (string) $cm->mac,
+            '$hostname' => (string) $cm->hostname, '$provisionboard' => (string) $cm->provisioning_board,
+            '$switch' => (string) $cm->switch_name, '$port' => (string) $cm->switch_port,
+        ]);
+    }
+
     public static function print(Cm $cm, ?string $ip = null): void
     {
         $labelsettings = $cm->project ? $cm->project->label : null;
         if (!$labelsettings)
             return;
-        $label = str_replace('$mac', $cm->mac, $labelsettings->template);
-        $label = str_replace('$serial', $cm->serial, $label);
-        // the host name the new system reported (the OS check, 2.6.0); empty before it
-        $label = str_replace('$hostname', (string) $cm->hostname, $label);
-        // the board ("sw01 Gi0/3") and its two halves; empty without a switch
-        $label = str_replace(['$provisionboard', '$switch', '$port'],
-            [(string) $cm->provisioning_board, (string) $cm->switch_name, (string) $cm->switch_port], $label);
+        $label = self::render($labelsettings->template, $cm);
         $tmpfile = tempnam(sys_get_temp_dir(), "label-");
 
         try

@@ -3,62 +3,22 @@
 namespace Tests\Feature;
 
 use App\Models\Cm;
-use App\Models\Image;
-use App\Models\Project;
 use App\Models\Setting;
 use App\Models\UsbPrepBoard;
 use App\Services\Configuration\TransferWriter;
 use App\Services\FpmsUsbPrep;
 use App\Services\UsbDiagnostics;
-use App\Services\UsbPrep;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
-use Tests\Support\FakesUsbPrepBootService;
+use Tests\Support\UsbBatchFixture;
 use Tests\TestCase;
 
 class UsbPrepBatchStateTest extends TestCase
 {
-    use RefreshDatabase, FakesUsbPrepBootService;
-
-    private string $dir;
-    private UsbPrep $prep;
-    private Project $project;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->dir = sys_get_temp_dir().'/cmprovision-usb-batch-'.Str::uuid();
-        mkdir($this->dir.'/uploads', 0755, true);
-        mkdir($this->dir.'/default');
-        $this->app->usePublicPath($this->dir);
-        $this->fakeRpiboot($this->dir);
-        config(['cmprovision.firmware_dir' => $this->dir]);
-        file_put_contents($this->dir.'/default/pieeprom-example.bin', ProjectActivationTest::eepromImage("[all]\nBOOT_UART=0\n"));
-        $bytes = str_repeat('x', 512);
-        $source = gzencode($bytes);
-        $image = Image::forceCreate(['filename' => 'example.img.gz', 'filename_on_server' => 'example.gz',
-            'filename_extension' => 'gz', 'sha256' => hash('sha256', $source), 'uncompressed_sha256' => hash('sha256', $bytes),
-            'uncompressed_size' => strlen($bytes)]);
-        file_put_contents($image->imagepath(), $source);
-        $this->project = Project::create(['name' => 'Fixture', 'device' => 'cm4', 'storage' => '/dev/mmcblk0',
-            'label_moment' => 'never', 'image_id' => $image->id]);
-        $this->prep = app(UsbPrep::class);
-    }
-
-    protected function tearDown(): void
-    {
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
-
-    private function startBatch(): array
-    {
-        $this->prep->start($this->prep->reviewProject($this->project->id));
-        return $this->prep->batch();
-    }
+    use RefreshDatabase, UsbBatchFixture;
 
     private function panel(string $operation = 'usb-menu', array $fields = []): array
     {
@@ -143,19 +103,6 @@ class UsbPrepBatchStateTest extends TestCase
         $second = $this->startBatch();
         $reject($stop, 'stop');
         $this->assertSame($second['id'], $this->prep->batch()['id']);
-    }
-
-    private function board(array $batch, int $number, string $state): UsbPrepBoard
-    {
-        $token = Str::random(40);
-        $cm = Cm::create(['serial' => sprintf('%016x', $number), 'mac' => sprintf('02:00:00:00:00:%02x', $number),
-            'cid' => sprintf('%032x', $number), 'hostname' => 'cm-'.$number, 'report_token' => $token,
-            'project_id' => $batch['project_id'], 'phase' => in_array($state, ['done', 'failed']) ? $state : 'preinstall',
-            'provisioning_started_at' => now()]);
-        return UsbPrepBoard::create(['serial' => $cm->serial, 'batch_id' => $batch['id'], 'project_id' => $batch['project_id'],
-            'mac' => $cm->mac, 'cid' => $cm->cid, 'hostname' => $cm->hostname, 'state' => $state, 'attempt' => 1, 'image_sha' => $batch['image_sha'],
-            'origin' => 'http://usb.example.test', 'run' => hash('sha256', $token),
-            'boot_id' => $state === 'running' ? (string) Str::uuid() : null]);
     }
 
     public function test_a_confirmed_batch_survives_idle_hours_and_stop_only_revokes_unstarted_attempts(): void
@@ -290,6 +237,48 @@ class UsbPrepBatchStateTest extends TestCase
         $this->assertSame('running', $other->refresh()->state);
         $this->assertFileExists(public_path($batch['eeprom_path']));
         $this->assertDatabaseHas('cmlogs', ['cm' => $cm->mac, 'loglevel' => 'warning']);
+    }
+
+    public function test_usb_only_removal_rechecks_progress_and_respects_the_script_timeout(): void
+    {
+        $batch = $this->startBatch();
+        $board = $this->board($batch, 1, 'running');
+        $cm = $board->module;
+        $cm->update(['usb_fallback' => true, 'progress_updated_at' => now()]);
+        $receiver = $this->partialMock(UsbDiagnostics::class);
+        $hello = ['serial' => $cm->serial, 'descriptor_serial' => $cm->serial, 'boot_id' => $board->boot_id,
+            'event_id' => '-', 'context' => 'idle', 'age' => 0, 'collected' => 0, 'token' => '-'];
+        $receiver->status($hello);
+        $this->travel(Cm::STALE_AFTER_SCRIPTS)->seconds();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame('running', $board->fresh()->state);
+        $receiver->shouldReceive('absent')->with($board->serial)->twice()->andReturnUsing(
+            function () use ($cm) {
+                $cm->update(['phase' => 'write', 'progress_updated_at' => now()]);
+                return true;
+            },
+            fn () => true
+        );
+        $this->travel(1)->second();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame('running', $board->fresh()->state);
+        $this->travel(Cm::STALE_AFTER_STREAMING + 1)->seconds();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $this->assertSame('interrupted', $board->fresh()->state);
+        $this->assertTrue($board->fresh()->matchesAttempt());
+    }
+
+    public function test_an_expired_writer_in_an_open_batch_still_accepts_a_return_on_a_new_boot(): void
+    {
+        $batch = $this->startBatch();
+        $board = $this->board($batch, 1, 'running');
+        $board->module->update(['phase' => 'verify', 'progress_updated_at' => now()]);
+        $this->travel(Cm::ACTIVE_HOURS + 1)->hours();
+        $this->artisan('usb-prep:reconcile')->assertSuccessful();
+        $closed = $board->fresh();
+        $this->assertSame('interrupted', $closed->state);
+        $this->assertNotSame($board->run, $closed->run);
+        $this->assertTrue($closed->matchesAttempt());
     }
 
     public function test_interruption_expires_only_the_silent_attempt_and_preserves_a_recent_report_after_stop(): void

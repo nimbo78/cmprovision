@@ -63,13 +63,25 @@ On `wlanpi-d62` the matched controller provided three physical calibration point
 
 Tap a port on the map or the connected list. **Port info** opens the Ethernet and PoE readings, chassis serial, connector and learned MACs. LLDP/CDP neighbors can provide a platform, remote interface and management address. If several modules share a port, **Choose device** lists them individually.
 
-During writing or verification, `35.6M` means the module averages 35.6 MiB/s for that phase. Blue means writing and teal means verifying. The rate appears beside **Up** or, in compact banks, beside the port number. It requires a live link, one module and room for the entire reading. Tap the port or open **Device details** for the rate with units, overall progress and time remaining. The rate disappears when the transfer ends.
+Port backgrounds and borders use the same status colours as the HDMI display. Blue means writing, teal means verifying, green means done and red means failed.
+
+During writing or verification, `35.6M` means the module averages 35.6 MiB/s for that phase. The rate appears beside **Up** or, in compact banks, beside the port number. If the decimal does not fit, the tile shows a rounded value such as `36M`. A live link, a single module and enough space for the number and unit are required. Tap the port or open **Device details** for the rate in MiB/s to one decimal place, overall progress and time remaining. The rate disappears when the transfer ends.
 
 For failures, **Overview**, **Errors** and the cards show the short cause when available. `EEPROM not detected` refers to bootloader flash. `MMC busy at startup` means the target did not initialize and its controller reported a busy card. `eMMC I/O error` indicates a write error on an identified eMMC. If the card type is unknown, the label reads `eMMC/SD I/O error`. `No OS report in 15 min` means the station did not receive the first boot result. Check the module log before replacing hardware.
 
 **Device details** opens **Overview** with MAC, serial and reported hardware. **Run** shows the project and image associated with that run, progress, transfer rate and OS check. **Diagnostics** identifies the saved report by source and age and shows findings and next steps. For a sensor verified by another station, the card shows who flashed it and the signed boot count. **Back** returns to your selection.
 
 ![HyperPixel port card for Gi0/3 showing the sensor, Ethernet speed, PoE draw and the button for device details.](assets/guides/hyperpixel-port-device.png)
+
+### Print from HyperPixel
+
+Select a printer and tape in **Labels** once. Anyone with physical access to the touch panel can then print individual labels using that printer, the saved team tag and the QR setting.
+
+1. Tap a port and choose **Print label** or **Fault label**. If several devices share a port, choose one first. You can also tap **Print** in the device card under **Devices** or **Errors**.
+2. For **Done**, choose **Case** or **Box**. For **Failed**, check the fault icon and short cause. Check the preview, MAC, port and printer, then tap the print button. **Back** from the preview sends nothing.
+3. Keep the screen open for the result. **Queued** and **Printing** are intermediate states. If confirmation is missing, check the output before retrying. Closing the screen after sending leaves the job in the queue.
+
+The preview expires after 90 seconds. Changes to the run, label, printer, tape, team tag or QR settings require a fresh preview. Each print is separate from automatic rules and web batches.
 
 ## Waveshare controls
 

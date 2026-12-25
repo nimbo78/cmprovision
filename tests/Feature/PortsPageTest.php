@@ -438,14 +438,18 @@ class PortsPageTest extends TestCase
         $xpath = new \DOMXPath($dom);
         $actions = $xpath->query('//aside//*[@role="group"]/*[self::a or self::button]');
 
-        $this->assertCount(4, $actions);
-        $this->assertSame($actions[0]->parentNode, $actions[3]->parentNode);
+        $this->assertCount(5, $actions);
+        $this->assertSame($actions[0]->parentNode, $actions[4]->parentNode);
         $this->assertSame(route('cm', $cm->mac), $actions[0]->getAttribute('href'));
-        $this->assertSame('identify('.$cm->id.')', $actions[1]->getAttribute('wire:click'));
-        $this->assertSame(route('reprovision', ['mac' => $cm->mac]), $actions[2]->getAttribute('href'));
-        $this->assertSame("restart('s1p8')", $actions[3]->getAttribute('wire:click'));
-        $this->assertStringContainsString('PoE', $actions[3]->textContent);
-        $this->assertNotNull($dom->getElementById($actions[3]->getAttribute('aria-describedby')));
+        $this->assertSame("previewLabel({$cm->id}, '".\App\Support\SensorLabel::run($cm)."')", $actions[1]->getAttribute('wire:click'));
+        $this->assertSame('identify('.$cm->id.')', $actions[2]->getAttribute('wire:click'));
+        $this->assertSame(route('reprovision', ['mac' => $cm->mac]), $actions[3]->getAttribute('href'));
+        $this->assertSame("restart('s1p8')", $actions[4]->getAttribute('wire:click'));
+        $this->assertStringContainsString('PoE', $actions[4]->textContent);
+        $this->assertNotNull($dom->getElementById($actions[4]->getAttribute('aria-describedby')));
+        $this->mock(\App\Services\SensorLabelPrinter::class)->shouldReceive('preview')->twice()->andReturn('preview');
+        $page->call('previewLabel', $cm->id, \App\Support\SensorLabel::run($cm))->assertSet('showLabels', true)
+            ->assertSet('selected', 's1p8')->assertSee('Set up a printer');
     }
 
     public function test_the_switch_is_asked_once_per_freshness_window()

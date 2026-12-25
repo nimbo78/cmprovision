@@ -6,7 +6,9 @@ use App\Models\Cm;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Models\UsbDiagnosticReport;
+use App\Services\FpmsLabels;
 use App\Services\OuiVendors;
+use App\Services\SensorLabelPrinter;
 use App\Services\Switch\Stand;
 use App\Services\UsbPrep;
 use App\Services\Wallboard;
@@ -86,10 +88,14 @@ class WallboardSnapshot
         }
         $switches = array_values($switches);
 
+        // A station without an RTC can start behind its last boot until the clock synchronizes.
+        $now = now()->toImmutable();
+        $since = $now->subSeconds(Cm::ON_BENCH_SECONDS);
         // No map: no switch configured, or none has answered yet. The modules that are on the bench still count.
         if (!$map)
-            foreach (Cm::where('polled_at', '>', now()->subSeconds(Cm::ON_BENCH_SECONDS))
-                ->orWhere(function ($q) { $q->whereIn('phase', Cm::ACTIVE_PHASES)->where('provisioning_started_at', '>', now()->subHours(Cm::ACTIVE_HOURS)); })
+            foreach (Cm::where('polled_at', '>', $since)->where('polled_at', '<=', $now)
+                ->orWhere(fn ($q) => $q->whereIn('phase', Cm::ACTIVE_PHASES)
+                    ->where('provisioning_started_at', '>', $now->subHours(Cm::ACTIVE_HOURS))->where('provisioning_started_at', '<=', $now))
                 ->orderBy('serial')->limit(96)->get() as $cm)
                 $modules[$cm->serial] = $this->module($cm, 'Port unknown', $batch?->slow[$cm->id] ?? null);
         else
@@ -98,7 +104,7 @@ class WallboardSnapshot
                 $modules[$cm->serial] = $this->module($cm, $cm->phase === 'firstboot' ? 'Reboot' : 'Port ?', $batch?->slow[$cm->id] ?? null);
 
         // USB observations are separate from provisioning runs and never increase batch success/failure counts.
-        foreach (UsbDiagnosticReport::where('received_at', '>', now()->subSeconds(Cm::ON_BENCH_SECONDS))
+        foreach (UsbDiagnosticReport::where('received_at', '>', $since)->where('received_at', '<=', $now)
             ->orderByDesc('received_at')->limit(48)->get()->unique('serial') as $row)
             if (!isset($modules[$row->serial]) && !Cm::where('serial', $row->serial)->exists())
                 $modules[$row->serial] = ['serial' => $row->serial, 'mac' => $row->mac, 'hostname' => null,
@@ -111,8 +117,10 @@ class WallboardSnapshot
         $modules = array_values($modules);
         $ids = array_unique(array_filter(array_column($modules, 'project_id')));
         $projects = $ids ? Project::whereKey(array_values($ids))->pluck('name', 'id') : collect();
+        $printing = $modules && SensorLabelPrinter::settings()['mode'] !== 'off';
         foreach ($modules as &$module)
         {
+            if (!$printing || empty($module['label_ref'])) unset($module['label_ref']);
             if (isset($module['project_id']))
                 $module['project'] = $projects->get($module['project_id']);
             unset($module['project_id']);
@@ -247,10 +255,12 @@ class WallboardSnapshot
         $progress = $cm->runProgress();
         // A module is named by its host name or its MAC; the serial only identifies the row (it matches the ports)
         return ['serial' => $cm->serial, 'mac' => $cm->mac, 'hostname' => trim((string) $cm->hostname) ?: null,
+            'label_ref' => FpmsLabels::reference($cm),
             // the front panel: the step by the percent, what went wrong in short and in full, its exit codes
             'step' => ShortCause::step($cm), 'cause' => $short['cause'] ?? null, 'reason' => $short['reason'] ?? null,
             'code' => $short['code'] ?? null,
-            'name' => $cm->displayName(), 'port' => $port, 'hardware' => ModuleHardware::forModule($cm),
+            'name' => $cm->displayName(), 'port' => $cm->usb_fallback ? 'USB · No link at start' : $port,
+            'usb_fallback' => (bool) $cm->usb_fallback, 'hardware' => ModuleHardware::forModule($cm),
             'project_id' => $cm->project_id, 'image' => $cm->image_filename, 'started_at' => $cm->provisioning_started_at?->getTimestamp(),
             'started' => $cm->provisioning_started_at?->local()->format('Y-m-d H:i T'),
             'finished' => $finished?->local()->format('Y-m-d H:i T'),

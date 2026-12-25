@@ -216,10 +216,14 @@ class UsbPrepPagesTest extends TestCase
         $prep->start($prep->reviewProject($this->project()->id));
         $batch = $this->currentBatch();
         $done = $this->batchBoard($batch, 1, 'done', 'sensor-one');
+        $done->update(['origin' => \App\Support\ModuleTransport::USB_HOST]);
         $failed = $this->batchBoard($batch, 2, 'failed');
         $failed->update(['error' => 'Image verification failed.']);
 
-        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('sensor-one')->assertSee($done->serial)->assertSee($failed->serial)
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSeeText('sensor-one')
+            ->assertSeeText($done->mac)->assertSeeText($failed->mac)
+            ->assertDontSeeText($done->serial)->assertDontSeeText($failed->serial)
+            ->assertSee('USB fallback · No Ethernet link at start')
             ->assertSeeHtml('href="'.route('cm', $done->mac).'"')->assertSee('Done')->assertSee('Failed')
             ->assertSee('Image verification failed.')->assertSee('Flash again');
         foreach ([$done, $failed] as $board) {
@@ -268,6 +272,18 @@ class UsbPrepPagesTest extends TestCase
             ->assertDontSee('Mark interrupted')->assertSee('Bootloader only')->assertSee('Reconnect');
         $this->assertSame('failed', $board->refresh()->state);
         $this->assertSame('failed', $cm->refresh()->phase);
+    }
+
+    public function test_an_automatically_interrupted_board_explains_how_to_retry(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $board = $this->batchBoard($batch, 1, 'interrupted');
+        Livewire::test(UsbPrepPanel::class)->assertSee('Interrupted')->assertSee('retry automatically')
+            ->assertDontSee('Mark interrupted')->assertSee('Flash again')
+            ->call('flashAgain', $batch['id'], $board->serial, 1)->assertSee('Retry requested');
     }
 
     public function test_flash_again_rejects_a_changed_image_before_queueing_a_retry(): void

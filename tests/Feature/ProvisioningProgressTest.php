@@ -244,6 +244,35 @@ class ProvisioningProgressTest extends TestCase
         $this->assertStringContainsString('Missing eMMC', $cm->phase_detail);
     }
 
+    public function test_hdmi_uses_the_run_plan_and_never_treats_a_durable_checkpoint_as_zero_sectors()
+    {
+        $this->activeProject(true, true);
+        $script = $this->get(self::START)->assertOk()->getContent();
+        $plan = $this->cm()->progress_plan;
+        $this->assertStringContainsString("'".implode(' ', array_replace(
+            array_fill_keys(['preinstall', 'write', 'verify', 'postinstall', 'firstboot'], 0), $plan
+        ))."'", $script);
+
+        $shell = <<<'SH'
+screen_progress() { echo "screen $1 $2 $3"; }
+curl() { echo "report $*"; }
+SH;
+        $shell .= "\nprogress_mark() {\n".$this->extractFunction($script, 'progress_mark')."\n}\n";
+        $shell .= <<<'SH'
+progress_mark write '' 1048576 ''
+progress_mark write '' '' 513
+progress_mark write '' 2097152 '513'
+progress_mark verify ''
+SH;
+        $run = new \Symfony\Component\Process\Process(['sh', '-c', $shell]);
+        $run->mustRun();
+        preg_match_all('/^screen .*$/m', $run->getOutput(), $frames);
+        $this->assertSame(['screen write 1048576 8388608', 'screen write 2097152 8388608',
+            'screen verify 0 8388608'], $frames[0]);
+        $this->assertSame(4, substr_count($run->getOutput(), 'report '));
+        $this->assertSame(2, substr_count($run->getOutput(), 'durable_mb=513'));
+    }
+
     public function test_the_module_script_reports_phases_and_counts_sectors_while_writing_and_verifying()
     {
         $this->activeProject(true, true);

@@ -6,7 +6,7 @@ use App\Support\ImageSourceException;
 use App\Support\ImageUrlGuard;
 
 /**
- * The transport of an image fetch (2.8.0), on curl: every address goes through ImageUrlGuard and the connection is pinned to
+ * The transport of an image fetch (2.8.0), on curl: every public address goes through ImageUrlGuard and the connection is pinned to
  * the address the guard chose; redirects are followed here, one checked hop at a time; a file is fetched from the byte it has
  * (Range), in slices that end at a deadline, and what arrives stays in the .part file whatever happens next.
  */
@@ -28,6 +28,11 @@ class ImageFetcher
         $this->progressEvery = $progressEvery;
     }
 
+    protected function target(string $url): array
+    {
+        return $this->guard->check($url);
+    }
+
     /**
      * What a file at an address is: its size, whether the server resumes, the name it goes by. A one-byte range request answers
      * all three (a HEAD does not work with every signed address).
@@ -38,7 +43,7 @@ class ImageFetcher
     {
         $url = trim($url);
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
-            $r = $this->hop($this->guard->check($url), ['Range: bytes=0-0'], null, null);
+            $r = $this->hop($this->target($url), ['Range: bytes=0-0'], null, null);
             if ($next = $this->redirect($url, $r)) {
                 $url = $next;
                 continue;
@@ -79,13 +84,13 @@ class ImageFetcher
 
                 return strlen($chunk);
             };
-            $r = $this->hop($this->guard->check($url), [], $sink, null);
+            $r = $this->hop($this->target($url), [], $sink, null);
             if ($next = $this->redirect($url, $r)) {
                 $url = $next;
                 continue;
             }
             if ($tooLarge) {
-                throw new ImageSourceException('The file at '.ImageUrlGuard::redact($url).' is too large to be a checksum.', true);
+                throw new ImageSourceException('The file at '.ImageUrlGuard::redact($url).' is too large (limit '.$max.' bytes).', true);
             }
             $this->requireAnswer($r, $url, [200]);
             if ($r['errno'] !== 0) {
@@ -130,7 +135,7 @@ class ImageFetcher
                 $sink = function (string $chunk, array $head) use ($part, $total, $progress, $deadline, $state): int {
                     return $this->receive($chunk, $head, $part, $total, $progress, $deadline, $state);
                 };
-                $r = $this->hop($this->guard->check($url), ['Range: bytes='.$state->offset.'-'], $sink, $deadline);
+                $r = $this->hop($this->target($url), ['Range: bytes='.$state->offset.'-'], $sink, $deadline);
                 if ($next = $this->redirect($url, $r)) {
                     $url = $next;
                     continue;
@@ -227,12 +232,12 @@ class ImageFetcher
         } else {
             $options[CURLOPT_PROTOCOLS] = $checked['scheme'] === 'http' ? CURLPROTO_HTTP | CURLPROTO_HTTPS : CURLPROTO_HTTPS;
         }
-        // the connection goes to the address that was checked, not to whatever the name says now
-        if (!filter_var($checked['host'], FILTER_VALIDATE_IP)) {
+        // Pin user-supplied public addresses. Only the fixed administrator-configured S3 origin uses system DNS.
+        if (isset($checked['ip']) && !filter_var($checked['host'], FILTER_VALIDATE_IP)) {
             $ip = str_contains($checked['ip'], ':') ? '['.$checked['ip'].']' : $checked['ip'];
             $options[CURLOPT_RESOLVE] = [$checked['host'].':'.$checked['port'].':'.$ip];
         }
-        curl_setopt_array($ch, $options);
+        curl_setopt_array($ch, ($checked['options'] ?? []) + $options);
         curl_exec($ch);
         $result = ['status' => $head['status'], 'headers' => $head['headers'], 'errno' => curl_errno($ch), 'error' => curl_error($ch), 'flag' => $flag, 'host' => $checked['host'], 'port' => $checked['port']];
         if ($result['status'] === 0) {

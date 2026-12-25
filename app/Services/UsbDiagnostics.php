@@ -5,12 +5,31 @@ namespace App\Services;
 use App\Models\Cm;
 use App\Models\UsbDiagnosticReport;
 use App\Support\ModuleDiagnostics;
+use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 
 /* Called locally by the unprivileged USB receiver, never through a network endpoint. */
 class UsbDiagnostics
 {
     const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
+
+    /** Only the local USB receiver can corroborate a boot reported over the network. */
+    public static function lastBoot(string $run): ?array
+    {
+        return Cache::get('usb-observed-boot:'.$run);
+    }
+
+    /** A receiver timeout does not mean the cable was pulled. Check the kernel's USB inventory too. */
+    public function absent(string $serial): bool
+    {
+        $paths = glob('/sys/bus/usb/devices/*/serial');
+        if (!$paths) return false;
+        foreach ($paths as $path) {
+            $value = @file_get_contents($path);
+            if ($value === false || strcasecmp(trim($value), $serial) === 0) return false;
+        }
+        return true;
+    }
 
     public function status(array $m): array
     {
@@ -19,6 +38,10 @@ class UsbDiagnostics
         $current = $cm && $m['token'] !== '-' && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $m['token']);
         if ($cm && $m['token'] !== '-' && !$current)
             return ['action' => 'skip', 'reason' => 'obsolete run'];
+        if ($cm?->report_token && ($cm->isActive() || $cm->phase === 'failed')) {
+            Cache::put('usb-observed-boot:'.hash('sha256', $cm->report_token),
+                ['id' => $m['boot_id'], 'seen' => now()->timestamp], Cm::ACTIVE_HOURS * 3600);
+        }
         if ($current && $cm->diagnostics_requested_at && $cm->os_checked_at === null && in_array($cm->phase, ['done', 'failed'], true)
             && $cm->diagnostics_requested_at->lte(now()->subSeconds(ModuleDiagnostics::REQUEST_SECONDS))
             && $cm->diagnostics_requested_at->gt(now()->subSeconds(ModuleDiagnostics::REQUEST_EXPIRES_SECONDS)))

@@ -19,7 +19,7 @@ use Tests\TestCase;
 
 class ReprovisionTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Support\ReprovisionImage;
     private Cm $cm;
     private Project $project;
     private User $user;
@@ -50,8 +50,7 @@ class ReprovisionTest extends TestCase
     {
         parent::setUp();
         $this->user = User::factory()->create(); $this->actingAs($this->user);
-        $image = Image::forceCreate(['filename'=>'test.img.gz','filename_extension'=>'gz','filename_on_server'=>'test.img.gz',
-            'sha256'=>str_repeat('a',64),'uncompressed_size'=>8388608]);
+        $image = $this->reprovisionImage();
         $this->project = Project::create(['name'=>'Re-provision test','device'=>'cm4','storage'=>'/dev/mmcblk0','image_id'=>$image->id,'label_moment'=>'never']);
         Setting::updateOrCreate(['key'=>'active_project'],['value'=>$this->project->id]);
         $this->cm = Cm::create(['serial'=>'10000000abcdef01','mac'=>'02:00:00:00:00:10','phase'=>'done','storage'=>33554432,

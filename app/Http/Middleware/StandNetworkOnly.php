@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\NetworkStatus;
+use App\Support\ModuleTransport;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,6 +23,13 @@ class StandNetworkOnly
     public function handle(Request $request, Closure $next)
     {
         $address = (string) $request->server('REMOTE_ADDR');
+        if (($serial = ModuleTransport::usbSerial($request)) !== null) {
+            abort_unless($request->is('usb-ready', 'uploads/*')
+                || ($request->is('scriptexecute') && $request->query('serial') === $serial
+                    && !$request->has('firstboot')), 403);
+            return $next($request);
+        }
+        abort_if($request->has('usb_fallback') || $request->getHttpHost() === ModuleTransport::USB_HOST, 403);
         if (self::allows($address))
             return $next($request);
 

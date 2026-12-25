@@ -3,7 +3,7 @@
                   <select id="image_id" name="image_id" wire:model.live="image_id" class="cmp-field w-full">
                     <option value="">-none-</option>
                     @foreach ($images as $image)
-                    <option value="{{ $image->id }}">{{ $image->filename }} (added {{ date_format($image->created_at, "d-M-Y") }})</option>
+                    <option value="{{ $image->id }}">{{ $image->projectLabel() }} (added {{ date_format($image->created_at, "d-M-Y") }})</option>
                     @endforeach
                   </select>
                   @error('image_id') <span class="text-neg">{{ $message }}</span>@enderror
