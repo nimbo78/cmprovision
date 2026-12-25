@@ -17,7 +17,9 @@ On an idle station with no web access, select the verified bundle with
 
 The USB directory includes `bootfiles.bin` from usbboot. Starting with usbboot 20261002, `rpiboot` does not embed `bootcode4.bin` internally; since September 28, 2026, usbboot encapsulates it inside `bootfiles.bin` (`2711/bootcode4.bin` alongside required helpers). When `rpiboot` locates `bootfiles.bin` inside its `-d` directory, it extracts the second-stage bootloader directly from it and serves remaining files from the directory.
 
-For USB booting, each variant contains a dedicated `usb/` subdirectory: its `config.txt` sets `boot_ramdisk=1`, and `boot.img` contains a FAT32 filesystem packaging the exact same kernel, initramfs, DTB, overlays, and configuration used for network booting. On test stands, streaming individual files over USB stalled after `start4.elf` and `fixup4.dat`; a consolidated `boot.img` resolved boot reliability. This approach is [recommended by Raspberry Pi for CM4](https://github.com/raspberrypi/usbboot#booting-linux). Network boot files remain in the root of the OS directory. The `tools/utility-os/usb_image.py` script builds the USB image without root privileges or loop mounts; `--check` extracts its contents and verifies parity with source files. Both network and USB files are validated by `MANIFEST`, ensuring corrupted USB images prevent the OS from being selected.
+For USB boot, `usb/config.txt` sets `boot_ramdisk=1`. The FAT32 ramdisk `boot.img` contains the network tree's kernel, initramfs, device trees and overlays. Starting with 2026.12.3, the CM4 USB copy of `config.txt` sets `dtoverlay=dwc2,dr_mode=peripheral` so the module can expose a USB network interface. Ethernet boot keeps the original overlay. The [USB Prep guide](usb-prep.md) explains the 60-second timeout and which mode can erase eMMC.
+
+The [CM4 ramdisk method](https://github.com/raspberrypi/usbboot#booting-linux) avoids a stall after streaming individual boot files. `tools/utility-os/usb_image.py` builds the image without root privileges or loop mounts. Its `--check` option compares the contents against the source tree with the USB configuration applied. `MANIFEST` covers both boot paths.
 
 The `MANIFEST` in each directory defines the OS release (version, kernel, architecture, build timestamp) and enumerates file SHA-256 checksums. Settings displays these details, and automated test suites verify them against disk contents. Any directory with missing files, altered sizes, or checksum mismatches is excluded from the boot switcher.
 
@@ -31,7 +33,7 @@ The temporary micro-OS boots via network or USB, and its local console provides 
 
 ## Experimental CM5 network boot with eMMC
 
-Select the bundled Utility OS 2026.12.2 or a compatible managed release with a BCM2712 kernel and both CM5IO and CM4IO device trees. An upgrade keeps a valid managed release selected. Use a module already configured for Ethernet boot, select a CM5 project with a compatible OS image and enable SHA-256 verification. The only supported target is onboard eMMC at `/dev/mmcblk0`. The module rejects scripts from older stations without explicit CM5 authorization.
+Select the bundled Utility OS 2026.12.3 or a compatible managed release with a BCM2712 kernel and both CM5IO and CM4IO device trees. An upgrade keeps a valid managed release selected. Use a module already configured for Ethernet boot, select a CM5 project with a compatible OS image and enable SHA-256 verification. The only supported target is onboard eMMC at `/dev/mmcblk0`. The module rejects scripts from older stations without explicit CM5 authorization.
 
 USB boot, EEPROM updates, CM5 Lite and erasing a sensor via Re-provision are unsupported for this project. Verify network boot, writing, full read-back and cold boot on a test board before operational use.
 
@@ -70,7 +72,7 @@ When build inputs change, the working output directory is rebuilt from scratch: 
 - Composition: all utilities listed in `required-commands.txt` are present, loadable kernel modules are absent, network login services are removed;
 - QEMU (`qemu-system-aarch64 -M virt`) boots the exact `kernel8.img` and `scriptexecute.img`, init queries a mock server following an initial 502 response, returning startup parameters, utility versions, and CLI messages;
 - Size constraints and `MANIFEST` validation;
-- The USB ramdisk contains the same kernel, initramfs and configuration as the selected network boot tree.
+- The USB ramdisk contains the selected kernel, initramfs and expected USB-specific configuration.
 
 CLI messages are recorded in `tests/fixtures/utility-os/messages.txt`. PHPUnit (`UtilityOsMessagesTest`) validates them against regex patterns used by the server to explain failures. Pi-specific hardware features (LEDs, SPI/flashrom, `vcgencmd`, hardware jumpers, eMMC) are validated on real hardware.
 

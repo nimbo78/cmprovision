@@ -60,7 +60,10 @@ class UtilityOsUsbTest extends TestCase
         $this->assertSame("boot_ramdisk=1\n", file_get_contents($source.'/usb/config.txt'));
         $this->assertSame(hash_file('sha256', $source.'/bootfiles.bin'), hash_file('sha256', $source.'/usb/bootfiles.bin'));
         foreach ($this->files($kernel) as $file) {
-            $this->assertSame(hash_file('sha256', $source.'/'.$file),
+            $expected = file_get_contents($source.'/'.$file);
+            if ($file === 'config.txt' && str_contains($expected, '# cmprovision-usb-peripheral'))
+                $expected = str_replace("dtoverlay=dwc2\n", "dtoverlay=dwc2,dr_mode=peripheral\n", $expected);
+            $this->assertSame(hash('sha256', $expected),
                 hash('sha256', $this->extract($source.'/usb/boot.img', $file)), $directory.'/'.$file);
         }
         $this->assertStringNotContainsString('8765', $this->extract($source.'/usb/boot.img', 'cmdline.txt'));
@@ -74,6 +77,8 @@ class UtilityOsUsbTest extends TestCase
         mkdir($source.'/overlays', 0755, true);
         foreach ([...$this->files($kernel), 'bootfiles.bin'] as $file)
             file_put_contents($source.'/'.$file, 'original '.$file."\n");
+        $config = file_get_contents(self::root().'/utility-os/board/cmprovision/config.txt');
+        file_put_contents($source.'/config.txt', $config);
         file_put_contents($source.'/MANIFEST', "version=fixture\nbits=64\n");
         $builder = self::root().'/tools/utility-os/usb_image.py';
         (new Process(['python3', $builder, $source]))->mustRun();
@@ -82,7 +87,9 @@ class UtilityOsUsbTest extends TestCase
         (new Process(['python3', $builder, $source]))->mustRun();
 
         $this->assertSame('changed kernel', $this->extract($source.'/usb/boot.img', $kernel));
-        $this->assertSame("original config.txt\n", file_get_contents($source.'/config.txt'), 'TFTP config stays intact');
+        $this->assertSame($config, file_get_contents($source.'/config.txt'), 'TFTP config stays intact');
+        $this->assertStringContainsString('dtoverlay=dwc2,dr_mode=peripheral', $this->extract($source.'/usb/boot.img', 'config.txt'));
+        (new Process(['python3', $builder, $source, '--check']))->mustRun();
         $nested = new Process(['mcopy', '-i', $source.'/usb/boot.img', '::/usb/boot.img', '-']);
         $nested->run();
         $this->assertFalse($nested->isSuccessful(), 'previous images must never be packed recursively');
