@@ -190,6 +190,23 @@ class PowerControlTest(unittest.TestCase):
         self.run.assert_not_called()
 
 
+    def test_panel_labels_only_accept_a_run_and_kind_or_an_opaque_ticket(self):
+        self.run.return_value = subprocess.CompletedProcess([], 0, '{"ok":true}', '')
+        token = 'b'*64
+        preview = dict(operation='label-preview', ref='42:'+token, kind='case')
+        submit = dict(operation='label-print', token=token)
+        for request in [preview, dict(preview, kind='box'), dict(preview, kind='fault'),
+                        submit, dict(submit, operation='label-status')]:
+            self.assertTrue(power.panel(request, self.run)['ok'])
+            self.assertEqual(json.loads(self.run.call_args.kwargs['input']), request)
+        self.run.reset_mock()
+        for request in [dict(preview, ref=1), dict(preview, kind='test'), dict(preview, ref='0:'+token),
+                        dict(preview, address='other'), dict(submit, id=1), dict(submit, token='bad'),
+                        dict(submit, kind='box'), dict(operation='label-status', id=1)]:
+            with self.assertRaises(power.PowerError):
+                power.panel(request, self.run)
+        self.run.assert_not_called()
+
     def test_usb_requests_are_bounded_and_do_not_accept_paths_or_project_ids(self):
         self.run.return_value = subprocess.CompletedProcess([], 0, '{"ok":true}', '')
         ticket = 'a' * 64

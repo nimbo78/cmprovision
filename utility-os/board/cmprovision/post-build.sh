@@ -17,3 +17,4 @@ chmod 755 "$TARGET/etc/init.d/S98diagnostics" "$TARGET/usr/sbin/cmprovision-diag
 # lldpd (S60lldpd of buildroot) and the script that gives it the module's name
 chmod 755 "$TARGET/etc/init.d/S61lldpname"
 chmod 755 "$TARGET/usr/bin/cmprovision-request"
+chmod 755 "$TARGET/usr/sbin/cmprovision-screen"

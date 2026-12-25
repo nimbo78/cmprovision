@@ -13,7 +13,7 @@ The **USB → ETH** badge identifies the hybrid workflow. USB starts the board a
 1. On the Dashboard, select **USB prep → Flash active project** to review the active project. Use **Change project** to pick another CM4 eMMC project for this batch. If the stand has no active project, select **Choose project**, then **Review write**.
 2. Check the image filename, its uncompressed SHA-256, the EEPROM firmware and its SHA-256. **Start batch and erase eMMC** authorizes the provisioner to erase eMMC and write this project on **each new USB-connected CM4** until you select **Stop**. Boards that boot over Ethernet continue to use the stand's active project.
 3. With the first CM4 powered off, set BOOT and OTG for USB device mode. Connect its Ethernet to the stand switch and its USB programming port to the provisioner. Leave the jumpers and both cables in place through **Done**. Connect each subsequent board the same way.
-4. The Dashboard lists each board with its serial, hostname when known, and write status. Open its link for the device log. After **Done** or **Failed**, polling and reconnecting the board leave the eMMC untouched. Select **Flash again** once to authorize one more write to that board. With USB and Ethernet connected, Utility OS can pick it up without a reboot.
+4. The Dashboard lists each board with its Ethernet MAC (or serial if unavailable), hostname when known, and write status. Open its link for the device log. After **Done** or **Failed**, polling and reconnecting the board leave the eMMC untouched. Select **Flash again** once to authorize one more write to that board. With USB and Ethernet connected, Utility OS can pick it up without a reboot.
 
 **Retry requested** means the station is waiting for the board to collect the job. Reconnect a removed board in USB boot mode. If the station shows **Retry blocked**, read the reason in the board's row. The previous write result stays in the device log. If the project or image changed, stop the batch and review the new selection before starting another batch.
 5. Select **Stop** when the last board has started writing. This closes the batch immediately. Boards already writing finish verification. If `rpiboot` was already running before the batch, normal USB provisioning may erase a new board or one still booting. Check the active project and USB boot service before connecting another board.
@@ -24,13 +24,36 @@ If the board is still running a previous Utility OS session when you start a bat
 
 `Done` confirms the EEPROM result and the image read-back. USB boots skip the project's first-boot OS check and the scripts and packages attached to it. Power off the finished board, disconnect USB, return BOOT and OTG to their normal positions, then apply power to boot the installed OS according to its EEPROM boot order.
 
+### USB fallback
+
+With matching station and Utility OS builds, a CM4 booted over USB waits 60 seconds for the Ethernet carrier. If the link is still down, the board checks the station over the same USB data cable. **USB → ETH** can now erase eMMC and write the reviewed project even with Ethernet disconnected. **Bootloader only** still prepares only EEPROM. Keep power and USB connected through **Done**. A PoE-powered board still needs power from its Ethernet cable or another suitable supply.
+
+On the module's HDMI output, `waiting for the network link` is normal during that first minute. The Dashboard shows the attempt once the module contacts the station. With automatic USB recovery, a module still missing its USB connection at the first check announces `USB not configured, retrying device detection` and reconnects its own USB interface once. This leaves the hub and other boards powered. Keep the cable connected and look for `USB fallback active`.
+
+If Linux gives up before the module finishes booting, the station can also prompt a single [USB runtime resume](https://docs.kernel.org/driver-api/usb/power-management.html). With rpiboot active it checks the port 25 seconds after BCM2711 detection and waits until 90 seconds to let the module finish its own USB retry first. It only handles a stalled port on a four-port Terminus `1a40:0801` hub with one idle `0489:e0e2` Bluetooth adapter and no other devices. It allows that adapter to sleep for up to six seconds, then restores its power policy. It never switches off a port. Inspect `journalctl -b -u 'cmprovision-usb-boot-rescan@*'`. For undervoltage use a [separately powered data hub without upstream back-power](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#back-powering).
+
+During an ordinary CM4 USB boot, the module's HDMI shows the countdown to the USB check. **Overall progress** uses the same stage weights as the station dashboard. The smaller line shows the current step, its own percentage and the MiB written or read. Blue means writing and teal means verifying. A recovery checkpoint does not reset progress. The large percentage stops at 99% until the script signals success with green `DONE`. With an older station that supplies no plan, **Current step** shows only that step's progress.
+
+**Live log** shows the latest lines from the module's first console beside progress on wide screens (128 columns or more) and below it on smaller screens. It refreshes every second, even while the percentage stays the same. Look for red errors and amber retries. No keyboard is required. The panel omits download URLs and uses only the visible console, so check the station's module details for individual script logs.
+
+With a keyboard, use **Alt+F1** for the original text output, **Alt+F2** for the debug shell and **Alt+F3** for the combined view. Enrolled boot keeps the key fingerprint on the original console. The text console also stays visible if the display is smaller than 72 × 23 characters or the viewer cannot read the console.
+
+The board selects the transfer path once, before requesting a script. A delayed DHCP reply, a broken download or Ethernet coming up during a USB write cannot start a second run. The station checks the selected batch again before authorizing a write. The ordinary image writer and full SHA-256 read-back still apply. The label **USB fallback** records that the link was down at the start. Check the Ethernet port separately before deploying the board.
+
+The [Linux USB gadget](https://docs.kernel.org/usb/gadget-testing.html) provides a CDC ECM network interface alongside the read-only diagnostics channel. Each cable has its own network namespace, with no default route or web administration. The station serves the module protocol and files for that attempt. Trust only physically controlled cables and boards. Enrolled boot keeps its pinned HTTPS connection over Ethernet. Earlier utility images, including 2026.12.2, keep waiting for Ethernet.
+
+If the board stays at **waiting for the network link**, check both installed versions, the USB data cable, BOOT and OTG. On the station, inspect `journalctl -b -u 'cmprovision-usb-link@*'`. A missing ECM interface leaves Ethernet available. Reconnect a board only after confirming the intended mode and project.
+
 ### Recover after unplugging a board during a write
 
 If a board loses power during **USB → ETH**, the station may still show **Writing**. After a minute without write or verification progress, the row shows **No report**. During scripts the threshold is ten minutes. A slow or disconnected network can also cause this warning.
 
-1. Confirm that the write actually stopped and check the board's MAC address. Select **Mark interrupted** only for that board. This closes the attempt and rejects late reports. It does not stop a running device or start a new write.
-2. In the **same batch**, select **Flash again** to authorize one new attempt. A board already waiting in that batch can pick up the request without a restart.
-3. If you already selected **Stop**, look under **Previous USB → ETH batch**. Close the interrupted attempt there, then check the selected mode before reconnecting power. **Bootloader only** updates EEPROM. A **new batch** writes its selected image to eMMC.
+If the board has already been removed, keep the same batch open. Leave BOOT and OTG in USB device mode and reconnect Ethernet and USB as before. No button is needed.
+
+- The station marks the attempt **Interrupted** when progress and USB reports have stopped, the USB device has disappeared, and a recent switch snapshot confirms the original port has neither link nor PoE. USB fallback needs only the USB evidence. If the switch cannot confirm removal, the row can stay at **No report** until the board returns.
+- A new boot of the same board, observed directly over USB, can start one new attempt after the silence threshold. A board that returns sooner waits for that threshold. The station checks the serial, MAC, eMMC identity, transfer path and approved project, then verifies the written image. Restoring Ethernet in the same boot does not authorize another write.
+- If USB diagnostics are unavailable, confirm that the write has stopped and check the MAC address. Select **Mark interrupted**, then **Flash again** in the same batch. The first action rejects late reports and does not cut power. After **Done** or a reported **Failed**, a retry still requires **Flash again**.
+- **Stop** ends automatic retries. Close any remaining silent write under **Previous USB → ETH batch** after confirming it stopped. Check the mode before reconnecting power. **Bootloader only** updates EEPROM. A **new batch** writes its selected image to eMMC.
 
 ## Prepare the bootloader only
 
@@ -42,7 +65,7 @@ Use **Bootloader only** to enable network boot and move the board to the PoE swi
 | Wait for **ready** | Wait for the normal provisioning result |
 
 > [!IMPORTANT]
-> In bootloader-only mode the OS stays on eMMC. USB supplies the boot files and Ethernet supplies DHCP and the preparation script.
+> In bootloader-only mode the OS stays on eMMC. The preparation script can arrive over Ethernet or USB fallback.
 
 <a href="diagrams/usb-prep-flow.png"><img src="diagrams/usb-prep-flow.png" width="100%" alt="Prepare EEPROM with USB and Ethernet, disconnect all power and release boot controls, then provision over Ethernet with PoE"></a>
 

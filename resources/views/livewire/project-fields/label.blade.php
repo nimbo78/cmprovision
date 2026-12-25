@@ -1,7 +1,7 @@
               <div class="mb-4">
-                  <label for="label_moment" class="block text-fg text-sm font-bold mb-2">When to print label:</label>
+                  <label for="label_moment" class="block text-fg text-sm font-bold mb-2">FTP or command label</label>
                   <select id="label_moment" name="label_moment" wire:model.live="label_moment" class="cmp-field w-full">
-                    <option value="never">Never</option>
+                    <option value="never">Off · use the sensor label rule</option>
                     <option value="preinstall">Before provisioning</option>
                     <option value="postinstall">After writing and post-install</option>
                     @if ($os_check)
@@ -9,6 +9,8 @@
                     @endif
                   </select>
                   @error('label_moment') <span class="text-neg">{{ $message }}</span>@enderror
+                  <p class="text-sm">When this integration is off, automatic printing follows
+                    <a class="underline" href="{{ route('labels') }}">Labels → Projects</a>.</p>
               </div>
               @if ($label_moment != "never")
               <div class="mb-4">

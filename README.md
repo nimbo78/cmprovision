@@ -170,7 +170,7 @@ The [upgrade and restore guide](docs/upgrading.md) covers snapshots, rollback, P
 | Restrict access to the stand | [Network access](docs/operations.md#network-access) |
 | Back up or roll back a server | [Upgrade and restore](docs/upgrading.md) |
 | Download or schedule an encrypted station copy | [Full station backups](docs/backups.md) |
-| Automate projects, images and scripts | [HTTP API](docs/api.md) |
+| Inspect stations, diagnose failures, control USB batches, re-provision a sensor or automate projects | [HTTPS API and MCP](docs/api.md) |
 | Architecture diagrams and workflows | [LikeC4 Architecture](likec4/README.md) |
 
 The `/scriptexecute` endpoint is restricted to the stand network and the server itself. Keep nginx connected directly to clients. Files under `/uploads` are downloadable by anyone who can reach the web server; keep secrets out of images and packages.

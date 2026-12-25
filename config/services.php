@@ -28,6 +28,13 @@ return [
         'socket' => env('CMPROVISION_SERIAL_SOCKET', '/run/cmprovision-serial-web.sock'),
     ],
 
+    // The operator-editable QR domain must never redirect an API token.
+    'netbox' => [
+        'mode' => env('NETBOX_SYNC_MODE', 'off'),
+        'host' => env('NETBOX_API_HOST'),
+        'token' => env('NETBOX_API_TOKEN'),
+    ],
+
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),

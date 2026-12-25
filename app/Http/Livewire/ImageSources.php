@@ -10,6 +10,7 @@ use App\Services\ImageDownloads;
 use App\Services\ImageFetcher;
 use App\Services\ImageSpace;
 use App\Services\RaspberryPiCatalog;
+use App\Services\S3ImageCatalog;
 use App\Support\ImageSourceException;
 use App\Support\ImageUrlGuard;
 use Livewire\Attributes\Locked;
@@ -49,6 +50,11 @@ class ImageSources extends Component
     #[Locked]
     public $catalog = [];
 
+    #[Locked]
+    public array $s3Images = [];
+    #[Locked]
+    public array $s3Installed = [];
+
     public function mount(string $initialRepo = '')
     {
         $this->repos = $this->savedRepos();
@@ -60,6 +66,9 @@ class ImageSources extends Component
         $this->error = null;
         if ($this->tab === 'raspberrypi' && !$this->catalog) {
             $this->loadCatalog(app(RaspberryPiCatalog::class));
+        }
+        if ($this->tab === 's3') {
+            $this->loadS3(app(S3ImageCatalog::class));
         }
     }
 
@@ -242,6 +251,37 @@ class ImageSources extends Component
         $this->started($variant['filename']);
     }
 
+    public function loadS3(S3ImageCatalog $catalog): void
+    {
+        $this->error = null;
+        $this->s3Images = $this->s3Installed = [];
+        try {
+            $this->s3Images = $catalog->entries();
+            $this->s3Installed = $catalog->installed($this->s3Images);
+        } catch (ImageSourceException $e) {
+            $this->error = $e->getMessage();
+        }
+    }
+
+    public function fetchS3(int $index, S3ImageCatalog $catalog, ImageDownloads $downloads): void
+    {
+        $this->error = null;
+        $entry = $this->s3Images[$index] ?? null;
+        if (!$entry) {
+            $this->error = 'Refresh the S3 catalog and choose a version.';
+
+            return;
+        }
+        try {
+            $catalog->queue($entry, $downloads);
+        } catch (ImageSourceException $e) {
+            $this->error = $e->getMessage();
+
+            return;
+        }
+        $this->started($entry['filename']);
+    }
+
     /* the repositories used before, newest first, at most ten */
     protected function savedRepos(): array
     {
@@ -277,6 +317,6 @@ class ImageSources extends Component
 
     public function render()
     {
-        return view('livewire.image-sources', ['suggested' => self::SUGGESTED]);
+        return view('livewire.image-sources', ['suggested' => self::SUGGESTED, 'hasS3' => S3ImageCatalog::configured()]);
     }
 }

@@ -170,6 +170,43 @@ class PresentationTest(unittest.TestCase):
 
 
 class RendererLoopTest(unittest.TestCase):
+    def setUp(self):
+        wait = patch.object(wallboard, 'select', return_value=([sys.stdin], [], []))
+        self.wait = wait.start()
+        self.addCleanup(wait.stop)
+
+    def test_idle_hdmi_replaces_an_offline_frame_across_a_large_clock_correction(self):
+        screen, unit, reader = Mock(), Mock(), Mock()
+        unit.present.return_value = True
+        unit.output.size, unit.motion.delay.return_value = (1600, 900), 0.25
+        self.wait.return_value = ([], [], [])
+        start = 1700000000
+        step = 31 * 86400
+        frames = []
+
+        def display(board, data, monotonic, now, **options):
+            frames.append(data['switches'][0]['answering'])
+            if len(frames) == 2:
+                wallboard.STOP = True
+            return True
+
+        unit.present.side_effect = display
+        reader.poll.side_effect = [dict(version=1, generated_at=at, modules=[], counts={},
+                                        switches=[dict(name='switch', answering=ok, blocks=[])])
+                                   for at, ok in [(start, False), (start + step, True)]]
+        with patch.object(wallboard, 'STOP', False), patch.dict(sys.modules, {wallboard.__name__: wallboard}), \
+             patch.object(wallboard.time, 'time', side_effect=[start, start + step]), \
+             patch.object(wallboard.time, 'monotonic', side_effect=iter(range(30))), \
+             patch.object(wallboard.curses, 'curs_set'), patch.object(wallboard, 'Reader', return_value=reader), \
+             patch.object(wallboard, 'display_cards', return_value=(None, None)), \
+             patch.object(wallboard, 'read_config', return_value=wallboard.DEFAULTS), \
+             patch.object(presentation.Presentation, 'for_console', return_value=unit):
+            wallboard.display(screen)
+        self.assertEqual(frames, [False, True])
+        screen.timeout.assert_called_once_with(0)
+        self.wait.assert_any_call([sys.stdin], [], [], 0.25)
+        screen.getch.assert_not_called()
+
     def test_normal_entry_preserves_card_keys_and_switch_navigation(self):
         screen = Mock()
         screen.getmaxyx.return_value = (38, 137)

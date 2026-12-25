@@ -44,6 +44,9 @@ class JetstreamServiceProvider extends ServiceProvider
             'read',
             'update',
             'delete',
+            'stand:read',
+            'stand:usb',
+            'stand:reprovision',
         ]);
     }
 }

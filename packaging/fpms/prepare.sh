@@ -22,4 +22,5 @@ install -m 644 "$PATCH_DIR/../../tools/display_management.py" "$DEST/fpms/integr
 install -m 644 "$PATCH_DIR/../../tools/display_st7735_id.py" "$DEST/fpms/integrations/display_st7735_id.py"
 install -m 644 "$PATCH_DIR/../../tools/display_spi_probe.py" "$DEST/fpms/modules/screen/st7735_probe.py"
 install -m 644 -t "$DEST/fpms/integrations" "$PATCH_DIR/../../tools/display_details.py" "$PATCH_DIR/cmprovision_touch_details.py"
+install -m 644 -t "$DEST/fpms/integrations" "$PATCH_DIR/cmprovision_touch_labels.py"
 printf '%s\n' "$BASE" > "$DEST/.cmprovision-upstream"

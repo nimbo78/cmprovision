@@ -857,6 +857,7 @@ class OfflineSwitchNavigationTest(unittest.TestCase):
         reader.poll.side_effect = lambda: read_snapshot(now)
         screen.getch.side_effect = getch
         with patch.object(w, 'STOP', False), patch.dict(sys.modules, {w.__name__: w}), \
+             patch.object(w, 'select', return_value=([sys.stdin], [], [])), \
              patch.object(w.time, 'monotonic', side_effect=lambda: now), patch.object(w.time, 'time', return_value=1001), \
              patch.object(w.curses, 'curs_set'), patch.object(w, 'colors', return_value={'fg': 0}), \
              patch.object(w, 'Reader', return_value=reader), patch.object(w, 'display_cards', return_value=(None, None)), \

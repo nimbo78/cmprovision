@@ -36,16 +36,19 @@ class Reprovision
         return $this->checkTarget($cm->mac, null, $user, $session, $id, $account);
     }
 
-    public function checkTarget(?string $mac, ?string $address, int $user, string $session, ?string $id = null, ?array $account = null): Operation
+    public function checkTarget(?string $mac, ?string $address, int $user, string $session, ?string $id = null,
+                                ?array $account = null, ?string $keyOnlySerial = null): Operation
     {
         $target = $this->targets->resolve($mac, $address);
         $known = Cm::where('mac', $target['mac'])->first();
-        return ModuleOperationLock::run(ModuleOperationLock::targetKeys($known?->serial, $target['mac']), function () use ($target,$user,$session,$id,$account) {
+        return ModuleOperationLock::run(ModuleOperationLock::targetKeys($known?->serial, $target['mac']), function () use ($target,$user,$session,$id,$account,$keyOnlySerial) {
             $cm = Cm::where('mac', $target['mac'])->first();
+            if ($keyOnlySerial !== null && $cm?->serial !== $keyOnlySerial)
+                throw new RuntimeException('The registered module changed before inspection.');
             if ($cm && ($why = $this->blocker($cm))) throw new RuntimeException($why);
             $project = $this->project();
             $pending = Operation::pendingTarget($target['mac'], $cm?->serial);
-            if ($pending && $pending->updated_at->gt(now()->subSeconds(30)))
+            if ($pending && ($keyOnlySerial !== null || $pending->updated_at->gt(now()->subSeconds(30))))
                 throw new RuntimeException('A re-provision request is pending. Wait for the module to reboot before checking access again.');
             $op = $id ? $this->owned($id,$user,$session) : Operation::create([
                 'id'=>bin2hex(random_bytes(16)), 'serial'=>$cm?->serial, 'user_id'=>$user, 'session_hash'=>hash('sha256',$session),
@@ -61,6 +64,15 @@ class Reprovision
             $op->update(['state'=>'checking','identity'=>null,'method'=>null,'context'=>$context]);
             try {
                 $r = $this->shell->key($op->address,$op->id,'inspect');
+                // Automation never falls back to saved accounts, legacy agents or a boot override.
+                if ($keyOnlySerial !== null) {
+                    $identity = $this->agent->identity($r);
+                    if ($r->status !== 'ok' || ($identity['agent'] ?? null) !== '2')
+                        throw new RuntimeException('The installed key and extended inspection agent are required.');
+                    if (!TargetInspection::bootReady($identity['boot_order']))
+                        throw new RuntimeException(TargetInspection::BOOT_WARNING);
+                    return $this->acceptIdentity($op,$identity,'key');
+                }
                 if ($r->status === 'error' && str_contains($r->output,'refused: unknown command') && $cm)
                     $r = $this->shell->key($op->address,$op->id,'identify');
                 $identity = $this->agent->identity($r);
@@ -254,7 +266,7 @@ class Reprovision
         if (!$p?->image) throw new RuntimeException('Select an active project with an OS image first.');
         if ($p->device === 'cm5') throw new RuntimeException(self::NETWORK_BOOT_ONLY);
         if ($why = $p->image->notReadyReason()) throw new RuntimeException($why);
-        if ($p->verify && !$p->image->uncompressed_sha256) throw new RuntimeException('Wait for the uncompressed image checksum before re-provisioning.');
+        $p->image->provisioningSource((bool) $p->split_image);
         return $p;
     }
     private function uniqueSerial(string $serial, string $mac): void

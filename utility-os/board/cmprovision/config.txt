@@ -9,6 +9,7 @@ kernel=kernel8.img
 [pi4]
 # Set the pull ups for jumper reading
 gpio=5,13,21=pu
+# cmprovision-usb-peripheral
 dtoverlay=dwc2
 # For flashrom
 dtparam=audio=off

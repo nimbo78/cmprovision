@@ -44,6 +44,10 @@
         <livewire:usb-prep-panel :key="'usb-prep'" />
     </div>
 
+    @include('livewire.partials.label-batch')
+    @if ($printTarget)
+        @include('livewire.partials.sensor-label-dialog', ['printerEnabled' => \App\Services\SensorLabelPrinter::settings()['mode'] !== 'off'])
+    @endif
     {{-- cmp-card-scroll: narrower than xl the table scrolls sideways inside the card (app.css) --}}
     <div class="cmp-card cmp-card-scroll">
         @if ($modules->isEmpty())
@@ -152,6 +156,7 @@
                         </td>
                         <td class="text-right">
                             <div class="flex flex-wrap items-center justify-end gap-1">
+                                @include('livewire.partials.sensor-label-action', ['module' => $m])
                                 @if ($canRestart($m) && ($m->phase === 'failed' || $silent))
                                     <button type="button" wire:click="restart({{ $m->id }})" wire:confirm="{{ \App\Services\Switch\PoeRestart::confirm($m, $m->provisioning_board, $activeProject) }}" wire:loading.attr="disabled" wire:target="restart({{ $m->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">
                                         <span wire:loading.remove wire:target="restart({{ $m->id }})">Restart</span>

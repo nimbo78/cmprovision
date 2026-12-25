@@ -17,48 +17,45 @@ use App\Services\ProjectActivator;
 | API Routes
 |--------------------------------------------------------------------------
 |
-| Here is where you can register API routes for your application. These
-| routes are loaded by the RouteServiceProvider within a group which
-| is assigned the "api" middleware group. Enjoy building your API!
-|
-| Tokens are created on the user's profile page with the permissions
-| create / read / update / delete.
+| Legacy CRUD only. RouteServiceProvider enforces Sanctum, excludes stand
+| tokens and requires read for GET. The versioned stand API and MCP share
+| their own token boundary in routes/automation.php.
 |
 */
 
 /* Routes to list all information of a certain group */
 
-Route::middleware('auth:sanctum')->get('/cms', function (Request $request) {
+Route::get('/cms', function (Request $request) {
     return Cm::orderBy('id')->get();
 });
 
-Route::middleware('auth:sanctum')->get('/projects/{projectId}/cms', function (Request $request, $projectId) {
+Route::get('/projects/{projectId}/cms', function (Request $request, $projectId) {
     return Cm::where('project_id', $projectId)->orderBy('id')->get()->toJson();
 });
 
-Route::middleware('auth:sanctum')->get('/projects', function (Request $request) {
+Route::get('/projects', function (Request $request) {
     return Project::with('scripts')->orderBy('name')->get();
 });
 
-Route::middleware('auth:sanctum')->get('/images', function (Request $request) {
+Route::get('/images', function (Request $request) {
     return Image::orderBy('filename')->orderBy('id')->get();
 });
 
-Route::middleware('auth:sanctum')->get('/firmware', function (Request $request) {
+Route::get('/firmware', function (Request $request) {
     return Firmware::all();
 });
 
-Route::middleware('auth:sanctum')->get('/scripts', function (Request $request) {
+Route::get('/scripts', function (Request $request) {
     return Script::orderBy('name')->get();
 });
 
-Route::middleware('auth:sanctum')->get('/labels', function (Request $request) {
+Route::get('/labels', function (Request $request) {
     return Label::orderBy('name')->get();
 });
 
 /* Routes to add or update individual objects */
 
-Route::middleware('auth:sanctum')->post('/images', function (Request $request) {
+Route::post('/images', function (Request $request) {
     if ($request->user()->tokenCan('create'))
     {
         $c = new AddImageController;
@@ -70,11 +67,11 @@ Route::middleware('auth:sanctum')->post('/images', function (Request $request) {
     }
 });
 
-Route::middleware('auth:sanctum')->get('/images/{imageId}', function (Request $request, $imageId) {
+Route::get('/images/{imageId}', function (Request $request, $imageId) {
     return Image::findOrFail($imageId);
 });
 
-Route::middleware('auth:sanctum')->delete('/images/{imageId}', function (Request $request, $imageId) {
+Route::delete('/images/{imageId}', function (Request $request, $imageId) {
     if ($request->user()->tokenCan('delete'))
     {
         Image::findOrFail($imageId)->delete();
@@ -85,13 +82,13 @@ Route::middleware('auth:sanctum')->delete('/images/{imageId}', function (Request
     }
 });
 
-Route::middleware('auth:sanctum')->get('/projects/{projectId}', function (Request $request, $projectId) {
+Route::get('/projects/{projectId}', function (Request $request, $projectId) {
     return Project::with('scripts')->findOrFail($projectId);
 });
 
 /* Project fields can be changed one at a time; "scripts" is the full list of script ids to attach.
    Changing the active project rebuilds the EEPROM image the modules download. */
-Route::middleware('auth:sanctum')->patch('/projects/{projectId}', function (Request $request, $projectId) {
+Route::patch('/projects/{projectId}', function (Request $request, $projectId) {
     if (!$request->user()->tokenCan('update'))
     {
         App::abort(403, "API user lacks 'update' permission");
@@ -155,7 +152,7 @@ $scriptRules = [
     'script' => 'required|string',
 ];
 
-Route::middleware('auth:sanctum')->post('/scripts', function (Request $request) use ($scriptRules) {
+Route::post('/scripts', function (Request $request) use ($scriptRules) {
     if (!$request->user()->tokenCan('create'))
     {
         App::abort(403, "API user lacks 'create' permission");
@@ -165,11 +162,11 @@ Route::middleware('auth:sanctum')->post('/scripts', function (Request $request) 
     return response()->json(Script::create($data + ['priority' => 50, 'bg' => false]), 201);
 });
 
-Route::middleware('auth:sanctum')->get('/scripts/{scriptId}', function (Request $request, $scriptId) {
+Route::get('/scripts/{scriptId}', function (Request $request, $scriptId) {
     return Script::findOrFail($scriptId);
 });
 
-Route::middleware('auth:sanctum')->patch('/scripts/{scriptId}', function (Request $request, $scriptId) use ($scriptRules) {
+Route::patch('/scripts/{scriptId}', function (Request $request, $scriptId) use ($scriptRules) {
     if (!$request->user()->tokenCan('update'))
     {
         App::abort(403, "API user lacks 'update' permission");
@@ -184,7 +181,7 @@ Route::middleware('auth:sanctum')->patch('/scripts/{scriptId}', function (Reques
     return $script;
 });
 
-Route::middleware('auth:sanctum')->delete('/scripts/{scriptId}', function (Request $request, $scriptId) {
+Route::delete('/scripts/{scriptId}', function (Request $request, $scriptId) {
     if (!$request->user()->tokenCan('delete'))
     {
         App::abort(403, "API user lacks 'delete' permission");

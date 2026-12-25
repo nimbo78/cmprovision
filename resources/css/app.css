@@ -150,6 +150,41 @@ body { background: var(--page); color: var(--text); }
     .cmp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
     .cmp-title h1 { font-size: 18px; font-weight: 700; }
     .cmp-card { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 8px; }
+    .cmp-page.cmp-labels { max-width: 1180px; }
+    .cmp-label-tab { min-height: 44px; padding: 6px 1px 10px; font-weight: 700; color: var(--muted); border-bottom: 2px solid transparent; }
+    .cmp-label-tab:hover { color: var(--text); }
+    .cmp-label-tab[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
+    .cmp-label-connection, .cmp-label-connection label { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+    .cmp-label-connection label { gap: 10px; font-size: 14px; color: var(--muted); }
+    .cmp-labels .cmp-field { max-width: 100%; min-width: 0; min-height: 38px; }
+    .cmp-label-option { display: flex; align-items: center; gap: 12px; padding: 13px 12px; text-align: left;
+        border: 1px solid transparent; border-radius: 8px; font-weight: 700; }
+    .cmp-label-option svg { flex: none; }
+    .cmp-label-option:hover { border-color: var(--field-line); }
+    .cmp-label-option[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+    .cmp-label-option[aria-pressed=true] svg { color: var(--accent-text); }
+    .cmp-label-stage { display: grid; place-items: center; min-height: 324px; padding: 24px;
+        background: radial-gradient(var(--line) 0.85px, transparent 1px) 0 0 / 14px 14px var(--head);
+        border: 1px solid var(--line); border-radius: 7px; }
+    .cmp-label-job { display: grid; align-items: center; gap: 16px; padding: 16px 20px; font-size: 14px;
+        grid-template-columns: 110px 1fr 1.4fr 1.4fr; overflow-wrap: anywhere; }
+    @media (max-width: 767px) {
+        .cmp-label-connection { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+        .cmp-label-connection label { display: grid; gap: 4px; min-width: 0; }
+        .cmp-labels :is(.cmp-field, .cmp-btn, .cmp-label-option) { min-height: 44px; }
+        .cmp-label-option { flex: 1; justify-content: center; gap: 5px; background: var(--field); padding: 8px 3px; }
+        .cmp-label-option svg { width: 17px; }
+        .cmp-label-stage { min-height: 0; padding: 18px 10px; }
+        .cmp-label-job { grid-template-columns: 1fr auto; gap: 6px; padding: 14px; }
+        .cmp-label-job > :nth-child(n+3) { grid-column: 1 / -1; }
+    }
+    @media (max-width: 425px) {
+        /* USB and Wi-Fi share the same model name. Keep the connection suffix visible. */
+        .cmp-label-connection { grid-template-columns: minmax(0, 1fr); }
+        .cmp-label-connection label + label, .cmp-label-connection > span {
+            display: flex; justify-content: space-between; align-items: center;
+        }
+    }
     .cmp-wizard { width: 100%; max-width: 1120px; }
     .cmp-wizard-layout { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
     .cmp-wizard-step { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; text-align: left; border-radius: 6px; color: var(--muted); }
@@ -448,6 +483,12 @@ body { background: var(--page); color: var(--text); }
     .cmp-seg { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--seg); }
     .cmp-seg button { flex: 1; padding: 4px 8px; border-radius: 4px; font-size: 13px; font-weight: 600; color: var(--seg-text); }
     .cmp-seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--seg-on-text); }
+    .cmp-s3-list { overflow-wrap: anywhere; }
+    @media (max-width: 639px) {
+        .cmp-seg.cmp-image-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .cmp-image-sources button, .cmp-s3-head button, .cmp-s3-list button { min-height: 40px; }
+        .cmp-s3-list summary { padding: 6px 0; }
+    }
     .cmp-swatch { width: 40px; height: 40px; border-radius: 10px; border: 2px solid transparent; }
     .cmp-swatch[aria-pressed="true"] { border-color: var(--focus); }
     .cmp-swatch-warm { background: conic-gradient(from 200deg, #ffe3b8, #ffd37a, #e2681c, #ffe3b8); }

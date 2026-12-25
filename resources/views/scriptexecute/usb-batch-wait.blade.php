@@ -1,10 +1,13 @@
 @empty($usbBatchInclude)
 {{ '#!/bin/sh' }}
-# Keep this board's batch status visible while it waits for an approved repeat.
+# cmprovision-usb-batch {{ $usbBatchId }}
 @include('scriptexecute.diagnostics', ['storage' => $storage ?? '/dev/mmcblk0'])
 @include('scriptexecute.leds')
 @endempty
 USB_BATCH_URL={!! escapeshellarg($usbBatchPollUrl) !!}
+@if (!empty($usbBatchRunning))
+USB_BATCH_URL="$USB_BATCH_URL&usb_boot_id=$DIAG_BOOT_ID"
+@endif
 USB_BATCH_LOCK=/run/cmprovision-usb-project-jobs
 usb_batch_script_ready() {
     [ "$(head -n 1 "$1")" = '#!/bin/sh' ] &&

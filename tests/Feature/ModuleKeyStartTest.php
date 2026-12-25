@@ -101,6 +101,12 @@ class ModuleKeyStartTest extends TestCase
         $this->start('1000000012345678', null);
 
         $this->assertSame('02:00:12:34:56:79', Cm::where('serial', '1000000012345678')->value('mac'));
+        $cm = Cm::where('serial', '1000000012345678')->firstOrFail();
+        $this->assertSame('', $cm->netBoxSerial());
+        $this->start($cm->serial, '06:00:00:00:00:01');
+        $this->assertSame('060000000001', $cm->refresh()->netBoxSerial());
+        $this->start($cm->serial, null);
+        $this->assertSame('', $cm->refresh()->netBoxSerial());
     }
 
     public function test_a_board_that_comes_with_a_new_mac_keeps_its_row_and_its_log_goes_with_it()

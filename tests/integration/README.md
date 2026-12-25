@@ -71,3 +71,28 @@ Use a fresh copy with `CMP_STATION_KEYS_ONLY=1` to test key-only access and its 
 The test refuses an ordinary rootfs path and never changes the source image. QEMU user-mode
 does not validate setuid elevation, real Wi-Fi association or physical boot. SSH login, sudo,
 network recovery and cold startup must still be accepted on hardware.
+
+## CM4 USB fallback
+
+On Debian 13 amd64, run the gadget test with a trusted Debian kernel package containing
+`dummy_hcd`. It needs QEMU system x86, BusyBox, Python 3.13, nginx, curl, iproute2, udev,
+kmod, cpio and xz. The guest has no network adapter, disk or USB passthrough. Inside it,
+Linux connects the real configfs gadget to a virtual USB host. The test checks ACM and ECM
+enumeration, the udev service request after rename, namespace isolation, file transfer,
+management access denial and cable removal. The guest starts the listener directly.
+
+```sh
+bash tests/integration/usb-gadget-vm.sh /path/to/linux-image-amd64-versioned.deb
+```
+
+In a disposable Linux checkout with Composer dependencies, PHP-FPM, nginx, curl, BusyBox
+and iproute2, exercise the image writer separately. This test needs root for private
+network namespaces. It uses a veth pair, a FastCGI fixture and a temporary file as eMMC.
+It checks range downloads and compares the written image with the source by SHA-256.
+
+```sh
+sudo env APP_ENV=testing DB_DATABASE=:memory: DB_CONNECTION=sqlite CACHE_STORE=array \
+    APP_KEY="base64:$(openssl rand -base64 32)" python3 tests/integration/usb-fallback.py
+```
+
+Verify the actual CM4 controller, power, cable and full image on hardware before rollout.

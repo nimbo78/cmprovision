@@ -16,6 +16,12 @@ LEDPATTERN=$LED_TMP/ledpattern
 LED_POLL_SECONDS=${LED_POLL_SECONDS:-5}
 LED_IDENTIFY_POLL_SECONDS=${LED_IDENTIFY_POLL_SECONDS:-2}
 LED_PID=""
+# The optional Utility OS display consumes only a phase and numeric progress.
+# Never copy script details, URLs, credentials or command output to its state.
+screen_progress() {
+    [ "${CMP_HDMI:-0}" = 1 ] || return 0
+    printf '%s %s %s %s\n' "$1" "${2:-0}" "${3:-0}" "${CMP_LINK:-pending}" 2>/dev/null > /run/cmprovision-screen || :
+}
 LED_POLL_URL={!! escapeshellarg(\App\Support\ModuleTransport::endpoint($server).'?serial='.rawurlencode($serial).'&identify=poll'.($server !== \App\Support\ModuleTransport::ENROLLED && !empty($diagnosticsToken) ? '&diagnostics_token='.$diagnosticsToken : '')) !!}
 led_paths() {
     LED_ACT=$LEDS/led0; [ -e "$LEDS/ACT" ] && LED_ACT=$LEDS/ACT
@@ -31,7 +37,7 @@ led_fetch_helper() {
     fi
 }
 
-led_init() { led_fetch_helper; led_mode progress; }
+led_init() { screen_progress preinstall; led_fetch_helper; led_mode progress; }
 
 led_set() {   # led_set <led> none <0|1> | timer <on ms> <off ms> | <other trigger>
     [ -e "$1/trigger" ] || return 0
@@ -127,6 +133,7 @@ led_poll_once() {   # led_poll_once done|fail
 # Every run ends here, successful or not: the module shows its result and keeps asking the server
 # whether to identify itself, until it is switched off. Never returns.
 finish() {   # finish done|fail
+    screen_progress "$1"
 @if (!empty($usbBatchId))
     # Keep identification available while any background project scripts finish using the board.
     exec 8>&-

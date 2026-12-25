@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\StandToken;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -39,9 +40,13 @@ class RouteServiceProvider extends ServiceProvider
 
         $this->routes(function () {
             Route::prefix('api')
-                ->middleware('api')
+                ->middleware(['api', 'auth:sanctum', StandToken::class.':legacy'])
                 ->namespace($this->namespace)
                 ->group(base_path('routes/api.php'));
+
+            Route::prefix('api')
+                ->middleware(['api', 'auth:sanctum', StandToken::class, 'throttle:api'])
+                ->group(base_path('routes/automation.php'));
 
             Route::middleware('stand')
                 ->namespace($this->namespace)

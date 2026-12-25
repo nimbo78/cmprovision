@@ -53,7 +53,7 @@ class Cm extends Model
         'os_check', 'hostname', 'os_state', 'os_failed_units', 'os_checked_at', 'os_check_output',
         'durable_bytes', 'durable_image_id', 'durable_at', 'progress_base', 'utility_os',
         'diagnostics_token', 'report_token', 'pinned_transport', 'storage_diagnostics', 'storage_diagnostics_at', 'diagnostics_requested_at', 'usb_prep_at',
-        'station_setup_required',
+        'station_setup_required', 'usb_fallback', 'mac_unreported',
     ];
 
     // The snapshot is up to 32 KiB per module with kernel output: it is read through the card and its download, not the API.
@@ -62,6 +62,7 @@ class Cm extends Model
     // The original storage_diagnostics columns also hold the extended module snapshot.
     protected $casts = [
         'usb_prep_at' => 'datetime',
+        'usb_fallback' => 'boolean',
         'pinned_transport' => 'boolean',
         'station_setup_required' => 'boolean',
         'storage_diagnostics' => 'array',
@@ -158,6 +159,15 @@ class Cm extends Model
     protected function mac(): Attribute
     {
         return Attribute::make(set: fn ($value) => static::normalizeMac($value));
+    }
+
+    /** Inventory and printed labels use the Ethernet address. Provisioning still uses the hardware serial. */
+    public function netBoxSerial(): string
+    {
+        $mac = static::normalizeMac($this->mac);
+        if ($this->mac_unreported || !static::isMac($mac) || $mac === '00:00:00:00:00:00'
+            || (hexdec($mac[1]) & 1) || $mac === static::pseudoMac((string) $this->serial)) return '';
+        return str_replace(':', '', $mac);
     }
 
     /** What a person calls the module: the host name its new system has, else its MAC address; the serial number only
@@ -294,7 +304,8 @@ class Cm extends Model
     public function resumableFrom(?Project $project = null)
     {
         // A pinned connection authenticates the station, so a client report alone cannot prove prior disk contents.
-        if ($this->pinned_transport)
+        // A USB fallback attempt only accepts reports from its original cable.
+        if ($this->pinned_transport || $this->usb_fallback)
             return null;
 
         $project = $project ?: Project::getActive();

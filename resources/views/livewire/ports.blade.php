@@ -6,6 +6,10 @@
 @php($words = ['ok' => 'done', 'run' => 'running', 'fail' => 'failed', 'stale' => 'silent', 'unknown' => 'unknown', 'boot' => 'booting', 'foreign' => 'unrecognized', 'recognized' => 'our sensor', 'free' => 'free'])
 <div class="cmp-page">
     <livewire:poe-outages />
+    @include('livewire.partials.label-batch')
+    @if ($printTarget)
+        @include('livewire.partials.sensor-label-dialog', ['printerEnabled' => \App\Services\SensorLabelPrinter::settings()['mode'] !== 'off'])
+    @endif
     @if ($restartMessage)
         <div class="rounded px-4 py-2 text-sm font-semibold {{ $restartError ? 'bg-neg-bg text-neg' : 'bg-pos-bg text-pos' }}" role="status">{{ $restartMessage }}</div>
     @endif

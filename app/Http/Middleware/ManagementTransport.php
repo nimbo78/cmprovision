@@ -49,7 +49,8 @@ class ManagementTransport
         }
 
         // These are sessionless routes. Their own middleware checks the TCP peer.
-        if ($request->is('scriptexecute', 'station-setup', 'updates/health')) {
+        if ($request->is('scriptexecute', 'station-setup', 'updates/health')
+            || ($request->server('CMPROVISION_USB_SERIAL') !== null && $request->is('usb-ready', 'uploads/*'))) {
             return $next($request);
         }
 

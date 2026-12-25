@@ -1,0 +1,19 @@
+[Unit]
+Description=cmprovision USB boot discovery on port %i
+After=systemd-udevd.service cmprovision-rpiboot.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/systemctl --quiet is-active cmprovision-rpiboot.service
+ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/usb-boot-rescan.py %i
+TimeoutStartSec=115
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

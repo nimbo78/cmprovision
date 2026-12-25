@@ -5,17 +5,29 @@ namespace Tests\Feature;
 use App\Events\CmProvisioningComplete;
 use App\Events\CmProvisioningFailed;
 use App\Events\CmProvisioningStarted;
+use App\Http\Livewire\Cms;
+use App\Http\Livewire\SensorPrinter;
+use App\Http\Livewire\UsbPrepPanel;
 use App\Models\Cm;
 use App\Models\Cmlog;
 use App\Models\Image;
 use App\Models\Project;
 use App\Models\Setting;
+use App\Models\User;
+use App\Services\Automation\Action;
+use App\Services\Automation\StandUsb;
 use App\Services\EepromImage;
+use App\Services\FpmsLabels;
+use App\Services\SensorLabelPrinter;
 use App\Services\UsbPrep;
+use App\Support\SensorLabel;
+use App\Support\StandMap;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /** 2.12: a board connected over USB gets only the bootloader, with network boot first; the image is for the stand */
@@ -91,9 +103,10 @@ class UsbPrepTest extends TestCase
 
     private const BOOT = '00000000-0000-4000-8000-000000000001';
 
-    private function startUsbBatch(): Project
+    private function startUsbBatch(bool $osCheck = false): Project
     {
         $project = $this->activeProject();
+        if ($osCheck) $project->update(['os_check' => true]);
         $image = $project->image;
         $image->filename_on_server = basename($this->dir).'.img.gz';
         $image->save();
@@ -104,25 +117,113 @@ class UsbPrepTest extends TestCase
         return $project;
     }
 
+    private const LINK = 'http://169.254.77.1:8080';
+
+    private function usbLink(string $serial = self::SERIAL): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => '169.254.77.2', 'CMPROVISION_USB_SERIAL' => $serial,
+            'SERVER_PORT' => '8080', 'HTTP_HOST' => '169.254.77.1']);
+    }
+
+    public function test_debian_fastcgi_supplies_the_usb_port_separately_and_does_not_trust_a_header(): void
+    {
+        $request = \Illuminate\Http\Request::create(self::LINK.'/usb-ready', 'GET', [], [], [],
+            ['REMOTE_ADDR' => '169.254.77.2', 'CMPROVISION_USB_SERIAL' => self::SERIAL]);
+        $request->headers->set('Host', '169.254.77.1');
+        $this->assertSame('169.254.77.1', $request->getHttpHost());
+        $this->assertSame(self::SERIAL, \App\Support\ModuleTransport::usbSerial($request));
+        $request->server->set('SERVER_PORT', '80');
+        $request->headers->set('Host', '169.254.77.1:8080');
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        \App\Support\ModuleTransport::usbSerial($request);
+    }
+
+    public function test_usb_link_only_serves_the_cabled_board_and_its_confirmed_batch_files(): void
+    {
+        $project = $this->startUsbBatch();
+        $batch = $this->prep()->batch();
+        $url = self::USB.'&cid='.str_repeat('7', 32).'&usb_fallback='.$batch['id'];
+        $this->get($url)->assertForbidden();
+        $this->withServerVariables(['REMOTE_ADDR' => '169.254.77.2']);
+        $this->get(self::LINK.'/usb-ready', ['Cmprovision-Usb-Serial' => self::SERIAL])->assertForbidden();
+        $this->usbLink();
+        $this->get(self::LINK.'/usb-ready')->assertOk()->assertContent('USB1 '.$batch['id']);
+        $this->get(self::LINK.$this->secondUsbUrl($url))->assertForbidden();
+        $this->get(self::LINK.self::USB)->assertForbidden();
+        $this->get(self::LINK.self::NET.'&usb_fallback='.$batch['id'])->assertForbidden();
+        $this->get(self::LINK.$url)->assertOk()->assertSeeText('cmprovision-usb-batch '.$batch['id'])
+            ->assertSee('Verifying written image')->assertSee('usb_fallback='.$batch['id'])
+            ->assertSee(self::LINK.'/uploads/'.$project->image->filename_on_server);
+        $file = '/uploads/'.$project->image->filename_on_server;
+        $this->get(self::LINK.$file)->assertForbidden();
+        $this->moduleGet(self::LINK.'/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk();
+        $this->get(self::LINK.$file)->assertOk()->assertHeader('X-Accel-Redirect', '/_usb_files/'.$project->image->filename_on_server);
+        $this->get(self::LINK.'/'.$batch['eeprom_path'])->assertOk();
+        $this->get(self::LINK.'/uploads/another.img')->assertForbidden();
+        $this->assertTrue(Cm::where('serial', self::SERIAL)->firstOrFail()->usb_fallback);
+        $this->prep()->stop($batch['id']);
+        $this->get(self::LINK.'/usb-ready')->assertStatus(409);
+        $this->get(self::LINK.$url)->assertStatus(409);
+        $this->get(self::LINK.$url.'&usb_batch='.$batch['id'])->assertGone();
+        $next = $project->image->replicate();
+        $next->filename_on_server = 'next.img.gz';
+        $next->sha256 = hash('sha256', 'next');
+        $next->save();
+        $project->update(['image_id' => $next->id]);
+        $this->get(self::LINK.'/uploads/next.img.gz')->assertForbidden();
+        $this->get(self::LINK.$file)->assertOk();
+        $this->finishUsbWrite(self::SERIAL, self::LINK);
+        $this->get(self::LINK.$file)->assertForbidden();
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'done', 'attempt' => 1]);
+    }
+
+    public function test_usb_link_never_upgrades_bootloader_only_to_an_image(): void
+    {
+        $this->usbLink();
+        $this->get(self::LINK.'/usb-ready')->assertStatus(409);
+        $this->prep()->start();
+        $this->get(self::LINK.'/usb-ready')->assertOk()->assertContent('USB1 bootloader');
+        $this->get(self::LINK.self::USB.'&usb_fallback=bootloader')->assertOk()
+            ->assertSeeText('cmprovision-usb-bootloader')->assertDontSee('blkdiscard');
+        $this->get(self::LINK.'/'.UsbPrep::IMAGE)->assertOk();
+        $this->get(self::LINK.'/uploads/another.img')->assertForbidden();
+        $this->prep()->stop();
+        $this->startUsbBatch();
+        $this->get(self::LINK.self::USB.'&usb_fallback=bootloader')->assertStatus(409);
+    }
+
     private function secondUsbUrl(string $url): string
     {
         return str_replace([self::SERIAL, self::MAC, str_repeat('7', 32)],
             ['0000000000000002', '02:00:00:00:00:02', str_repeat('8', 32)], $url);
     }
 
-    private function finishUsbWrite(string $serial): void
+    private function finishUsbWrite(string $serial, string $origin = '', string $boot = self::BOOT): void
     {
-        $url = '/scriptexecute?serial='.$serial;
+        $url = $origin.'/scriptexecute?serial='.$serial;
         $run = \App\Models\UsbPrepBoard::findOrFail($serial)->run;
-        $this->moduleGet($url.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk()->assertContent('USB-BEGIN '.$run.' '.self::BOOT."\n");
-        $finish = $url.'&alldone=1&verify=1&boot_id='.self::BOOT;
+        $this->moduleGet($url.'&usb_project_begin=1&boot_id='.$boot)->assertOk()->assertContent('USB-BEGIN '.$run.' '.$boot."\n");
+        $finish = $url.'&alldone=1&verify=1&boot_id='.$boot;
         $this->moduleGet($finish)->assertStatus(409);
         $this->modulePost($url.'&retcode=0&phase=preinstall',
             ['log' => UploadedFile::fake()->createWithContent('prep.log', "EEPROM_RESULT=identical\n")])->assertOk();
         $this->modulePost($url.'&retcode=0&phase=postinstall',
             ['log' => UploadedFile::fake()->createWithContent('verify.log', 'Computed SHA256: '.str_repeat('b', 64)."\nVerification successful!\n")])->assertOk();
-        $this->moduleGet(str_replace('000000000001', '000000000002', $finish))->assertStatus(409);
+        $this->moduleGet(str_replace($boot, '00000000-0000-4000-8000-000000000009', $finish))->assertStatus(409);
         $this->moduleGet($finish)->assertOk();
+    }
+
+    public function test_verified_usb_project_can_label_the_expected_name_before_first_boot(): void
+    {
+        $this->startUsbBatch(osCheck: true);
+        $this->get(self::USB.'&cid='.str_repeat('7', 32))->assertOk()->assertSee('Verifying written image');
+        $this->finishUsbWrite(self::SERIAL);
+
+        $cm = Cm::sole();
+        $this->assertSame('done', $cm->phase);
+        $this->assertSame('skipped', $cm->os_check);
+        $this->assertNull($cm->hostname);
+        $this->assertSame('wlanpi-'.substr($cm->netBoxSerial(), -3), SensorLabel::data($cm, 'case')['host']);
     }
 
     public function test_two_boards_receive_the_selected_usb_project_and_only_an_explicit_retry_repeats_a_completed_write(): void
@@ -176,7 +277,74 @@ class UsbPrepTest extends TestCase
         $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'project_id' => $other->id]);
     }
 
-    public function test_an_interrupted_usb_write_needs_an_explicit_retry_in_the_same_batch(): void
+    private function usbHello(string $boot): void
+    {
+        app(\App\Services\UsbDiagnostics::class)->status([
+            'serial' => self::SERIAL, 'descriptor_serial' => self::SERIAL, 'boot_id' => $boot,
+            'event_id' => $boot, 'context' => 'discovery', 'age' => 0, 'collected' => 0, 'token' => '-',
+        ]);
+    }
+
+    public function test_only_a_new_physical_usb_boot_can_repeat_a_silent_write_once(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk()->assertSee('blkdiscard');
+        $begin = '/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id=';
+        $old = $this->moduleReportHeaders($begin);
+        $this->get($begin.self::BOOT, $old)->assertOk();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&progress=verify&sectors=10')->assertOk();
+        $poll = $url.'&usb_batch='.$batch.'&usb_after=1&usb_boot_id=';
+        $next = '00000000-0000-4000-8000-000000000002';
+        $this->usbHello($next);
+        $this->get($poll.$next)->assertNoContent(); // the reboot was quicker than No report
+        $this->travel(Cm::STALE_AFTER_STREAMING + 1)->seconds();
+        $this->get($poll.$next)->assertNoContent(); // expired physical evidence
+        $this->usbHello(self::BOOT);
+        $this->get($poll.self::BOOT)->assertNoContent();
+        $this->get($poll.$next)->assertNoContent(); // Ethernet alone cannot attest a new USB boot
+        $this->usbHello($next);
+        $this->get($url)->assertSee('usb_boot_id=', false)->assertDontSee('blkdiscard')
+            ->assertSee("DIAG_TOKEN=''\n", false); // a new boot must not adopt the previous writer's diagnostics token
+        $this->get(str_replace('usb_after=1', 'usb_after=0', $poll).$next)->assertStatus(410);
+        $this->get(str_replace(str_repeat('7', 32), str_repeat('6', 32), $poll).$next)->assertDontSee('blkdiscard');
+        $this->get($poll.'bad')->assertNoContent();
+        $script = $this->get($poll.$next)->assertOk()->assertSee('Verifying written image')->assertSee('blkdiscard')->getContent();
+        $this->assertSame($script, $this->get($poll.$next)->assertOk()->getContent());
+        $this->get($poll.self::BOOT)->assertDontSee('blkdiscard');
+        $this->get($begin.self::BOOT, $old)->assertStatus(409);
+        $this->moduleGet($begin.self::BOOT)->assertStatus(409);
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'issued', 'attempt' => 2]);
+        $this->finishUsbWrite(self::SERIAL, '', $next);
+        $this->get($poll.$next)->assertStatus(410);
+        $this->usbHello(self::BOOT);
+        $this->get(str_replace('usb_after=1', 'usb_after=2', $poll).self::BOOT)->assertNoContent();
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'done', 'attempt' => 2]);
+        $this->assertSame(1, Cmlog::where('cm', self::MAC)->where('msg', 'like', 'USB batch write interrupted%')->count());
+    }
+
+    public function test_automatic_recovery_cannot_write_a_changed_image_or_continue_after_stop(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk()->assertSee('blkdiscard');
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&usb_project_begin=1&boot_id='.self::BOOT)->assertOk();
+        $this->moduleGet('/scriptexecute?serial='.self::SERIAL.'&progress=write&sectors=10')->assertOk();
+        $this->travel(Cm::STALE_AFTER_STREAMING + 1)->seconds();
+        $boot = '00000000-0000-4000-8000-000000000003';
+        $this->usbHello($boot);
+        $poll = $url.'&usb_batch='.$batch.'&usb_after=1&usb_boot_id='.$boot;
+        file_put_contents($this->projectImageFile, 'changed length');
+        $this->get($poll)->assertNoContent();
+        $this->assertDatabaseHas('usb_prep_boards', ['serial' => self::SERIAL, 'state' => 'blocked', 'attempt' => 1]);
+        $this->get($url)->assertOk()->assertDontSee('blkdiscard');
+        $this->prep()->stop($batch);
+        $this->get($poll)->assertStatus(410);
+    }
+
+    public function test_manual_interruption_still_needs_explicit_retry_in_the_same_batch(): void
     {
         $this->startUsbBatch();
         $batch = $this->prep()->batch()['id'];
@@ -262,6 +430,126 @@ class UsbPrepTest extends TestCase
         $this->finishUsbWrite(self::SERIAL);
         $this->assertDatabaseHas('cms', ['serial' => self::SERIAL, 'phase' => 'done']);
         $this->get($url.'&usb_batch='.$batch.'&usb_after=1')->assertStatus(410);
+    }
+
+    private function withoutStorage(): string
+    {
+        return '/scriptexecute?serial='.self::SERIAL.'&model=Raspberry%20Pi%20Compute%20Module%204%20Rev%201.0'
+            .'&storagesize=&mac='.self::MAC.'&memorysize=4000000&cid=&csd=&bootmode=3&uos=2026.12';
+    }
+
+    public function test_usb_batch_records_missing_storage_and_can_print_the_diagnosed_failure(): void
+    {
+        $project = $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $script = $this->get($this->withoutStorage())->assertOk()->assertSee('Missing eMMC/SD card.')
+            ->assertDontSee('blkdiscard')->assertDontSee('usb_project_begin')->assertDontSee('pieeprom-usb-batch-')->getContent();
+        $cm = Cm::sole();
+        $this->assertSame(self::MAC, $cm->mac);
+        $this->assertSame($project->id, $cm->project_id);
+        $this->assertNull($cm->cid);
+        $this->assertSame('failed', $cm->phase);
+        $this->assertNotEmpty($cm->diagnostics_token);
+        $this->assertStringContainsString($cm->diagnostics_token, $script);
+        $this->assertStringNotContainsString($cm->report_token, $script);
+        $this->assertSame(['fault'], SensorLabel::kinds($cm));
+        $this->assertNotNull(FpmsLabels::reference($cm));
+        $this->assertSame('eMMC/SD not detected', SensorLabel::data($cm, 'fault')['cause']);
+        $board = $this->prep()->boards($batch)->sole();
+        $this->assertSame('failed', $board->state);
+        $this->assertFalse($this->prep()->allowRetry($batch, self::SERIAL, $board->attempt));
+        $status = app(StandUsb::class)->run(Action::UsbStatus, []);
+        $this->assertFalse($status['boards'][0]['can_flash_again']);
+        $this->post('/scriptexecute?serial='.self::SERIAL.'&diagnostics=1', [
+            'diagnostics_token' => $cm->diagnostics_token,
+            'diagnostics' => UploadedFile::fake()->createWithContent('snapshot.txt',
+                "CMPROVISION_DIAGNOSTICS_V1\ncontext=failure\nserial=".self::SERIAL."\ntarget=/dev/mmcblk0\n"
+                ."block=missing\nhost=mmc0\n[kernel]\n[3.77] mmc0: Card stuck being busy!\n[partitions]\n[mmc_ios]\n"),
+        ])->assertNoContent();
+        $label = SensorLabel::data($cm->fresh(), 'fault');
+        $this->assertSame('MMC busy at startup', $label['cause']);
+        $this->assertSame('storage', $label['icon']);
+        Livewire::test(UsbPrepPanel::class)
+            ->assertSee(self::MAC)->assertSee('Failed')->assertSee('MMC busy at startup')->assertDontSee('Flash again');
+    }
+
+    public function test_usb_failure_replaces_an_unrecognized_port_and_allows_one_manual_fault_label(): void
+    {
+        Queue::fake();
+        $this->actingAs(User::factory()->create());
+        $this->startUsbBatch();
+        $port = ['ifIndex' => 2, 'name' => 'Gi0/2', 'alias' => '', 'up' => true, 'speed' => 1000, 'poe' => null, 'macs' => [self::MAC]];
+        $parts = [['id' => 1, 'name' => 'test-switch', 'snapshot' => ['ports' => [2 => $port]]]];
+        $state = fn () => (new StandMap($parts, Cm::all(), null))->build()['tiles']['s1p2']['filter'];
+        $this->assertSame('foreign', $state());
+        $this->get($this->withoutStorage())->assertOk();
+        $this->assertSame('fail', $state());
+        $cm = Cm::sole();
+        $this->assertDatabaseCount('sensor_prints', 0);
+        Livewire::test(SensorPrinter::class)->set('mode', 'usb')->call('save')->assertHasNoErrors();
+        $printer = $this->mock(SensorLabelPrinter::class);
+        $printer->shouldReceive('preview')->once()->withArgs(fn ($data) => $data['icon'] === 'storage'
+            && $data['cause'] === 'eMMC/SD not detected')->andReturn('data:image/png;base64,AAAA');
+        Livewire::test(Cms::class)
+            ->assertSee('Print fault label for '.self::MAC)
+            ->call('previewLabel', $cm->id, SensorLabel::run($cm))->assertSee('Print fault label')
+            ->call('printLabel')->assertHasNoErrors();
+        $this->assertDatabaseCount('sensor_prints', 1);
+        $this->assertDatabaseHas('sensor_prints', ['cm_id' => $cm->id, 'kind' => 'fault']);
+    }
+
+    public function test_usb_missing_storage_cannot_grant_a_write_or_replace_an_identified_attempt(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $missing = $this->withoutStorage();
+        $valid = self::USB.'&cid='.str_repeat('7', 32);
+        $origin = url('/');
+        foreach (['&cid=invalid', '&csd=present', '&storagesize=1234', '&mac=invalid', '&mac=ff:ff:ff:ff:ff:ff',
+            '&serial=0000000000000000', '&usb_batch='.$batch.'&usb_after=1'] as $suffix)
+            $this->get($missing.$suffix)->assertSee('does not match')->assertDontSee('blkdiscard');
+        $this->assertDatabaseCount('cms', 0);
+        $this->assertDatabaseCount('usb_prep_boards', 0);
+        $this->get($missing)->assertSee('Missing eMMC/SD card.');
+        $this->get($missing)->assertSee('Missing eMMC/SD card.');
+        $this->get($valid.'&usb_batch='.$batch.'&usb_after=1')->assertDontSee('blkdiscard');
+        $this->get('http://other.example.test'.$valid)->assertSee('does not match')->assertDontSee('blkdiscard');
+        $this->assertSame('failed', Cm::sole()->phase);
+        $this->get($origin.$valid)->assertSee('Verifying written image');
+        $board = $this->prep()->boards($batch)->sole();
+        $this->assertSame('issued', $board->state);
+        $this->assertTrue($board->matchesAttempt());
+        $this->get($missing)->assertDontSee('blkdiscard')->assertSee('does not match');
+        $this->assertSame($board->run, $board->fresh()->run);
+        $this->assertSame($board->cid, Cm::sole()->cid);
+    }
+
+    public function test_usb_fallback_without_storage_needs_the_current_batch_and_returns_only_diagnostics(): void
+    {
+        $this->startUsbBatch();
+        $this->usbLink();
+        $url = self::LINK.$this->withoutStorage().'&usb_fallback=';
+        $this->get($url.'expired')->assertStatus(409);
+        $this->assertDatabaseCount('cms', 0);
+        $batch = $this->prep()->batch()['id'];
+        $response = $this->get($url.$batch)->assertOk()->assertSee('Missing eMMC/SD card.')
+            ->assertDontSee('usb_project_begin')->assertDontSee('blkdiscard');
+        $this->assertContains('# cmprovision-usb-batch '.$batch, array_slice(explode("\n", $response->getContent()), 0, 4));
+        $this->assertTrue(Cm::sole()->usb_fallback);
+        $this->assertSame('failed', Cm::sole()->phase);
+    }
+
+    public function test_empty_disk_fields_do_not_overwrite_a_known_module_or_change_its_boot_identity(): void
+    {
+        $this->startUsbBatch();
+        $cm = Cm::create(['serial' => self::SERIAL, 'mac' => self::MAC, 'phase' => 'done', 'cid' => str_repeat('6', 32)]);
+        $this->get($this->withoutStorage())->assertSee('does not match');
+        $this->assertSame('done', $cm->fresh()->phase);
+        $cm->update(['phase' => 'failed', 'cid' => null, 'phase_detail' => 'Prior failure']);
+        $this->get($this->withoutStorage().'&mac=02:00:00:00:00:07')->assertSee('does not match');
+        $this->get($this->withoutStorage().'&serial=0000000000000007')->assertSee('does not match');
+        $this->assertSame('Prior failure', $cm->fresh()->phase_detail);
+        $this->assertDatabaseCount('usb_prep_boards', 0);
     }
 
     public function test_a_batch_refuses_a_mismatched_known_cm4_unreadable_source_and_enrolled_boot(): void

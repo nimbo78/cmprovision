@@ -124,6 +124,8 @@ def panel(request, run=subprocess.run):
     allowed = {'status': {'operation'}, 'prepare': {'operation', 'action'},
                'usb-menu': {'operation'}, 'usb-apply': {'operation', 'action', 'token'},
                'usb-cancel': {'operation', 'token'},
+               'label-preview': {'operation', 'ref', 'kind'},
+               'label-print': {'operation', 'token'}, 'label-status': {'operation', 'token'},
                'confirm': {'operation', 'token', 'interrupt'}, 'cancel': {'operation', 'token'},
                'appearance': {'operation'}, 'set-appearance': {'operation', 'mode'},
                'screen-timeout': {'operation'}, 'set-screen-timeout': {'operation', 'seconds'}}
@@ -132,6 +134,10 @@ def panel(request, run=subprocess.run):
     if operation == 'prepare' and request['action'] not in ACTIONS: raise PowerError('Unknown power action.')
     if operation == 'usb-apply' and request['action'] not in ('prep', 'batch', 'stop'):
         raise PowerError('Unknown USB action.')
+    if operation == 'label-preview' and (
+            request['kind'] not in ('case', 'box', 'fault') or not isinstance(request['ref'], str)
+            or not re.fullmatch(r'[1-9][0-9]{0,17}:[0-9a-f]{64}', request['ref'])):
+        raise PowerError('Invalid label request.')
     if 'token' in request and (not isinstance(request['token'], str) or not re.fullmatch('[0-9a-f]{64}', request['token'])):
         raise PowerError('Invalid confirmation ticket.')
     if operation == 'confirm' and type(request['interrupt']) is not bool: raise PowerError('Invalid interruption confirmation.')

@@ -17,6 +17,8 @@ use Livewire\Component;
    from before batches existed that finished recently */
 class ProvisioningStatus extends Component
 {
+    use Concerns\PrintsSensorLabels, SortsColumns;
+
     const RECENT_HOURS = 2;      // modules outside any batch stay visible this long after they finish
     const ACTIVE_HOURS = Cm::ACTIVE_HOURS;     // a module still "in progress" after this long was unplugged
     const MAX_ROWS = 100;    // a stand of two 48-port switches
@@ -69,7 +71,6 @@ class ProvisioningStatus extends Component
         $this->dispatch('poe-outages-changed');   // a port left off shows in the banner at once
     }
 
-    use SortsColumns;
 
     /* The columns of the table that sort the rows by a click on their header; with none chosen the order is Cm::newestFirst() */
     protected function columns(): array

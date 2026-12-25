@@ -70,6 +70,8 @@ return [
     /* the largest file a fetch accepts, GB, and the free space (GiB) that must stay after it */
     'image_download_max_gb' => (int) env('CMPROVISION_IMAGE_DOWNLOAD_MAX_GB', 40),
     'image_reserve_gb' => (int) env('CMPROVISION_IMAGE_RESERVE_GB', 2),
+    // Optional read-only profile. Keep the keys out of web settings and cached configuration.
+    'image_catalog' => '/etc/cmprovision/image-catalog.json',
     /* tests only: allows plain http to loopback addresses (a local test server); nothing in production sets it */
     'image_test_loopback' => false,
 

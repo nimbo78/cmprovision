@@ -96,14 +96,16 @@ jobs:
       - run: python3 -m unittest discover -s tests/power -p 'test_*.py' -v
       - run: python3 -m unittest discover -s tests/time -p 'test_*.py' -v
       - run: python3 -m unittest discover -s tests/storage -p 'test_*.py' -v
-      - name: USB console ownership and passive baud detection
+      - name: USB console ownership, passive baud detection and sensor label printing
         run: |
           # The ownership test inspects /proc/<pid>/fd for picocom running as nobody.
           docker run --rm --cap-add=SYS_PTRACE -v "$GITHUB_WORKSPACE:/src:ro" -w /src debian:trixie-slim \
-            sh -ec 'apt-get -o Acquire::Retries=3 update && apt-get install -y --no-install-recommends picocom python3-paramiko python3-cryptography libsodium23 nodejs
+            sh -ec 'apt-get -o Acquire::Retries=3 update && apt-get install -y --no-install-recommends busybox picocom python3-paramiko python3-cryptography python3-pil python3-qrcode python3-usb zbar-tools libsodium23 nodejs
+              python3 -B -m unittest discover -s tests/tools -p test_b21s.py -v
+              python3 -B -m unittest discover -s tests/tools -p test_brother.py -v
               python3 -B -m unittest discover -s tests/tools -p "test_serial*.py" -v
               python3 -B -m unittest discover -s tests/tools -p "test_device*.py" -v
-              python3 -B -m unittest discover -s tests/tools -p test_usb_diagnostics.py -v'
+              python3 -B -m unittest discover -s tests/tools -p "test_usb*.py" -v'
       - run: sudo python3 tests/power/check_systemd.py
 
   prepare-auto-release:
@@ -170,11 +172,12 @@ jobs:
         run: |
           docker run --rm --user root --entrypoint sh -v "$GITHUB_WORKSPACE:/source:ro" cmprovision-backup-tests -ec '
             apt-get update
-            apt-get install -y --no-install-recommends openssh-server sudo python3-pyftpdlib python3-moto python3-openssl python3-flask-cors python3-jsonpath-ng
+            apt-get install -y --no-install-recommends openssh-server sudo python3-pyftpdlib python3-moto python3-openssl python3-flask-cors python3-jsonpath-ng python3-botocore python3-cryptography
             cp -a /source /tmp/backup-tests
             cd /tmp/backup-tests
             python3 -B -m unittest discover -s tests/tools -p test_station_access.py -v
             python3 -B -m unittest discover -s tests/tools -p test_first_admin.py -v
+            python3 -B -m unittest discover -s tests/tools -p test_image_catalog.py -v
             CMPROVISION_ACCESS_ACCEPTANCE=1 python3 -B tests/integration/station-access.py
             CMPROVISION_REMOTE_ACCEPTANCE=1 CMPROVISION_LARGE_BACKUP_TEST=1 python3 -B -m unittest discover -s tests/backups -v
           '

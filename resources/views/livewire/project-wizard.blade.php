@@ -39,13 +39,13 @@
                     <dl class="grid grid-cols-2 gap-2 text-sm mb-5">
                         <dt class="text-fg-muted">Project</dt><dd class="break-words">{{ $name }}</dd>
                         <dt class="text-fg-muted">Purpose</dt><dd>{{ $stationEnabled ? (($station['profile'] ?? 'station') === 'raspios' ? 'Sensor with configured SSH access' : 'Provisioner station') : 'Sensor' }}</dd>
-                        <dt class="text-fg-muted">Image</dt><dd class="break-words">{{ $images->firstWhere('id', $image_id)?->filename ?? 'None' }}</dd>
+                        <dt class="text-fg-muted">Image</dt><dd class="break-words">{{ $images->firstWhere('id', $image_id)?->projectLabel() ?? 'None' }}</dd>
                         <dt class="text-fg-muted">Target</dt><dd>{{ $device === 'cm5' ? 'CM5 · Ethernet' : 'CM4 / Pi 4' }}</dd>
                         <dt class="text-fg-muted">Storage</dt><dd class="font-mono">{{ $storage }}</dd>
                         <dt class="text-fg-muted">Verify / OS check / Split</dt><dd>{{ $verify ? 'On' : 'Off' }} / {{ $os_check ? 'On' : 'Off' }} / {{ $split_image ? 'On' : 'Off' }}</dd>
                         <dt class="text-fg-muted">Re-provision / mark boots</dt><dd>{{ $reprovision ? 'On' : 'Off' }} / {{ $mark_boots }}</dd>
                         <dt class="text-fg-muted">Scripts / packages</dt><dd>{{ count($selectedScripts ?: []) }} / {{ count($selectedPackages ?: []) }}</dd>
-                        <dt class="text-fg-muted">Label</dt><dd>{{ $label_moment }}</dd>
+                        <dt class="text-fg-muted">FTP or command label</dt><dd>{{ $label_moment === 'never' ? 'Off' : $label_moment }}</dd>
                         @if ($stationEnabled)<dt class="text-fg-muted">OS access</dt><dd>{{ $station['username'] ?? '' }} · {{ ($station['profile'] ?? 'station') === 'raspios' ? (($station['sudo_passwordless'] ?? false) ? 'Passwordless sudo' : 'Sudo asks for password') : (($station['wifi'] ?? false) ? 'Wi-Fi configured' : 'No Wi-Fi') }} · credentials retained privately</dd>@endif
                     </dl>
                     @include('livewire.project-fields.active')

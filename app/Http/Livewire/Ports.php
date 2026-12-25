@@ -27,6 +27,8 @@ use Livewire\Component;
 #[Title('Ports')]
 class Ports extends Component
 {
+    use Concerns\PrintsSensorLabels;
+
     /** key of the port whose details are open, e.g. "s1p10003"; only select() sets it */
     #[Locked]
     public $selected = null;

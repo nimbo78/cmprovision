@@ -15,6 +15,7 @@ The [WLAN Pi M4+ guide](hardware/wlanpi-m4-plus.md) covers both units' connector
 - [The order of the lists](#the-order-of-the-lists)
 - [A module that takes longer than the rest](#a-module-that-takes-longer-than-the-rest)
 - [Export for NetBox](#export-for-netbox)
+- [NetBox API sync](#netbox-api-sync)
 - [How a module is named](#how-a-module-is-named)
 - [The Settings page](#the-settings-page)
 - [First-boot OS check](#first-boot-os-check)
@@ -99,7 +100,8 @@ a module that is running, failed, or that only had its bootloader set over USB i
 
 1. **Devices**: `name, role, manufacturer, device_type, status, site, serial, comments`. The name is the host name of the module's system when
    it is a plain name (letters, digits, `.`, `_`, `-`) that no other module in the file has; otherwise `cm-` and the MAC address without the
-   colons. The serial number is the one of the module; the comments say it was provisioned by cmprovision, the project and the time (UTC).
+   colons. The `serial` field uses the Ethernet MAC in lowercase without separators. For example, `06:1b:3c:74:9f:2a` becomes
+   `061b3c749f2a`. Preserve leading zeros when importing. The comments identify the project and provisioning time (UTC).
 2. **Interfaces**: `device, name, type`: one `eth0` of type `1000base-t` for each device.
 3. **MAC addresses** (NetBox 4.2 and newer): `mac_address, device, interface, is_primary`: the MAC of the module's Ethernet port, made the
    primary address of the interface. Before NetBox 4.2 the interface has a `mac_address` column instead; the setting below puts the MAC
@@ -107,8 +109,31 @@ a module that is running, failed, or that only had its bootloader set over USB i
 
 The site, role, manufacturer, device type and the rest are set once in **Settings → NetBox** (the defaults are `Default`,
 `Sensor`, `Raspberry Pi`, `Compute Module 4`, status `active`, interface `eth0`, `1000base-t`). They have to exist in NetBox before the import:
-it refuses a device whose site, role or type it does not know. The files are made from what the modules reported; nothing is sent to NetBox,
-and no NetBox address or token is kept here.
+it refuses a device whose site, role or type it does not know. Generating CSV files is local and works without API access.
+
+## NetBox API sync
+
+Before enabling writes, check older devices imported with a board serial. Reconcile those records with the compact Ethernet MAC to avoid creating duplicates. For a hostname shared by finished modules on this station, a new record uses `cm-<compact MAC>` and an existing record keeps its name.
+
+Sync is off by default. Each station needs its own HTTPS connection to NetBox, including internal DNS, a trusted TLS certificate and a VPN if required. The browser's network access does not carry over to the station.
+
+1. In **Settings → NetBox**, save the domain and the exact names of the site, role, manufacturer and device model for new devices. In **Sync after Done**, choose a target status for each participating project. Keep the others **Off**. The CSV status and label QR option are independent.
+2. Give the service account [permission](https://netboxlabs.com/docs/netbox/administration/permissions/) to view all sensors that could match, plus the referenced sites, roles, manufacturers and device types. A hidden device looks like a missing device. Start with a read-only [API token](https://netboxlabs.com/docs/netbox/models/users/token/).
+3. In the station's protected `/var/lib/cmprovision/.env`, set `NETBOX_SYNC_MODE=preview`, `NETBOX_API_HOST=inventory.example.org` and `NETBOX_API_TOKEN` to the token alone. Replace the example host with the exact saved domain, in lowercase without scheme, path or port. The worker refuses a mismatch and never follows redirects. Keep the token out of Git and protect station backups.
+4. After changing the environment, run the following from the station when idle. Substitute the Ethernet MAC of one **Done** module in the selected project. The preview command only reads, even with live sync enabled.
+
+   ```sh
+   cd /var/lib/cmprovision
+   sudo -u www-data php artisan config:clear
+   sudo -u www-data php artisan queue:restart
+   sudo -u www-data php artisan netbox:preview 061b3c749f2a
+   ```
+
+5. Review the proposed operation. To allow writes, grant device add and change permissions limited to the intended sensors, use a write-enabled token, set `NETBOX_SYNC_MODE=write` and repeat step 4. Deletion rights are unnecessary. Set `NETBOX_SYNC_MODE=off` to disable the integration.
+
+Only new completed projects trigger the worker. Bootloader-only USB Prep, failed runs and missing MACs do not qualify. The worker searches [NetBox devices](https://netboxlabs.com/docs/netbox/integrations/rest-api/) by the 12 lowercase digits of the Ethernet MAC in `serial`. A confirmed empty list allows creation. One exact match allows a partial update of the project status and the host name from a successful OS check. A missing host name preserves an existing name and gives a new device the name `cm-<serial>`. The worker leaves interfaces, tags, comments, locations and other existing fields alone. Duplicate matches or incomplete responses stop the operation.
+
+Check the module log for **NetBox**. A sync failure leaves the flash result at **Done**. Transient lookup errors retry after 1, 5, 30 and 120 minutes. If a write is unconfirmed, check the device with the preview command before taking further action. A new run or a changed rule invalidates the pending operation. Avoid simultaneous CSV import and API creation for the same serial.
 
 ## How a module is named
 
@@ -117,7 +142,8 @@ any carrier board) and, once the system written to it has started, by its **host
 and the messages to chats show the host name when there is one and the MAC address when there is not; the MAC is shown
 beside the host name. The **serial number** of the board is the small print: the Serial column of the CMs list, a row on
 the module card, `S/N` on the HDMI device card, `serial` in the JSON of a webhook. The label placeholders `$mac`,
-`$serial` and `$hostname` all stay.
+`$serial` and `$hostname` all stay. Use `$netbox_serial` for the printed inventory number and QR payload. It matches the
+`serial` field in the NetBox devices CSV. Existing label templates keep the hardware serial in `$serial`.
 
 The MAC address is also what a module is **kept under**: it is unique in the table of modules, the address of the module
 card is `/cms/<MAC>` (`/cms/e4:5f:01:62:9f:d3`; the older `/cms/<serial>` links still open the same card), and the log
@@ -125,6 +151,67 @@ lines of a module and the PoE outage of its port name its MAC. A board that show
 adapter) but a serial the server knows keeps its row and its log, and a line in the log says so; a module that never
 told its MAC gets a locally administered one (`02:…`) made of its serial. The serial is still what the module sends in
 its requests after the first, so nothing on the module side or in the utility OS changes.
+
+<a id="sensor-labels-on-the-b21s"></a>
+## Sensor labels
+
+Open **Labels → Layouts**. Choose **Case**, **Box** or **Fault** to preview B1 with sample data, even when printing is off. Changing the preview or selecting a saved connection does not send anything. **Save printer** activates the selected printer and stock for all B1 projects on the station.
+
+| Printer | Connection | Media and connection check |
+|---|---|---|
+| NIIMBOT B21S | USB or Bluetooth LE | 40 × 20 mm die-cut roll with gaps, 203 dpi. Checks model and firmware. Close the phone app. Bluetooth needs BlueZ and the optional Debian package `python3-bleak`. |
+| Brother PT-P700 | USB | Switch off Editor Lite before connecting. The check verifies the model and cassette width. |
+| Brother PT-E550W | USB | The check identifies the USB device. Check the cassette width manually. |
+| Brother PT-E550W | Wi-Fi | **Detect tape** reads the width from the printer’s HTTP status page. **Check connection** also tests TCP 9100. RAW printing is unencrypted. The station can observe print activity even when the printer sends no acknowledgement. |
+
+1. Connect one USB printer of the selected model with a data cable. Replug it after installing the USB rules. For Brother, choose **18 mm** or **24 mm** to match the laminated TZe cassette. The 40 mm cut length includes the end margins. At 180 dpi the usable height is 112 dots on 18 mm and 128 dots on 24 mm. The preview includes the blank edges. The printer may advance extra tape at the start of a job.
+2. For wireless printing, choose the connection on the station that will print.
+   - **B21S over Bluetooth LE**. Turn on the station radio and the printer, then close the NIIMBOT app on your phone. Click **Find B21S** and select a result or enter its Bluetooth address. The station scans for five seconds, so place the printer near the station. Discovery uses the advertised name. Check the actual model before sending labels.
+   - **PT-E550W over Wi-Fi**. On the printer, open [Menu → WLAN → Network Setting → Infrastructure Mode → Setup Wizard](https://download.brother.com/welcome/docp100010/pte550w_eng_net_01.pdf#page=21) and join your trusted network. Reserve the printer's private IPv4 address in DHCP. Enter that address in Labels and choose the cassette width. The station does not need your Wi-Fi password.
+
+   For Wi-Fi, **Detect tape** updates the preview and draft width only. The station reads the public status page at `/general/status.html` on port 80. It sends no credentials and follows no redirects. A reported mismatch, empty cassette or unsupported width stops the job before transmission. If the status page is unavailable, the saved width applies. Verify it manually in that case and for PT-E550W over USB.
+
+   Select **Save printer**, then **Check connection**. This check uses no tape. Review the result in **Print jobs**. Use **Print test case label** to verify the cut and QR on real tape.
+3. In **Labels → Projects**, choose **Manual only**, **Case** or **Case + box** and click **Save rule** on the project row. Automatic B1 printing runs once after **Done**, including the OS check if enabled, case first. EEPROM preparation alone never triggers it. A linked FTP or command template takes precedence. Saving a replacement unlinks the old rule and keeps its template under **Older integrations**. To reassign it, edit the project in the main Projects section.
+4. For a reprint, click the printer icon in **CMs**, **Dashboard** or the selected port's details in **Ports**. Check the preview and print just the case or just the box. **Failed** offers a fault label only, with an icon, a short diagnosis and a code when available. It never prints automatically. Unknown failures refer to the module log.
+
+Case and box labels use the hostname reported by the sensor. When USB boot skips the OS check and the recorded image is a standard `wlanpi-os` image, the label can show the expected default before first boot. For example, an Ethernet MAC ending in `9f:2a` gives `wlanpi-f2a`. A custom image or script can set a different name. The estimate stays off the inventory record. Other missing names fall back to **WLAN Pi**.
+
+The four large characters help match a pair. Always use the entire 12-character lowercase Ethernet MAC in the QR and printed line to identify the sensor. The box adds known model, memory and storage information. The QR contains no command output or credentials.
+
+### Team tag
+
+In **Labels → Layouts**, enter a **Team tag** such as `lab-sensors`. Use up to 16 Latin letters, digits, dots, hyphens or underscores, starting with a letter or digit. Check the sample and click **Save layout**. Clear the field and save again to remove the tag.
+
+The tag prints below the QR on every B1 case, box and fault label on this station, including automatic jobs and touch panel prints. It leaves the serial and QR content unchanged. Changing the tag invalidates previous previews and skips jobs still queued for the old layout.
+
+### Print several labels together
+
+Select up to six modules using the checkboxes in **CMs**. Each selection adds a case label for **Done** or a fault label for **Failed**. To select a box instead, open that module's preview and choose **Box → Update in batch**. Each module has one place in the batch. You can also use **Start batch** in **Labels → Layouts** and **Add to batch** from any module preview.
+
+The selection belongs to your account on this station. Changing filters or pages preserves it. Check the list, including any modules outside the current filter. **×** removes a label. **Discard batch** clears the list without printing. **Finish batch** queues the labels in selection order and exits batch mode. Automatic project rules keep working independently.
+
+On Brother tape printers, **Economy mode** uses one multi-page job. The initial lead strip is shared, the printer cuts between labels and feeds out the last one. On B21S each label has its own job. Changing a module, printer, tape width, team tag or QR setting can invalidate a batch. Review the selection before retrying. In **Labels → Print jobs**, an observed length for a batch is the total across all its labels. Check the physical output before reprinting any missing label.
+
+### Optional NetBox links in QR codes
+
+The default QR contains the Ethernet MAC in lowercase without separators. This is also the serial in the device CSV. To open a filtered device list when scanning the label, save the NetBox domain in **Settings → NetBox**. Use a DNS name up to 63 characters, such as `netbox.example.org`. The form also accepts a root HTTPS URL. Paths, ports and credentials are excluded.
+
+In **Labels → Layouts**, check **Link QR codes to NetBox**, review the sample and click **Save layout**. All B1 case, box and fault labels on this station now encode a link like `https://netbox.example.org/dcim/devices/?serial=061b3c749f2a`. The printed serial remains readable. The station makes no request to NetBox. The scanning device needs network access and its own NetBox login.
+
+Uncheck the option and save to restore the plain MAC. Changing or clearing the domain turns links off until you opt in again. Jobs queued for a different QR destination are skipped.
+
+### Printer profiles and history
+
+**Saved printers** stores connection and stock on this station. Select a saved entry and save to switch. Choose **Off** and confirm to pause B1 printing without losing rules. Forget inactive entries with the trash icon.
+
+**Print jobs** shows checks and print results separately from provisioning. Select a MAC to review the matching run in CMs before reprinting. On a PT-E550W, look for one of these results.
+
+- **Printer acknowledged** means the station received a completion message for each label.
+- **Print cycle observed** means the same printer went from ready to printing and back to ready, and its total print length increased. The station reads the counter at `/general/information.html` and shows the change in centimetres. Other clients share the counter. Check both labels if you printed a pair.
+- **Sent over Wi-Fi** means the station sent the data but could not verify a print cycle. Check the tape before retrying. The station never resends an unconfirmed job automatically.
+
+The station skips jobs older than 15 minutes and jobs whose run, printer, address or tape changed. It uses the database queue and the `cmprovision-queue-images` worker.
 
 ## The Settings page
 
@@ -280,10 +367,11 @@ text from the cable like any other neighbour's text: a provisioner without the k
 
 ## Images from the internet
 
-**Add from the internet** on the Images page makes the provisioner fetch an image itself instead of you uploading it from your computer. There are three sources:
+Open **Images → Add from the internet** to have the provisioner fetch an image directly.
 
 - **GitHub release.** Type `owner/name` (for example `WLAN-Pi/pi-gen`); the releases and their images are listed, pre-releases on request. The repositories you used stay in a list of their own.
 - **Raspberry Pi OS.** The images of the official Raspberry Pi list (64 and 32 bit, Lite and Full, legacy).
+- **[S3 catalog](image-catalog.md).** Appears when the station has a reader profile. Pick a signed version and click **Download**. Once verified, assign it manually in **Projects**.
 - **Any link.** An https address of a `.gz`, `.xz`, `.bz2` or `.zip` file, and optionally its checksum (64 hex digits, or the address of a `.sha256` / `SHA256SUMS` file).
 
 How the fetch goes:
@@ -293,7 +381,7 @@ How the fetch goes:
 - The image cannot be chosen in a project, and a module does not write it, until it is fetched **and checked**. Uploaded images are ready as soon as they are stored, as before.
 - What is checked: the downloaded file against the checksum the source published (the GitHub digest, a `.sha256` file next to the file, the checksum list of the release, or the checksum you gave), and for Raspberry Pi OS also the unpacked image against the checksum of the list. A file that is not the published one, or that does not unpack, is deleted and the image says so; Retry then fetches it again. An image without any published checksum is taken only when you tick **Add without a checksum**; the page then says "no published checksum".
 - A `.zip` is repacked into an `.img.gz` on the server (a module can only stream gz, xz and bz2): the image is read from the archive straight into gzip, so no unpacked copy lies on the disk; the archive is deleted when the new file is whole and checked. The archive must hold exactly one `.img` file. On a CM4 this takes minutes for a 6 GB image; the Images page shows the share done.
-- Only https addresses of public servers are accepted. Addresses that point into a private or local network (including the stand's 172.20.0.0/16), numeric hosts and addresses with a user name or password are refused, on every redirect too.
+- Web links must point to public HTTPS addresses. The station checks every redirect. The S3 catalog can use a private HTTPS endpoint set by the system administrator and refuses all redirects.
 - GitHub allows 60 requests an hour without a token: the lists are kept for five minutes, and when the limit is reached the window says when to come back.
 - Fetching needs a 64-bit PHP; on a 32-bit system the function is off.
 

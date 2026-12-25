@@ -1,0 +1,69 @@
+#!/bin/sh
+# Runs on a separate Linux VT, never in the data path. Keep tty1 for the log
+# and tty2 for diagnostics. A keyboard switch to either must be respected.
+set -eu
+export LC_ALL=C
+[ "$(cat /sys/class/tty/tty0/active)" = tty1 ] || exit 0
+[ -r /dev/vcs1 ] || exit 0
+set -- $(stty size </dev/tty1)
+stride=$2
+[ "$stride" -gt 0 ] || exit 0
+set -- $(stty size)
+[ "$1" -ge 23 ] && [ "$2" -ge 72 ] || exit 0
+restore() {
+    printf '\033]R\033[0m\033[?25h'
+    if [ "$(cat /sys/class/tty/tty0/active)" = tty3 ]; then chvt 1 || :; fi
+    setlogcons 0 || :
+}
+# Keep kernel messages with the original boot output. Nothing writing to tty1
+# depends on this reader, even if the viewer exits in the middle of a flash.
+setlogcons 1
+trap restore EXIT
+# Set the Linux palette on tty3 only. Log and debug terminals keep their colors.
+printf '\033]P010141D\033]P1FF646B\033]P254D65E\033]P3FFAC51\033]P45894FF\033]P52B3445\033]P62ACCC3'
+printf '\033]P8141822\033]P9FF9393\033]PA8BE98A\033]PBFFBA71\033]PC8EB6FF\033]PE96ABBF\033]PFF2F5FB'
+printf '\033[0m\033[?25l\033[2J'
+last=
+previous=
+peak=0
+plan=
+while :; do
+    if read -r phase value total link < /run/cmprovision-screen; then
+        if [ -r /run/cmprovision-screen-plan ]; then
+            read -r plan < /run/cmprovision-screen-plan || plan=
+        fi
+        read -r uptime rest </proc/uptime
+        now=${uptime%.*}
+        if [ "$previous" != "$phase" ]; then
+            previous=$phase
+            started=$now
+            peak=0
+        fi
+        elapsed=0
+        case "$phase" in
+            write|verify)
+                # Older scripts may send a zero between two valid samples.
+                if [ "$value" -gt "$peak" ] 2>/dev/null; then peak=$value; fi
+                value=$peak ;;
+            preinstall|postinstall) elapsed=$((now-started)) ;;
+        esac
+        # vcs1 contains one byte per cell and no line breaks. Never interpret
+        # console bytes as escape sequences, printf formats or awk arguments.
+        log=$(tr -c ' -~' ' ' </dev/vcs1) || exit 0
+        [ -n "$log" ] || exit 0
+        frame="$phase $value $total $link $plan $elapsed:$log"
+        if [ "$frame" != "$last" ]; then
+            printf '%s' "$log" | fold -w "$stride" |
+                awk -v rows="$1" -v cols="$2" -v phase="$phase" -v value="$value" \
+                    -v total="$total" -v link="$link" -v stride="$stride" \
+                    -v plan="$plan" -v elapsed="$elapsed" \
+                    -f /usr/lib/cmprovision/screen.awk
+            if [ -z "$last" ]; then
+                [ "$(cat /sys/class/tty/tty0/active)" = tty1 ] || exit 0
+                chvt 3
+            fi
+            last=$frame
+        fi
+    fi
+    sleep 1
+done

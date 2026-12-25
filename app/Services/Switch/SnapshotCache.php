@@ -107,7 +107,16 @@ class SnapshotCache
     protected function stored(): array
     {
         $state = Cache::get('switch-snapshot:'.$this->id);
-        return is_array($state) ? $state : ['snapshot' => null, 'error' => null, 'checked_at' => null];
+        // File cache survives a reboot with an unset clock. A clock step during the poll can
+        // also put the start outside the retention window before the cache TTL even starts.
+        if (is_array($state) && isset($state['checked_at']))
+        {
+            $age = Carbon::now()->getTimestamp() - $state['checked_at'];
+            // Tolerate small corrections so they cannot trigger a second poll inside the floor.
+            if ($age >= -self::FRESH_SECONDS && $age < self::KEEP_SECONDS)
+                return $state;
+        }
+        return ['snapshot' => null, 'error' => null, 'checked_at' => null];
     }
 
     /* A newer-reading request can shorten the slow-switch delay down to the common floor. */

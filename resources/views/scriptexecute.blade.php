@@ -81,6 +81,11 @@ usb_batch_confirm_step() {
 # timeouts and no retries, so a slow or missing answer never holds up provisioning.
 STORAGE_STAT=/sys/block/$(basename $STORAGE)/stat
 progress_mark() {
+    # A durable checkpoint has no sector sample. Still report it to the station,
+    # but leave the last measured position on the module's screen.
+    if [ -n "$3" ] || [ -z "$4" ]; then
+        screen_progress "$1" "${3:-0}" {{ (int) ($cm->progress_total ?? 0) }}
+    fi
     {{ $requestCommand }} --silent --output /dev/null --connect-timeout 2 --max-time 4 -G "{{ $endpoint }}" \
         --header "X-Cmprovision-Run: $REPORT_TOKEN" \
         --data-urlencode "serial={{ $cm->serial }}" --data-urlencode "progress=$1" \
@@ -90,7 +95,7 @@ progress_mark() {
 # a write that goes on after a restart keeps its step (detail) and counts on from where it was; the marks also carry how
 # far the write is durable (write_pieces in scriptexecute/write.blade.php)
 progress_start() {
-    progress_mark "$1" "$3"
+    progress_mark "$1" "$3" "$4"
     [ -r "$STORAGE_STAT" ] || return 0
     PROGRESS_BASE=$(awk -v f="$2" '{print $f}' "$STORAGE_STAT")
     ( while sleep 5; do
@@ -112,6 +117,13 @@ progress_stop() {
 
 @if (!empty($usbBatchId))
 @include('scriptexecute.usb-batch-wait', ['usbBatchInclude' => true, 'serial' => $cm->serial])
+@endif
+@if (!empty($cm->progress_plan))
+# The same frozen weights as the dashboard, separate from the four-field
+# screen state so that older Utility OS builds keep their original protocol.
+if [ "${CMP_HDMI:-0}" = 1 ]; then
+    printf '%s\n' '{{ implode(' ', array_map(fn ($stage) => (int) ($cm->progress_plan[$stage] ?? 0), ['preinstall', 'write', 'verify', 'postinstall', 'firstboot'])) }}' 2>/dev/null > /run/cmprovision-screen-plan || :
+fi
 @endif
 @include('scriptexecute.leds', ['serial' => $cm->serial])
 @if (!empty($usbBatchId))
@@ -332,6 +344,7 @@ report "{{ $endpoint }}?serial={{ $cm->serial }}&alldone=1&temp=${TEMP:5}&verify
 echo ""
 echo "====="
 echo "Image written: rebooting into the new system to check it"
+screen_progress reboot
 sync
 reboot -f
 # still here a minute later: show it

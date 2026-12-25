@@ -140,6 +140,123 @@ class UtilityOsInitTest extends TestCase
         return end($this->curlCalls()[$call]);
     }
 
+    private function linkDown(string $mode = "\3", int $linkAt = 68, string $state = 'configured'): void
+    {
+        $this->world([
+            'proc/device-tree/chosen/bootloader/boot-mode' => "\0\0\0".$mode,
+            'sys/class/net/eth0/carrier' => '0',
+            'sys/class/net/usb0/carrier' => $state === 'configured' ? '1' : '0',
+            'sys/kernel/config/usb_gadget/cmprovision/UDC' => "test.usb\n",
+            'sys/class/udc/test.usb/state' => $state."\n",
+            'sys/class/udc/test.usb/soft_connect' => 'untouched',
+            'responses/1.body' => 'USB1 bootloader',
+            'responses/2.code' => '200',
+            'responses/2.body' => "#!/bin/sh\n# cmprovision-usb-bootloader\necho RAN > ".escapeshellarg($this->dir.'/ran')."\n",
+        ]);
+        // A late carrier also bounds the test on older clients that wait indefinitely.
+        $this->stub('sleep', 'echo "sleep $*" >> "$T/calls"
+            echo tick >> "$T/ticks"
+            [ "$(wc -l < "$T/ticks")" -lt '.$linkAt.' ] || echo 1 > "$T/sys/class/net/eth0/carrier"');
+    }
+
+    public function test_only_a_usb_boot_with_no_carrier_uses_the_usb_peer_and_the_original_mac(): void
+    {
+        $this->linkDown();
+        $this->assertStringContainsString('no Ethernet link after 60s, checking USB fallback', $this->boot());
+        $this->assertSame(60, count(file($this->dir.'/ticks')));
+        $this->assertSame('http://169.254.77.1:8080/usb-ready', $this->startUrl());
+        $this->assertStringStartsWith('http://169.254.77.1:8080/scriptexecute?', $this->startUrl(1));
+        $this->assertStringContainsString('usb_fallback=bootloader', $this->startUrl(1));
+        $this->assertStringContainsString('mac='.trim(file_get_contents($this->dir.'/sys/class/net/eth0/address')), $this->startUrl(1));
+        $this->assertStringNotContainsString('udhcpc', file_get_contents($this->dir.'/calls'));
+        $this->assertFileExists($this->dir.'/ran');
+        $this->assertSame('untouched', file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+    }
+
+    public function test_usb_reconnects_once_when_the_host_missed_the_bootloader_handoff(): void
+    {
+        $this->linkDown(state: 'not attached');
+        $this->stub('sleep', 'case "$(cat "$T/sys/class/udc/test.usb/soft_connect")" in
+            disconnect) wc -l < "$T/ticks" >> "$T/disconnected" ;;
+            connect) echo 1 > "$T/sys/class/net/usb0/carrier" ;;
+        esac
+        echo tick >> "$T/ticks"
+        [ "$(wc -l < "$T/ticks")" -lt 70 ] || echo 1 > "$T/sys/class/net/eth0/carrier"');
+        $this->assertStringContainsString('USB fallback active', $this->boot());
+        $this->assertSame("60\n", file_get_contents($this->dir.'/disconnected'));
+        $this->assertSame("connect\n", file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+        $this->assertCount(2, $this->curlCalls());
+        $this->assertFileExists($this->dir.'/ran');
+    }
+
+    public function test_usb_never_cycles_a_configured_gadget_while_waiting_for_a_carrier(): void
+    {
+        $this->linkDown();
+        file_put_contents($this->dir.'/sys/class/net/usb0/carrier', '0');
+        $this->boot();
+        $this->assertSame('untouched', file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+        $this->assertStringContainsString('udhcpc -i eth0', file_get_contents($this->dir.'/calls'));
+    }
+
+    public function test_usb_batch_is_bound_to_the_approved_batch_and_never_switches_after_start(): void
+    {
+        $this->linkDown("\3", 61);
+        $id = '00000000-0000-4000-8000-000000000001';
+        file_put_contents($this->dir.'/responses/1.body', 'USB1 '.$id);
+        file_put_contents($this->dir.'/responses/2.body', "#!/bin/sh\n# cmprovision-usb-batch $id\nsleep 1\necho OK > ".escapeshellarg($this->dir.'/ran'));
+        $this->boot();
+        $this->assertSame("OK\n", file_get_contents($this->dir.'/ran'));
+        $this->assertSame('1', trim(file_get_contents($this->dir.'/sys/class/net/eth0/carrier')));
+        $this->assertCount(2, $this->curlCalls());
+        $this->assertStringEndsWith('&usb_fallback='.$id, $this->startUrl(1));
+        $this->assertStringNotContainsString('udhcpc', file_get_contents($this->dir.'/calls'));
+    }
+
+    public function test_a_mismatched_script_is_never_run_even_if_the_usb_peer_returned_success(): void
+    {
+        $this->linkDown();
+        file_put_contents($this->dir.'/responses/1.body', 'USB1 00000000-0000-4000-8000-000000000001');
+        $this->assertStringContainsString('USB fallback refused', $this->boot());
+        $this->assertFileDoesNotExist($this->dir.'/ran');
+    }
+
+    public function test_a_missing_usb_service_keeps_waiting_for_ethernet(): void
+    {
+        $this->linkDown("\3", 63);
+        file_put_contents($this->dir.'/responses/1.code', '000');
+        $this->boot();
+        $this->assertStringContainsString('udhcpc -i eth0', file_get_contents($this->dir.'/calls'));
+        $this->assertStringNotContainsString('usb_fallback', $this->startUrl(1));
+        $this->assertFileExists($this->dir.'/ran');
+    }
+
+    public function test_an_enrolled_usb_boot_never_probes_the_plaintext_cable(): void
+    {
+        $this->linkDown(state: 'not attached');
+        $pin = 'sha256//'.base64_encode(str_repeat('x', 32));
+        file_put_contents($this->dir.'/proc/cmdline', $this->cmdline().' cmprovision.transport=spki-v1 cmprovision.origin=https://stand.test cmprovision.spki='.$pin);
+        @mkdir($this->dir.'/etc');
+        file_put_contents($this->dir.'/etc/cmprovision-uos', self::VERSION);
+        $this->boot();
+        $this->assertCount(1, $this->curlCalls());
+        $this->assertStringStartsWith('https://stand.test/scriptexecute/secure?', $this->startUrl());
+        $this->assertSame('untouched', file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+    }
+
+    public function test_ethernet_wins_at_the_deadline_and_network_boot_never_probes_usb(): void
+    {
+        $this->linkDown("\3", 60, 'not attached');
+        $this->boot();
+        $this->assertCount(1, $this->curlCalls());
+        $this->assertStringContainsString('udhcpc -i eth0', file_get_contents($this->dir.'/calls'));
+        unlink($this->dir.'/ticks');
+        $this->linkDown("\2", state: 'not attached');
+        $this->boot();
+        $this->assertCount(2, $this->curlCalls());
+        $this->assertStringNotContainsString('usb_fallback', $this->startUrl(1));
+        $this->assertSame('untouched', file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+    }
+
     public function test_the_start_has_the_legacy_parameters_in_the_legacy_formats()
     {
         $this->boot();

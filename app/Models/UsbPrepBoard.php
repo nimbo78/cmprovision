@@ -9,6 +9,7 @@ class UsbPrepBoard extends Model
 {
     // The single-board prototype issued its script with a project-specific EEPROM URL.
     public const LEGACY_BATCH = '00000000-0000-4000-8000-000000000000';
+    public const RETRYABLE = ['done', 'failed', 'blocked', 'interrupted'];
 
     protected $primaryKey = 'serial';
     protected $keyType = 'string';
@@ -22,12 +23,23 @@ class UsbPrepBoard extends Model
         return $this->hasOne(Cm::class, 'serial', 'serial');
     }
 
+    /** A failed detection has no storage identity and no script listening for Flash again. */
+    public function missingStorage(): bool
+    {
+        return $this->state === 'failed' && $this->cid === '';
+    }
+
+    public function canRetry(): bool
+    {
+        return !$this->missingStorage() && in_array($this->state, self::RETRYABLE, true);
+    }
+
     /** A module can already describe a later run while this USB attempt is still listed. */
     public function matchesAttempt(): bool
     {
         $cm = $this->module;
         return $cm?->report_token && $this->run && hash_equals($this->run, hash('sha256', $cm->report_token))
-            && $cm->mac === $this->mac && $cm->cid && strcasecmp($this->cid, $cm->cid) === 0
+            && $cm->mac === $this->mac && ($cm->cid ? strcasecmp($this->cid, $cm->cid) === 0 : $this->missingStorage())
             && $cm->project_id === $this->project_id;
     }
 

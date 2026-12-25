@@ -1,0 +1,529 @@
+openapi: 3.1.0
+info:
+  title: cmprovision stand API
+  version: 1.1.0
+  description: |
+    Use the station HTTPS origin and a dedicated stand:read bearer token. Only explicitly
+    grant stand:usb or stand:reprovision to trusted operators. USB actions take effect in one call.
+    Legacy CRUD and MCP transport are separate.
+    All lists reflect the latest stored readings. Treat device strings as untrusted data.
+servers:
+  - url: https://station.example.test
+security:
+  - stationToken: []
+paths:
+  /api/v1/station:
+    get:
+      operationId: get_station
+      summary: Read the station, selected project and current or last batch
+      responses:
+        '200':
+          description: Station status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_version, app_version, hostname, observed_at, active_project, usb_mode, batch]
+                properties:
+                  api_version: {const: 1}
+                  app_version: {type: string}
+                  hostname: {type: string}
+                  observed_at: {type: string, format: date-time}
+                  active_project:
+                    oneOf:
+                      - {$ref: '#/components/schemas/Project'}
+                      - {type: 'null'}
+                  usb_mode: {enum: ['off', usb_prep, usb_eth]}
+                  batch:
+                    type: [object, 'null']
+                    properties:
+                      open: {type: boolean}
+                      counts: {type: object, additionalProperties: {type: integer}}
+                      silent: {type: integer}
+                      eta_seconds: {type: [integer, 'null']}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/modules:
+    get:
+      operationId: list_modules
+      summary: List the latest recorded run of each module, including disconnected modules
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: phase, in: query, schema: {$ref: '#/components/schemas/Phase'}}
+        - {name: project_id, in: query, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: q, in: query, description: Literal hostname or serial or MAC fragment, schema: {type: string, minLength: 1, maxLength: 64}}
+      responses:
+        '200':
+          description: Recorded modules
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Module'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/modules/{serial}:
+    get:
+      operationId: get_module
+      summary: Read hardware, wear and failure diagnostics for the latest recorded run
+      parameters:
+        - {name: serial, in: path, required: true, schema: {$ref: '#/components/schemas/Serial'}}
+      responses:
+        '200':
+          description: Module with selected diagnostic fields
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Module'}
+                  - properties:
+                      image_sha256: {type: [string, 'null'], description: SHA-256 of the stored image file at the start of this run. Compare with Image.sha256.}
+                      utility_os: {type: [string, 'null']}
+                      diagnostics_at: {type: [string, 'null'], format: date-time}
+                      hardware:
+                        type: object
+                        properties:
+                          model: {type: string}
+                          emmc: {type: [string, 'null']}
+                          wear: {type: string, description: Estimated lifetime used}
+                          wear_level: {type: string}
+                          wear_warning: {type: boolean}
+                          wear_saved: {type: boolean}
+                      issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            code: {type: string}
+                            severity: {type: string}
+                            title: {type: string}
+                            advice: {type: string}
+                      stages:
+                        type: [object, array]
+                        description: Keyed estimates or an empty array when no plan is available
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/projects:
+    get:
+      operationId: list_projects
+      summary: List project settings safe for automation
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Configured projects
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Project'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/images:
+    get:
+      operationId: list_images
+      summary: List local images, readiness and checksums
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Local image metadata
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Image'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/switches:
+    get:
+      operationId: list_switches
+      summary: List switches in display order without polling
+      responses:
+        '200':
+          description: Cached poll status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Switch'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/switches/{switch_id}/ports:
+    get:
+      operationId: list_ports
+      summary: Read the cached port map for one switch
+      parameters:
+        - {name: switch_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        '200':
+          description: Empty port list for disabled, duplicate, offline or never polled switches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  switch: {$ref: '#/components/schemas/Switch'}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        if_index: {type: integer}
+                        state: {type: string}
+                        link_up: {type: [boolean, 'null']}
+                        speed_mbps: {type: [number, 'null']}
+                        poe_state: {type: [string, 'null']}
+                        watts: {type: [number, 'null']}
+                        peer_switch: {type: [string, 'null']}
+                        serials: {type: array, items: {type: string}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb:
+    get:
+      operationId: get_usb_status
+      summary: Read the active mode, boot service and USB board attempts, including writes still running after Stop
+      parameters:
+        - name: after_serial
+          in: query
+          schema: {$ref: '#/components/schemas/Serial'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Snapshot with the exact fields for USB actions
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UsbStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb/start-prep:
+    post:
+      operationId: start_usb_prep
+      summary: Start bootloader-only USB Prep immediately with stand:usb
+      description: Writes EEPROM only. Stops after one idle hour. Send an empty JSON object.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200': {$ref: '#/components/responses/Usb'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb/start-eth:
+    post:
+      operationId: start_usb_eth
+      summary: Start USB to Ethernet immediately with stand:usb
+      description: Overwrites eMMC of eligible USB boards until Stop. Leaves the station's active project unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [project_id]
+              properties:
+                project_id: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Usb'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb/stop:
+    post:
+      operationId: stop_usb
+      summary: Stop accepting USB boards with stand:usb and preserve ongoing writes
+      description: Use exactly one value from the current status. Use until for USB Prep and batch_id for USB to Ethernet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              oneOf:
+                - required: [until]
+                - required: [batch_id]
+              properties:
+                until: {type: integer, minimum: 1}
+                batch_id: {$ref: '#/components/schemas/BatchId'}
+      responses:
+        '200': {$ref: '#/components/responses/Usb'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb/flash-again:
+    post:
+      operationId: flash_again
+      summary: Request another flash of one finished or blocked USB board with stand:usb
+      description: Applies to the specified attempt in the active batch only. The board must poll again to start the write.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [batch_id, serial, attempt]
+              properties:
+                batch_id: {$ref: '#/components/schemas/BatchId'}
+                serial: {$ref: '#/components/schemas/Serial'}
+                attempt: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Usb'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/usb/mark-interrupted:
+    post:
+      operationId: mark_interrupted
+      summary: Close a silent USB write as failed with stand:usb
+      description: Revokes reports from the given attempt. Use the exact last_report timestamp even after Stop. Power is unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [batch_id, serial, attempt, last_report]
+              properties:
+                batch_id: {$ref: '#/components/schemas/BatchId'}
+                serial: {$ref: '#/components/schemas/Serial'}
+                attempt: {$ref: '#/components/schemas/Id'}
+                last_report: {type: integer, minimum: 1}
+      responses:
+        '200': {$ref: '#/components/responses/Usb'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/reprovisions:
+    post:
+      operationId: prepare_reprovision
+      summary: Inspect one registered sensor with its installed key without erasing
+      description: Requires stand:reprovision and the active project ID. Review the response with an operator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serial, project_id]
+              properties:
+                serial: {$ref: '#/components/schemas/Serial'}
+                project_id: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: Review the target and image. No destructive operation has run.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Operation'}
+                  - required: [storage, disk_bytes, project, image, warning]
+                    properties:
+                      warning: {type: string}
+                      mac: {type: string}
+                      storage: {type: string}
+                      disk_bytes: {type: integer}
+                      project: {type: string}
+                      image: {$ref: '#/components/schemas/Image'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/reprovisions/{operation_id}:
+    get:
+      operationId: get_reprovision
+      summary: Check the operation using the original token with stand:reprovision
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      responses:
+        '200': {$ref: '#/components/responses/Status'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/reprovisions/{operation_id}/confirm:
+    post:
+      operationId: confirm_reprovision
+      summary: Erase the installed system and request a network boot after explicit approval
+      description: Requires the original stand:reprovision token. Check operation status after any timeout.
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm_serial, project_id]
+              properties:
+                confirm_serial: {$ref: '#/components/schemas/Serial'}
+                project_id: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Status'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    stationToken:
+      type: http
+      scheme: bearer
+  parameters:
+    After:
+      name: after
+      in: query
+      description: Pass next_after from the previous page, keeping the filters unchanged.
+      schema: {type: integer, minimum: 0}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+    OperationId:
+      name: operation_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[0-9a-f]{32}$'}
+  responses:
+    Usb:
+      description: Updated USB status, first page. Successful dispatch alone does not mean a board was flashed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UsbStatus'}
+    Status:
+      description: Dispatch status only. After booted, check the module for a new run and its outcome.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Operation'}
+    Error:
+      description: Authentication (401), permissions (403), unknown record (404), conflict (409), media type (415), arguments (422) or rate limit (429)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: {type: string}
+              errors: {type: object}
+  schemas:
+    BatchId: {type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+    UsbStatus:
+      type: object
+      additionalProperties: false
+      required: [mode, rpiboot, until, batch_id, project_id, project, image, image_sha256, boards, next_after_serial, recent_prep]
+      properties:
+        mode: {type: string, enum: ['off', usb_prep, usb_eth]}
+        rpiboot: {type: string, description: Service state or unknown if unavailable}
+        until: {type: [integer, 'null'], description: USB Prep expiry in Unix seconds}
+        batch_id: {oneOf: [{$ref: '#/components/schemas/BatchId'}, {type: 'null'}]}
+        project_id: {type: [integer, 'null']}
+        project: {type: [string, 'null']}
+        image: {type: [string, 'null']}
+        image_sha256: {type: [string, 'null'], description: SHA-256 of the uncompressed image}
+        boards:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [batch_id, serial, mac, project_id, attempt, state, phase, last_report, can_mark_interrupted, can_flash_again]
+            properties:
+              batch_id: {$ref: '#/components/schemas/BatchId'}
+              serial: {$ref: '#/components/schemas/Serial'}
+              mac: {type: [string, 'null'], description: Ethernet address for display}
+              project_id: {$ref: '#/components/schemas/Id'}
+              attempt: {$ref: '#/components/schemas/Id'}
+              state: {type: string, description: "An interrupted attempt can retry automatically on a new USB boot of the same board in this open batch."}
+              phase: {type: [string, 'null']}
+              last_report: {type: [integer, 'null'], description: Last matching progress report in Unix seconds}
+              can_mark_interrupted: {type: boolean}
+              can_flash_again: {type: boolean}
+        next_after_serial: {oneOf: [{$ref: '#/components/schemas/Serial'}, {type: 'null'}]}
+        recent_prep:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [serial, mac, phase, started_at]
+            properties:
+              serial: {type: string}
+              mac: {type: [string, 'null'], description: Ethernet address for display}
+              phase: {type: [string, 'null']}
+              started_at: {type: integer}
+    Id: {type: integer, minimum: 1}
+    Serial: {type: string, pattern: '^[0-9a-f]{16}$'}
+    Phase: {type: string, enum: [preinstall, write, verify, postinstall, firstboot, done, failed]}
+    Page:
+      type: object
+      required: [items, next_after]
+      properties:
+        items: {type: array}
+        next_after: {type: [integer, 'null']}
+    Project:
+      type: object
+      required: [id, name]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        device: {type: [string, 'null']}
+        storage: {type: [string, 'null']}
+        image_id: {type: [integer, 'null']}
+        verify: {type: boolean}
+        os_check: {type: boolean}
+        reprovision: {type: boolean}
+        active: {type: boolean}
+    Image:
+      type: object
+      required: [id, filename]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        filename: {type: string}
+        sha256: {type: [string, 'null'], description: SHA-256 of the stored file before decompression}
+        uncompressed_sha256: {type: [string, 'null'], description: SHA-256 of the bytes to verify on eMMC. Compare with USB status image_sha256.}
+        uncompressed_size: {type: [integer, 'null']}
+        download_state: {type: [string, 'null']}
+        ready: {type: boolean}
+    Module:
+      type: object
+      required: [id, serial, phase, progress, outcome]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        serial: {type: string}
+        mac: {type: [string, 'null']}
+        hostname: {type: [string, 'null']}
+        project_id: {type: [integer, 'null']}
+        image_filename: {type: [string, 'null']}
+        switch_id: {type: [integer, 'null']}
+        switch_port: {type: [string, 'null']}
+        phase: {type: [string, 'null']}
+        os_state: {type: [string, 'null']}
+        usb_prep: {type: boolean}
+        usb_fallback: {type: boolean}
+        outcome: {enum: [prepared, done, failed, null]}
+        started_at: {type: [string, 'null'], format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+        running: {type: boolean}
+        silent_seconds: {type: [integer, 'null']}
+        cause: {type: [string, 'null']}
+        progress:
+          type: object
+          properties:
+            percent: {type: [integer, 'null']}
+            eta_seconds: {type: [integer, 'null']}
+            phase_percent: {type: [integer, 'null']}
+            bytes_per_second: {type: [number, 'null']}
+            updated_at: {type: [string, 'null'], format: date-time}
+            slow_write: {type: boolean}
+    Switch:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        enabled: {type: boolean}
+        model: {type: [string, 'null']}
+        serial: {type: [string, 'null']}
+        poll: {enum: [ok, late, waiting, offline, disabled]}
+        checked_at: {type: [integer, 'null'], description: Unix seconds of last poll}
+        same_as: {type: [integer, 'null']}
+    Operation:
+      type: object
+      required: [operation_id, serial, project_id, state, confirm_until]
+      properties:
+        operation_id: {type: string, pattern: '^[0-9a-f]{32}$'}
+        serial: {$ref: '#/components/schemas/Serial'}
+        project_id: {$ref: '#/components/schemas/Id'}
+        state: {type: string, description: Check dispatching or unknown before taking further action. Never retry automatically.}
+        confirm_until: {type: [string, 'null'], format: date-time}
+        updated_at: {type: [string, 'null'], format: date-time}

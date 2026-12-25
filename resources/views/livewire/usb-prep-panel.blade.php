@@ -33,7 +33,7 @@
                 <p id="usb-prep-stop-note" class="text-fg-muted">Stop ends this mode only. Active writes continue. Normal USB boot may erase new boards if it was already enabled.</p>
             @endif
             @if (!$active && $choosing)
-                <p class="mb-2 text-fg-muted">Boot over USB and write the image over Ethernet in one pass. Keep both cables connected until Done.</p>
+                <p class="mb-2 text-fg-muted">Boot over USB and write over Ethernet. If there is no link after 60 seconds, compatible Utility OS builds can write over USB. Keep USB connected until Done.</p>
                 @if (!$review)
                     <label for="usb-prep-project" class="block font-bold">Project</label>
                     <select id="usb-prep-project" class="cmp-field w-full min-h-[44px]" wire:model="projectId">
@@ -57,7 +57,7 @@
                             <dd class="font-mono text-xs break-all">{{ $review['eeprom_sha'] }}</dd>
                         </div>
                     </dl>
-                    <p id="usb-prep-erase" class="mt-3 font-semibold">This will erase eMMC on each new USB-connected CM4 and write the reviewed image until you select Stop.</p>
+                    <p id="usb-prep-erase" class="mt-3 font-semibold">This will erase eMMC on each new USB-connected CM4 and write the reviewed image until you select Stop. Interrupted boards retry automatically on a new USB boot.</p>
                     <div class="cmp-usb-actions mt-2">
                         <button type="button" class="cmp-btn cmp-btn-secondary" wire:click="editProject" wire:loading.attr="disabled">Change project</button>
                         <button type="button" class="cmp-btn cmp-btn-danger" wire:click="startProject" aria-describedby="usb-prep-erase" wire:loading.attr="disabled">Start batch and erase eMMC</button>
@@ -86,7 +86,7 @@
             @elseif ($batch)
                 <p class="font-bold break-words">{{ $batch['project'] }}</p>
                 <p class="break-all">Image · {{ $batch['image'] }}</p>
-                <p class="text-fg-muted">Keep USB and Ethernet connected until each board shows Done.</p>
+                <p class="text-fg-muted">Keep the cables connected until Done. USB fallback requires a compatible Utility OS.</p>
                 @if ($batchBoards->isEmpty())
                     <p class="mt-2">Waiting for the first USB board</p>
                 @else
@@ -103,19 +103,26 @@
                                                 : ($verifying->has($board->serial) ? ['cmp-chip-verify', 'Verifying'] : ['cmp-chip-run', 'Writing']),
                                             'done' => ['cmp-chip-ok', 'Done'],
                                             'failed' => ['cmp-chip-fail', 'Failed'],
+                                            'interrupted' => ['cmp-chip-stale', 'Interrupted'],
                                             'blocked' => ['cmp-chip-fail', 'Retry blocked'],
                                             'retry' => ['cmp-chip-stale', 'Retry requested'],
                                         };
                                     @endphp
                                     <tr wire:key="usb-prep-{{ $batch['id'] }}-{{ $board->serial }}-{{ $board->attempt }}">
                                         <td id="usb-board-{{ $board->serial }}">
-                                            <a href="{{ route('cm', $board->mac ?: $board->serial) }}" class="text-link hover:underline">{{ $board->hostname ?: $board->serial }}</a>
-                                            @if ($board->hostname)<div class="font-mono text-xs text-fg-muted">{{ $board->serial }}</div>@endif
-                                            @if ($silent)<div class="font-mono text-xs text-fg-muted">{{ $board->mac }}</div>@endif
+                                            <a href="{{ route('cm', $board->mac ?: $board->serial) }}" class="text-link hover:underline">
+                                                @if ($board->hostname)<span class="block">{{ $board->hostname }}</span>@endif
+                                                <span @class(['font-mono', 'text-xs text-fg-muted' => $board->hostname])>{{ $board->mac ?: $board->serial }}</span>
+                                            </a>
                                         </td>
                                         <td>
                                             <span class="cmp-chip {{ $chip }}"><span class="dot"></span>{{ $status }}</span>
-                                            @if ($board->error)
+                                            @if ($board->origin === \App\Support\ModuleTransport::USB_HOST)
+                                                <div class="mt-1 text-xs text-fg-muted">USB fallback · No Ethernet link at start</div>
+                                            @endif
+                                            @if ($silent || $board->state === 'interrupted')
+                                                <div class="mt-1 text-xs text-fg-muted">Removed boards retry automatically on a new USB boot.</div>
+                                            @elseif ($board->error)
                                                 @php($failure = $batchFailures[$board->serial] ?? null)
                                                 <p class="text-neg break-words" title="{{ $failure['detail'] ?? $board->error }}">{{ $failure['label'] ?? $board->error }}</p>
                                             @endif
@@ -123,7 +130,9 @@
                                         <td class="text-right">
                                             @if ($silent)
                                                 @include('livewire.partials.usb-interrupted-action')
-                                            @elseif (in_array($board->state, ['done', 'failed', 'blocked'], true))
+                                            @elseif ($board->missingStorage())
+                                                <span class="text-xs text-fg-muted">Power cycle to retry</span>
+                                            @elseif ($board->canRetry())
                                                 <button type="button" wire:click="flashAgain(@js($batch['id']), @js($board->serial), {{ $board->attempt }})" wire:loading.attr="disabled" aria-describedby="usb-board-{{ $board->serial }}" class="cmp-btn cmp-btn-secondary">Flash again</button>
                                             @endif
                                         </td>
@@ -150,6 +159,9 @@
                     <a href="{{ route('cm', $latest->mac) }}" class="mono text-link hover:underline">{{ $latest->mac }}</a>
                     @if ($boards->count() > 1)<span class="text-fg-muted whitespace-nowrap">+{{ $boards->count() - 1 }} more</span>@endif
                 </p>
+                @if ($latest->usb_fallback)
+                    <p class="text-fg-muted">USB fallback · No Ethernet link at start</p>
+                @endif
                 @if ($latest->phase === 'done')
                     <p class="text-fg-muted">Unplug USB and power, plug it into the PoE switch</p>
                 @elseif ($latest->phase === 'failed')

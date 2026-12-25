@@ -99,6 +99,16 @@ gadget_setup() {
         echo 'cmprovision diagnostics' > "$gadget/strings/0x409/product"
         echo 'Read-only diagnostics' > "$gadget/configs/c.1/strings/0x409/configuration"
         ln -s "$gadget/functions/acm.usb0" "$gadget/configs/c.1/acm.usb0" || return 1
+        # Compose before binding the UDC. Keep diagnostics if ECM is unavailable.
+        case "$(cmp_diag_text "$DIAG_PROC/device-tree/model")" in
+            *"Compute Module 4 "*)
+                mode=$(od -An -tu1 -j3 -N1 "$DIAG_PROC/device-tree/chosen/bootloader/boot-mode" 2>/dev/null | tr -d ' \n')
+                if [ "$mode" = 3 ] && ! grep -Eq 'cmprovision\.(transport|origin|spki)' "$DIAG_PROC/cmdline"; then
+                    if mkdir "$gadget/functions/ecm.usb0" && ln -s "$gadget/functions/ecm.usb0" "$gadget/configs/c.1/ecm.usb0"; then
+                        echo 'Diagnostics and USB fallback' > "$gadget/configs/c.1/strings/0x409/configuration"
+                    fi
+                fi ;;
+        esac
     fi
     [ -n "$(cmp_diag_text "$gadget/UDC")" ] || echo "$controller" > "$gadget/UDC" || return 1
     [ -c "${CMP_DIAG_DEVICE:-/dev/ttyGS0}" ]

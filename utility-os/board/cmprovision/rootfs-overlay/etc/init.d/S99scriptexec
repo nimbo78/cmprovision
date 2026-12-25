@@ -60,8 +60,14 @@ mount -t debugfs none "$SYS/kernel/debug" 2>/dev/null
 echo "Note: shell is available on tty2 for debugging purposes"
 getty -L tty2 0 vt100 &
 
+# Local display state is optional and never includes URLs or response text.
+screen_stage() {
+    [ "$CMP_HDMI" = 1 ] || return 0
+    printf '%s %s 0 %s\n' "$1" "${2:-0}" "$CMP_LINK" 2>/dev/null > /run/cmprovision-screen || :
+}
 # The USB agent can report this stage even if no network/script is ever obtained.
 diag_stage() {
+    screen_stage "$1"
     diag_state=${CMP_DIAG_STATE:-$TMP/cmprovision-diagnostics}
     mkdir -p "$diag_state"
     printf '%s\n' "$1" > "$diag_state/network-stage"
@@ -78,16 +84,100 @@ if [ "$protected" -eq 1 ]; then
     request=cmprovision-request
     URL='/scriptexecute/secure?serial={serial}&model={model}&storagesize={storagesize}&mac={mac}&inversejumper={jumper}&memorysize={memorysize}&temp={temp}&cid={cid}&csd={csd}&bootmode={bootmode}&uos='$version
 fi
+BOOTMODE=
+if [ -r "$PROC/device-tree/chosen/bootloader/boot-mode" ]; then
+    BOOTMODE=$(od -An -tu1 -j3 -N1 "$PROC/device-tree/chosen/bootloader/boot-mode" | tr -d ' \n')
+fi
+MODEL=$(text "$PROC/device-tree/model")
+
+# A private VT for the operator. Keep protected enrollment (including its
+# fingerprint), network boots, headless boards and serial consoles unchanged.
+CMP_HDMI=0
+CMP_LINK=pending
+case "$protected:$BOOTMODE:$MODEL:$URL" in
+    0:3:*"Compute Module 4 "*:http://*/scriptexecute\?*)
+        if [ "$SYS" = /sys ] && [ -c /dev/fb0 ] && [ -c /dev/tty3 ] &&
+           [ "$(text /sys/class/tty/console/active)" = tty0 ] &&
+           [ "$(text /sys/class/tty/tty0/active)" = tty1 ]; then
+            CMP_HDMI=1
+            screen_stage waiting_interface
+            /usr/sbin/cmprovision-screen </dev/tty3 >/dev/tty3 2>/dev/null &
+        fi ;;
+esac
+export CMP_HDMI CMP_LINK
+
+# A private ECM cable carries the existing module protocol. Do not select a
+# project by MAC or switch transports once any start request has been sent.
+usb_origin=http://169.254.77.1:8080
+usb_scope=
+# A hub can give up enumerating the boot ROM before Linux binds its gadget.
+# Signal a fresh attachment on this CM only. Never cycle a configured USB link.
+usb_reconnect() {
+    [ "$(text "$SYS/class/net/usb0/carrier")" = 0 ] || return 0
+    controller=$(text "$SYS/kernel/config/usb_gadget/cmprovision/UDC")
+    [ -n "$controller" ] || return 0
+    udc="$SYS/class/udc/$controller"
+    [ -w "$udc/soft_connect" ] || return 0
+    case "$(text "$udc/state")" in
+        'not attached'|attached|powered|default|addressed) ;;
+        *) return 0 ;;
+    esac
+    [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ] || return 0
+    say "USB not configured, retrying device detection"
+    screen_stage reconnect
+    echo disconnect > "$udc/soft_connect" || return 0
+    sleep 1
+    echo connect > "$udc/soft_connect" || say "USB reconnect failed"
+}
+usb_ready() {
+    [ -e "$SYS/class/net/usb0" ] || return 1
+    ip link set usb0 up && ip addr replace 169.254.77.2/30 dev usb0 || return 1
+    [ "$(text "$SYS/class/net/usb0/carrier")" = 1 ] || return 1
+    code=$(curl -fsS --noproxy '*' --interface usb0 --connect-timeout 2 --max-time 3 \
+        --max-filesize 64 -o "$TMP/usb-ready" -w '%{http_code}' "$usb_origin/usb-ready" 2>/dev/null) || return 1
+    [ "$code" = 200 ] || return 1
+    reply=$(cat "$TMP/usb-ready")
+    printf '%s\n' "$reply" | grep -Eq '^USB1 (bootloader|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' || return 1
+    [ "$(printf '%s' "$reply" | wc -l)" -eq 0 ] || return 1
+    [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ] || return 1
+    usb_scope=${reply#USB1 }
+}
 diag_stage waiting_interface
 say "waiting for eth0 to appear"
 while [ ! -e "$SYS/class/net/eth0" ]; do sleep 1; done
 ip link set eth0 up
 diag_stage waiting_link
 say "waiting for the network link"
-while [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ]; do sleep 1; done
-diag_stage dhcp
-say "obtaining a DHCP lease"
-udhcpc -i eth0   # it goes to the background with the lease and renews it
+usb_fallback_after=60
+waited=0
+while [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ]; do
+    case "$protected:$BOOTMODE:$MODEL:$URL" in
+        0:3:*"Compute Module 4 "*:http://*/scriptexecute\?*)
+            if [ "$waited" -lt "$usb_fallback_after" ]; then
+                screen_stage waiting_link "$((usb_fallback_after - waited))"
+            else
+                screen_stage probing
+            fi
+            if [ "$waited" -ge "$usb_fallback_after" ] && [ $(((waited - usb_fallback_after) % 5)) -eq 0 ]; then
+                [ "$waited" != "$usb_fallback_after" ] || say "no Ethernet link after ${usb_fallback_after}s, checking USB fallback"
+                if usb_ready; then
+                    URL="$usb_origin/scriptexecute?${URL#*\?}&usb_fallback=$usb_scope"
+                    say "USB fallback active (no Ethernet link)"
+                    CMP_LINK=usb
+                    break
+                fi
+                [ "$waited" != "$usb_fallback_after" ] || usb_reconnect
+            fi ;;
+    esac
+    sleep 1
+    waited=$((waited + 1))
+done
+if [ -z "$usb_scope" ]; then
+    CMP_LINK=ethernet
+    diag_stage dhcp
+    say "obtaining a DHCP lease"
+    udhcpc -i eth0   # it goes to the background with the lease and renews it
+fi
 
 case "$URL" in
     http://*) ;;
@@ -101,12 +191,7 @@ TEMP=$(vcgencmd measure_temp 2>/dev/null | sed -n 's/^temp=//p')
 if [ -z "$TEMP" ] && [ -r "$SYS/class/thermal/thermal_zone0/temp" ]; then
     TEMP=$(awk '{ printf "%.1f'"'"'C", $1 / 1000 }' "$SYS/class/thermal/thermal_zone0/temp")
 fi
-BOOTMODE=
-if [ -r "$PROC/device-tree/chosen/bootloader/boot-mode" ]; then
-    BOOTMODE=$(od -An -tu1 -j3 -N1 "$PROC/device-tree/chosen/bootloader/boot-mode" | tr -d ' \n')
-fi
 JUMPER=
-MODEL=$(text "$PROC/device-tree/model")
 CM5=no
 case "$MODEL" in
     *"Compute Module 5"*)
@@ -157,7 +242,7 @@ while :; do
     case "$CODE" in
         200) break ;;
         000|5??) say "no answer from the server (HTTP $CODE): trying again in 10 seconds" ;;
-        *) say "the server answered HTTP $CODE: stopping"; exit 0 ;;
+        *) screen_stage fail; say "the server answered HTTP $CODE: stopping"; exit 0 ;;
     esac
     sleep 10
 done
@@ -171,8 +256,21 @@ if [ "$CM5" = yes ] && ! head -n 4 "$TMP/script" | grep -qx '# cmprovision-targe
     say "${reason:-station did not authorize a CM5 network eMMC project}"
     exit 0
 fi
+if [ -n "$usb_scope" ]; then
+    if [ "$usb_scope" = bootloader ]; then
+        marker='# cmprovision-usb-bootloader'
+    else
+        marker="# cmprovision-usb-batch $usb_scope"
+    fi
+    if ! head -n 4 "$TMP/script" | grep -Fxq "$marker"; then
+        diag_stage transport_refused
+        say "USB fallback refused: station did not authorize this USB operation"
+        exit 0
+    fi
+fi
 diag_stage script_running
 say "executing the script"
 sh "$TMP/script"
 # the script ends in finish and waits for the operator; one that returns is not run again (a second run would write again)
 say "the script ended with exit code $?: nothing more to do"
+screen_stage stopped

@@ -25,9 +25,10 @@ class Stand
         snapshot is null until its switch has answered once, the map until one of them has; checked_at: when the switch
         was last asked), or null without a switch. $notOlderThan and $wait go to SnapshotCache::current(); $extra:
         modules the database does not hold yet (one at its start). A cache-only reader builds the same map
-        while a separate process refreshes the raw switch readings. */
+        while a separate process refreshes the raw switch readings. An observer also leaves learned identities
+        and link history to the poller. */
     public static function current(?int $notOlderThan = null, ?float $wait = null, iterable $extra = [],
-                                   ?int $maxAge = null, bool $cacheOnly = false): ?array
+                                   ?int $maxAge = null, bool $cacheOnly = false, bool $observeOnly = false): ?array
     {
         [$switches, $disabled] = EthernetSwitch::orderBy('id')->get()->partition->enabled;
         if ($switches->isEmpty())
@@ -37,8 +38,8 @@ class Stand
         {
             $config = $switch->config();
             $cache = self::snapshotCache($config);
-            $state = $cacheOnly ? $cache->last() : $cache->current($notOlderThan, $wait ?? SnapshotCache::LOCK_WAIT, $maxAge);
-            if ($state['snapshot'] && !$state['error'])
+            $state = ($cacheOnly || $observeOnly) ? $cache->last() : $cache->current($notOlderThan, $wait ?? SnapshotCache::LOCK_WAIT, $maxAge);
+            if (!$observeOnly && $state['snapshot'] && !$state['error'])
                 self::remember($switch, $state['snapshot']);
             $states[$switch->id] = ['switch' => $switch, 'config' => $switch->config(), 'snapshot' => $state['snapshot'],
                                     'error' => $state['error'], 'checked_at' => $state['checked_at'], 'busy' => $state['busy'] ?? false,
@@ -61,7 +62,8 @@ class Stand
             if (!$state['same_as'])
                 $parts[] = ['id' => $id, 'name' => $state['switch']->hostname(), 'snapshot' => $state['snapshot'],
                             'answering' => self::answering($state), 'own_macs' => $state['switch']->own_macs ?? [],
-                            'links' => $state['switch']->links ?? [], 'powered_links' => self::poweredLinks($state)];
+                            'links' => $state['switch']->links ?? [], 'powered_links' => $observeOnly
+                                ? Cache::get('switch-powered-links:'.$id)['links'] ?? [] : self::poweredLinks($state)];
         $snapshots = array_values(array_filter(array_column($parts, 'snapshot')));
         $extra = is_array($extra) ? $extra : iterator_to_array($extra, false);
         $protected = $disabled->mapWithKeys(fn ($s) => [$s->id => [
@@ -72,14 +74,14 @@ class Stand
             ? (new StandMap($parts, array_merge(self::modulesOn($snapshots), $extra),
                 app(NetworkStatus::class)->serverMac(), $protected))->build()
             : null;
-        if ($map)
+        if ($map && !$observeOnly)
             foreach ($states as $id => $state)
                 if (self::answering($state) && isset($map['switches'][$id]))
                     self::rememberLinks($state, $map['switches'][$id]['links'] + $map['switches'][$id]['protected_links']);
         return ['switches' => $states, 'map' => $map];
     }
 
-    /** A reboot can flush the MAC table. Never assign the last known port to a rebooting board. */
+    /** A reboot can flush the MAC table. USB-only runs may never appear there at all. */
     public static function unmappedChecks(array $stand, int $passedSeconds = 0): \Illuminate\Support\Collection
     {
         $mapped = [];
@@ -89,14 +91,22 @@ class Stand
         return Cm::whereNotIn('id', $mapped)
             ->where(fn ($q) => $q->whereNull('switch_id')->orWhereIn('switch_id', array_keys($stand['switches'])))
             ->where(function ($q) use ($passedSeconds) {
+                $now = now()->toImmutable();
                 $q->where('phase', 'firstboot')->where('os_check', 'waiting')
-                    ->where('phase_started_at', '>', now()->subSeconds(Cm::FIRSTBOOT_SECONDS));
+                    ->where('phase_started_at', '>', $now->subSeconds(Cm::FIRSTBOOT_SECONDS))->where('phase_started_at', '<=', $now);
+                $q->orWhere(fn ($q) => $q->where('usb_fallback', true)->where(fn ($q) => $q
+                    ->whereBetween('polled_at', [$now->subSeconds(Cm::ON_BENCH_SECONDS), $now])
+                    ->orWhere(fn ($q) => $q->whereIn('phase', Cm::ACTIVE_PHASES)
+                        ->whereBetween('provisioning_started_at', [$now->subHours(Cm::ACTIVE_HOURS), $now]))
+                    ->orWhere(fn ($q) => $q->whereIn('phase', ['done', 'failed'])
+                        ->whereBetween('phase_started_at', [$now->subSeconds(Cm::ON_BENCH_SECONDS), $now]))));
                 if ($passedSeconds > 0)
                     $q->orWhere(fn ($q) => $q->where('phase', 'done')->where('os_check', 'passed')
-                        ->where('os_checked_at', '>', now()->subSeconds($passedSeconds)));
+                        ->where('os_checked_at', '>', $now->subSeconds($passedSeconds))->where('os_checked_at', '<=', $now));
                 // A first-boot timeout records the failed phase without receiving an OS report.
                 $q->orWhere(fn ($q) => $q->where('phase', 'failed')->where('os_check', 'failed')
-                    ->whereRaw('COALESCE(os_checked_at, phase_started_at) > ?', [now()->subSeconds(Cm::ON_BENCH_SECONDS)]));
+                    ->whereRaw('COALESCE(os_checked_at, phase_started_at) > ? AND COALESCE(os_checked_at, phase_started_at) <= ?',
+                        [$now->subSeconds(Cm::ON_BENCH_SECONDS), $now]));
             })->orderBy('serial')->limit(96)->get();
     }
 

@@ -9,6 +9,7 @@
         'start' => 'M7 5v14l12-7z',
         'stop' => 'M7 6h10q1 0 1 1v10q0 1-1 1H7q-1 0-1-1V7q0-1 1-1z',
         'log' => 'M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4',
+        'print' => 'M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM17 11h1',
     };
 @endphp
 <button type="button" aria-label="{{ $label }}" title="{{ $title ?? $label }}"

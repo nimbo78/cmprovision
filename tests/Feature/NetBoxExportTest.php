@@ -70,20 +70,23 @@ class NetBoxExportTest extends TestCase
         $this->module('write');
         $this->module('failed', ['phase_started_at' => now()]);
         $this->module('firstboot');
+        $this->module('done', ['mac' => '00:00:00:00:00:00']);
+        $this->module('done', ['mac' => '01:00:00:00:00:01']);
+        $this->module('done', ['mac_unreported' => true]);
         $this->module('done', ['usb_prep_at' => now()->subHour()]);   // a board that only had its bootloader set over USB
 
         $this->assertSame([$done->id], NetBoxExport::exportable(Cm::all())->pluck('id')->all());
     }
 
-    public function test_the_devices_file_carries_the_settings_the_serial_and_where_the_module_came_from()
+    public function test_the_devices_file_uses_the_compact_ethernet_mac_as_its_serial()
     {
-        $this->module('done', ['hostname' => 'wlanpi-fd3']);
+        $this->module('done', ['hostname' => 'wlanpi-fd3', 'mac' => '06-1B-3C-74-9F-2A']);
 
         [$header, $rows] = $this->parse(NetBoxExport::csv('devices', Cm::all()));
 
         $this->assertSame(['name', 'role', 'manufacturer', 'device_type', 'status', 'site', 'serial', 'comments'], $header);
         $this->assertSame(['name' => 'wlanpi-fd3', 'role' => 'Sensor', 'manufacturer' => 'Raspberry Pi', 'device_type' => 'Compute Module 4',
-            'status' => 'active', 'site' => 'Default', 'serial' => '10000000e6110001',
+            'status' => 'active', 'site' => 'Default', 'serial' => '061b3c749f2a',
             'comments' => 'Provisioned by cmprovision, project 78, 2026-10-24 14:36 UTC'], $rows[0]);
     }
 

@@ -18,6 +18,16 @@ def payload_files(source: Path) -> list[str]:
     ]
 
 
+def usb_config(source: Path) -> bytes:
+    # Older signed trees have no marker and must still verify byte-for-byte.
+    config = (source / "config.txt").read_bytes()
+    if b"# cmprovision-usb-peripheral\n" in config:
+        if config.count(b"\ndtoverlay=dwc2\n") != 1:
+            raise ValueError("USB peripheral overlay missing or ambiguous")
+        return config.replace(b"\ndtoverlay=dwc2\n", b"\ndtoverlay=dwc2,dr_mode=peripheral\n")
+    return config
+
+
 def verify(source: Path, *, directory: Path | None = None, cmdline: bytes | None = None) -> None:
     usb = directory if directory is not None else source / "usb"
     if (usb / "config.txt").read_bytes() != b"boot_ramdisk=1\n":
@@ -27,6 +37,8 @@ def verify(source: Path, *, directory: Path | None = None, cmdline: bytes | None
     for name in payload_files(source):
         data = subprocess.check_output(["mcopy", "-i", str(usb / "boot.img"), "::/" + name, "-"])
         expected = cmdline if name == "cmdline.txt" and cmdline is not None else (source / name).read_bytes()
+        if name == "config.txt":
+            expected = usb_config(source)
         if data != expected:
             raise ValueError("USB payload differs from utility OS: " + name)
     print(f"USB payload matches the utility OS: {source}")
@@ -67,7 +79,10 @@ def build(source: Path) -> None:
         for name in files:
             target = payload / name
             target.parent.mkdir(exist_ok=True)
-            shutil.copyfile(source / name, target)
+            if name == "config.txt":
+                target.write_bytes(usb_config(source))
+            else:
+                shutil.copyfile(source / name, target)
             # Keep FAT file timestamps independent of the build host's checkout.
             os.utime(target, (315532800, 315532800))
         os.utime(payload / "overlays", (315532800, 315532800))

@@ -12636,10 +12636,10 @@ index 0000000..c165eb9
 +        y += step
 diff --git a/fpms/integrations/cmprovision_power.py b/fpms/integrations/cmprovision_power.py
 new file mode 100644
-index 0000000..97e593b
+index 0000000..d9e7f11
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_power.py
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,334 @@
 +"""Lite station menu with display preferences and confirmed USB and power actions."""
 +import json
 +import re
@@ -12667,7 +12667,8 @@ index 0000000..97e593b
 +    result = subprocess.run(["/usr/lib/cmprovision/station-power-panel"],
 +                            input=json.dumps(payload), text=True, capture_output=True,
 +                            timeout=65 if payload.get('operation') == 'usb-apply' else 15, check=False)
-+    if len(result.stdout) > 8192:
++    # A packed 320 x 160 label takes 8536 bytes in base64, plus the ticket.
++    if len(result.stdout) > (10240 if payload.get("operation") == "label-preview" else 8192):
 +        raise RuntimeError("Power controller unavailable")
 +    response = json.loads(result.stdout)
 +    if result.returncode != 0 or not isinstance(response, dict) or response.get("ok") is not True:
@@ -17781,7 +17782,7 @@ index 0000000..c62edce
 +of Raspberry Pi OS Lite. Those require booting a clean target image later.
 diff --git a/tools/build-lite-deb.sh b/tools/build-lite-deb.sh
 new file mode 100644
-index 0000000..2e48c50
+index 0000000..530f141
 --- /dev/null
 +++ b/tools/build-lite-deb.sh
 @@ -0,0 +1,66 @@
@@ -17799,7 +17800,7 @@ index 0000000..2e48c50
 +for f in __init__.py lite.py modules/__init__.py modules/platform.py modules/gpiochip.py modules/screen/__init__.py modules/screen/screen.py modules/screen/st7735.py modules/screen/st7735_probe.py integrations/__init__.py integrations/cmprovision.py integrations/cmprovision_fonts.py integrations/cmprovision_new.py integrations/cmprovision_classic.py integrations/cmprovision_power.py integrations/cmprovision_rescue.py; do
 +    install -m 644 "$ROOT/fpms/$f" "$DEST/usr/lib/fpms-lite/fpms/$f"
 +done
-+for f in modules/screen/hyperpixel.py integrations/cmprovision_touch.py integrations/cmprovision_touch_style.py integrations/cmprovision_touch_station.py integrations/display_marquee.py integrations/display_st7735_id.py integrations/display_details.py integrations/cmprovision_touch_details.py; do
++for f in modules/screen/hyperpixel.py integrations/cmprovision_touch.py integrations/cmprovision_touch_style.py integrations/cmprovision_touch_station.py integrations/display_marquee.py integrations/display_st7735_id.py integrations/display_details.py integrations/cmprovision_touch_details.py integrations/cmprovision_touch_labels.py; do
 +    install -m 644 "$ROOT/fpms/$f" "$DEST/usr/lib/fpms-lite/fpms/$f"
 +done
 +install -m 644 "$ROOT/LICENSE" "$DEST/usr/share/doc/fpms-lite/copyright"
@@ -18249,10 +18250,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..6dd49ee
+index 0000000..abf0daa
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,1072 @@
+@@ -0,0 +1,1101 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -18265,6 +18266,7 @@ index 0000000..6dd49ee
 +from . import cmprovision_new as compact
 +from . import cmprovision_touch_station as station_view
 +from . import cmprovision_touch_details as cards
++from .cmprovision_touch_labels import LabelMenu
 +from .cmprovision import PAGES, first_admin_projection, hardware_lines, identity, number, objects, port_power, text
 +from .cmprovision_power import COLOR_MODES, SCREEN_TIMEOUTS, USB_STOP_HINT, timeout_label
 +from .cmprovision_touch_style import DARK, LIGHT, brand, centered, connector_icon, fit, font, icon, icon_caption, wrap
@@ -18278,6 +18280,19 @@ index 0000000..6dd49ee
 +    ("failed", "fail", "Failed", "Errors", "bad"),
 +    ("stale", "stale", "Silent", "clock", "warn"),
 +)
++
++
++def tint(color):
++    return {"accent": "tint", "muted": "raised"}.get(color, color + "_tint")
++
++
++def measured_rate(rate, device, face, room):
++    """Keep tenths when possible. Never round a slow transfer down to zero."""
++    width = round(face.getlength(rate)) + 1
++    if width > room and device["speed"] >= 1048576:
++        rate = f'{device["speed"] / 1048576:.0f}M'
++        width = round(face.getlength(rate)) + 1
++    return rate, width
 +
 +
 +def port_link(row):
@@ -18310,6 +18325,7 @@ index 0000000..6dd49ee
 +        self.rendered_ports = {}
 +        self.targets = []
 +        self.presented = None
++        self.labels = LabelMenu(self)
 +        self.motion = Marquee()
 +
 +    def state(self):
@@ -18348,8 +18364,7 @@ index 0000000..6dd49ee
 +
 +    def pill(self, x, y, caption, color="muted", symbol=None, *, weight="bold"):
 +        width = self.pill_width(caption, symbol, weight)
-+        fill = {"accent": "tint", "muted": "raised"}.get(color, color + "_tint")
-+        self.draw.rounded_rectangle((x, y, x + width - 1, y + 23), radius=6, fill=self.c[fill])
++        self.draw.rounded_rectangle((x, y, x + width - 1, y + 23), radius=6, fill=self.c[tint(color)])
 +        if symbol:
 +            self.mark(x + 6, y + 4, symbol, 16, color)
 +        centered(
@@ -18395,9 +18410,8 @@ index 0000000..6dd49ee
 +    def badge(self, right, y, caption, color):
 +        face = font(14, "bold")
 +        width = round(face.getlength(caption)) + 22
-+        fill = {"accent": "tint", "muted": "raised"}.get(color, color + "_tint")
 +        box = (right - width, y, right, y + 24)
-+        self.draw.rounded_rectangle(box, radius=7, fill=self.c[fill])
++        self.draw.rounded_rectangle(box, radius=7, fill=self.c[tint(color)])
 +        centered(self.draw, box, caption, face, self.c[color])
 +        return right - width
 +
@@ -18441,7 +18455,11 @@ index 0000000..6dd49ee
 +            self.targets = []
 +            kind, value = action
 +            p = self.panel
-+            if kind == "page":
++            if kind == "label":
++                self.labels.tap(value)
++            elif self.labels.stage:
++                self.labels.close()
++            elif kind == "page":
 +                p.page, p.index, p.detail, p.scroll, self.offset = value, 0, None, 0, 0
 +                self.filter_state, self.port_mode = None, "map"
 +                self.history.clear()
@@ -18554,6 +18572,9 @@ index 0000000..6dd49ee
 +            self.section = self.bound_port = None
 +        self.presented = self.state()
 +        _, detail, theme, setup, _, _, power, rescue = self.presented
++        if setup or power or rescue or not p.enabled:
++            self.labels.close()
++        self.labels.refresh()
 +        self.targets = []
 +        self.c = LIGHT if p.color_mode() == "light" else DARK
 +        self.classic = theme == "classic"
@@ -18577,7 +18598,7 @@ index 0000000..6dd49ee
 +        self.logo(16, 7, 42)
 +        self.label(69, 20, "cmprovision", 20, width=132, weight="bold")
 +        self.draw.line((200, 17, 200, 38), fill=self.c["line"])
-+        modal = setup or power or rescue
++        modal = setup or power or rescue or self.labels.stage
 +        self.station_header("" if modal else p.age_label())
 +        if modal or detail or self.history:
 +            if not setup or rescue:
@@ -18590,6 +18611,8 @@ index 0000000..6dd49ee
 +            self.setup()
 +        elif power:
 +            self.system(power)
++        elif self.labels.stage:
++            self.labels.draw()
 +        elif detail and detail[0] == "health":
 +            station_view.health(self)
 +        elif detail:
@@ -18925,15 +18948,19 @@ index 0000000..6dd49ee
 +        connector = row.get("panel_connector")
 +        local = bool(row.get("server"))
 +        peer = isinstance(row.get("station"), dict) and not local
++        device_name, _, ink, device = self.port_identity(row)
++        power, _, power_ink = port_power(row)
 +        _, edge = compact.port_style(row)
 +        if peer or edge == "dim":
 +            edge = "muted"
-+        if edge == "line" and row.get("link_up") is True:
-+            edge = "good"
-+        power, _, power_ink = port_power(row)
-+        if edge == "line" and power_ink == "good":
-+            edge = "warn"
-+        bg = "tint" if local else "surface" if row.get("link_up") is True and not peer else "raised"
++        elif row.get("state") == "boot":
++            edge = "run"
++        elif row.get("state") == "module" and edge == "line":
++            edge = ink
++        # As on HDMI, only a marked port gets a tinted face. Link and PoE alone colour the outline.
++        bg = "surface" if edge == "line" else tint(edge)
++        if edge == "line":
++            edge = "good" if row.get("link_up") is True else "warn" if power_ink == "good" else "line"
 +        optical = connector in ("SFP", "SFP+")
 +        idle = row.get("idle") is True
 +        face_bottom = bottom - 9 if optical else bottom
@@ -18943,22 +18970,34 @@ index 0000000..6dd49ee
 +            left = x + (width - bar_width) // 2
 +            self.draw.rectangle((left, face_bottom - 6, left + bar_width - 1, face_bottom - 4), fill=self.c["muted"])
 +        self.targets.append((box, ("row", row.get("pin") or row.get("name"))))
-+        device_name, _, ink, device = self.port_identity(row)
 +        # A present but empty endpoint means the publisher could not establish a port-local identity.
 +        endpoint = text(row["endpoint"]) if "endpoint" in row else (device_name if device or local or peer else "")
 +        tail = text(device.get("mac")).replace(":", "")[-4:].upper() if width >= 72 and device and endpoint else ""
 +        rate = transfer_rate(device, port=row)
-+        # Compact banks already omit the MAC suffix, leaving the number row free.
-+        rate_in_header = width < 72 and bool(rate)
-+        if rate_in_header:
-+            tail = rate
++        link, link_detail, link_ink = port_link(row)
++        if industrial and row.get("link_up") is True and not rate:
++            link = link_detail
++        icon_size = 12 if width < 67 else 14
++        reading_size = 14 if industrial or width < 62 else 15
++        # Prefer the space after Up. If even whole MiB/s will not fit, use the MAC suffix slot.
++        rate_in_header = bool(rate)
++        if rate and width >= 72:
++            rate_size = 12 if width < 90 else 13
++            link_end = x + 5 + icon_size + 3 + font(reading_size, "bold").getlength(link)
++            room = right - 4 - round(link_end) - 2
++            value, rate_width = measured_rate(rate, device, font(rate_size, "bold"), room)
++            rate_in_header = rate_width > room
 +        if row.get("state") == "unrecognized":
 +            ink = "warn"
 +            if not tail:
 +                tail = "UNR"
 +        name = faceplate_port_label(row, model)
 +        logo_size = (16 if width < 60 else 22) if local or peer else 0
-+        tail_width = round(font(12, "mono").getlength(tail)) + 1 if tail else 0
++        if rate_in_header:
++            room = width - 11 - font(14, "mono").getlength(name)
++            tail, tail_width = measured_rate(rate, device, font(12, "mono"), room)
++        else:
++            tail_width = round(font(12, "mono").getlength(tail)) + 1 if tail else 0
 +        badge_x = right - 3 - (logo_size or tail_width)
 +        size = 17 if font(17, "mono").getlength(name) <= badge_x - x - 7 else 14
 +        title_end = x + 5 + font(size, "mono").getlength(name)
@@ -18974,9 +19013,6 @@ index 0000000..6dd49ee
 +            self.label(badge_x, y + 9, tail, 12, ink, tail_width, "mono")
 +            if rate_in_header:
 +                self.show_rate_key = True
-+        link, link_detail, link_ink = port_link(row)
-+        if industrial and row.get("link_up") is True and not rate:
-+            link = link_detail
 +        if endpoint:
 +            label_width = width - 10
 +            first, separator, count = endpoint.rpartition(" +")
@@ -18995,9 +19031,8 @@ index 0000000..6dd49ee
 +        ):
 +            if label is None:
 +                continue
-+            icon_size = 12 if width < 67 else 14
 +            available = width - (icon_size + 11 if width >= 62 else 4)
-+            size = 14 if industrial or width < 62 else 15
++            size = reading_size
 +            # Keep the unit visible when a bank has ten or more columns.
 +            while size > 12 and font(size, "bold").getlength(label) > available:
 +                size -= 1
@@ -19008,13 +19043,8 @@ index 0000000..6dd49ee
 +                    self.draw, x + 5, y + dy + 7, symbol, label, self.c[reading_ink], self.c[reading_ink], icon_size, size, 3
 +                )
 +                if rate and not rate_in_header and symbol != "bolt":
-+                    rate_size = 12 if width < 90 else 13
-+                    rate_width = round(font(rate_size, "bold").getlength(rate)) + 1
-+                    left = right - 4 - rate_width
-+                    link_end = x + 5 + icon_size + 3 + font(size, "bold").getlength(label)
-+                    if left >= round(link_end) + 2:
-+                        self.label(left, y + dy + 2, rate, rate_size, ink, rate_width, "bold")
-+                        self.show_rate_key = True
++                    self.label(right - 4 - rate_width, y + dy + 2, value, rate_size, ink, rate_width, "bold")
++                    self.show_rate_key = True
 +            else:
 +                centered(
 +                    self.draw,
@@ -19606,10 +19636,10 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..348f0d4
+index 0000000..46ed91a
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
-@@ -0,0 +1,1020 @@
+@@ -0,0 +1,1186 @@
 +from types import SimpleNamespace
 +import pytest
 +from PIL import Image, ImageDraw
@@ -19780,6 +19810,68 @@ index 0000000..348f0d4
 +        seen.clear()
 +        menu.frame()
 +        assert not any("MiB/s" in label for label, *_ in seen)
++
++
++@pytest.mark.parametrize("phase,ink,speed,rounded", [
++    ("write", "run", 25.5, "26M"), ("verify", "verify", 74.8, "75M"), ("write", "run", 3.3, "3.3M"),
++])
++def test_rate_fits_beside_up_on_cisco_without_rounding_the_card(tmp_path, monkeypatch, phase, ink, speed, rounded):
++    menu, _, port, seen = transfer_menu(tmp_path, monkeypatch, phase=phase, state="run", speed=speed * 1048576)
++    menu.panel.page = 1
++    menu.frame()
++    menu.show_rate_key = False
++    seen.clear()
++    # Eight columns, three bank gaps on the 2960CX. Font metrics vary with the installed font.
++    menu.map_tile(port, (0, 0, 81, 77), "WS-C2960CX-8PC-L")
++    left = round(22 + font(15, "bold").getlength("Up")) + 2
++    exact = f"{speed:.1f}M"
++    expected = exact if left + round(font(12, "bold").getlength(exact)) + 1 <= 77 else rounded
++    assert any(label == expected and color == ink and left <= x and length <= width and x + width <= 77
++               for label, color, x, y, width, length in seen)
++    assert menu.show_rate_key
++    seen.clear()
++    menu.panel.detail = ("port", "0:Gi0/4")
++    menu.frame()
++    assert any(f"{speed:.1f} MiB/s" in label for label, *_ in seen)
++
++
++@pytest.mark.parametrize("speed,reading", [(0.01, "<0.1M"), (110, "110M")])
++def test_rate_can_use_the_number_row_when_it_cannot_fit_by_up(tmp_path, monkeypatch, speed, reading):
++    menu, _, port, seen = transfer_menu(tmp_path, monkeypatch, phase="write", state="run", speed=speed * 1048576)
++    menu.panel.page = 1
++    menu.frame()
++    seen.clear()
++    menu.map_tile(port, (0, 0, 71, 77), "switch")
++    assert any(label == reading and length <= width and x + width < 72 for label, _, x, _, width, length in seen)
++
++
++@pytest.mark.parametrize("mode", ["light", "dark"])
++def test_hyperpixel_port_fill_and_outline_follow_hdmi(tmp_path, monkeypatch, mode):
++    from PIL import ImageColor
++
++    menu, device, port, _ = transfer_menu(tmp_path, monkeypatch, phase="write", state="run")
++    menu.panel.page = 1
++    menu.panel.data["panel"] = {"color_mode": mode}
++    menu.frame()
++
++    def check(row, fill, edge):
++        menu.map_tile(row, (0, 0, 81, 77), "WS-C2960CX-8PC-L")
++        assert menu.image.getpixel((40, 0)) == ImageColor.getrgb(menu.c[edge])
++        assert menu.image.getpixel((40, 2)) == ImageColor.getrgb(menu.c[fill])
++
++    for state, phase, ink in [("run", "write", "run"), ("run", "verify", "verify"),
++                              ("ok", "done", "good"), ("fail", "failed", "bad"), ("stale", "write", "warn")]:
++        device.update(state=state, phase=phase)
++        check(dict(port, filter=state, verifying=phase == "verify"), ink + "_tint", ink)
++    check(dict(state="uplink", server=True), "tint", "accent")
++    check(dict(state="uplink", station={"name": "other"}), "raised", "muted")
++    check(dict(state="recognized"), "tint", "accent")
++    check(dict(state="boot"), "run_tint", "run")
++    check(dict(state="unrecognized"), "warn_tint", "warn")
++    check(dict(state="quiet"), "warn_tint", "warn")
++    check(dict(state="free", link_up=False, idle=True), "bg", "line")
++    check(dict(state="free", link_up=True), "surface", "good")
++    check(dict(state="free", poe_state="delivering"), "surface", "warn")
 +
 +
 +def test_active_industrial_socket_keeps_the_rate_suffix(tmp_path, monkeypatch):
@@ -20250,6 +20342,110 @@ index 0000000..348f0d4
 +    p.page = 1
 +    menu = TouchMenu(p)
 +    assert all(menu.port_devices(port) == [] for port in p.rows())
++
++
++def label_panel(tmp_path, phase="done", pixels=36*170):
++    from base64 import b64encode
++    calls, now = [], [10]
++    def bridge(request):
++        calls.append(request)
++        if request["operation"] == "label-preview":
++            return dict(state="preview", token="a"*64, ttl=90, host="probe-01", mac="020000000001",
++                        raster=b64encode(b"\xff"*pixels).decode(), printer="Example · USB · 40 × 24 mm")
++        return dict(state="queued" if request["operation"] == "label-print" else "observed")
++    p = Panel(tmp_path / "config", tmp_path / "snapshot", power_client=bridge, clock=lambda: now[0])
++    p.enabled, p.age, p.problem, p.page = True, 1, "", 1
++    row = dict(serial="a", name="probe-01", phase=phase, state="fail" if phase == "failed" else "ok",
++               label_ref="7:"+"b"*64, image="example.img")
++    port = dict(name="Gi0/1", port_id="9:3", serials=["a"], state="module", link_up=True)
++    p.data = dict(switches=[dict(name="sw", blocks=[dict(rows=1, ports=[port])])], modules=[row])
++    menu = TouchMenu(p)
++    def tap(action):
++        l, t, r, b = next(box for box, value in menu.targets if value == action)
++        menu.tap((l+r)//2, (t+b)//2)
++        menu.frame()
++    menu.frame()
++    tap(("row", "0:Gi0/1"))
++    return menu, tap, row, port, now, calls
++
++
++def test_panel_label_from_port_and_device_preview_before_send_and_poll_without_resending(tmp_path):
++    menu, tap, row, port, now, calls = label_panel(tmp_path)
++    show = ("label", (row["label_ref"], "case"))
++    tap(show)
++    assert menu.labels.image.size == (283, 170)
++    assert not any(a[0] == "page" for _, a in menu.targets)
++    tap(("key", "KEY2"))
++    tap(("port_device", "a"))
++    tap(("tab", "Run"))
++    tap(show)
++    tap(("label", (row["label_ref"], "box")))
++    assert [r["kind"] for r in calls] == ["case", "case", "box"]
++    tap(("label", "send"))
++    assert calls[-1] == dict(operation="label-print", token="a"*64)
++    assert ("label", "send") not in [a for _, a in menu.targets]
++    now[0] += 3
++    menu.frame()
++    assert menu.labels.stage == "observed"
++    assert calls[-1] == dict(operation="label-status", token="a"*64)
++    tap(("label", "close"))
++    assert not menu.labels.stage and menu.section == "Run"
++    assert sum(r["operation"] == "label-print" for r in calls) == 1
++
++
++@pytest.mark.parametrize("pixels", [36*128, 40*160])
++def test_panel_fault_only_and_lost_print_reply_never_retries(tmp_path, pixels):
++    menu, tap, row, port, now, calls = label_panel(tmp_path, "failed", pixels)
++    tap(("label", (row["label_ref"], "fault")))
++    assert [v for _, (k, v) in menu.targets if k == "label"] == ["send"]
++    def timeout(request):
++        calls.append(request)
++        raise OSError
++    menu.panel.power_menu.client = timeout
++    tap(("label", "send"))
++    now[0] += 10
++    menu.frame()
++    assert menu.labels.stage == "unknown" and len(calls) == 2
++
++
++@pytest.mark.parametrize("change", ["expired", "replaced", "stale", "moved", "new run", "changed phase"])
++def test_panel_print_rechecks_the_selection_even_between_frame_and_tap(tmp_path, change):
++    menu, tap, row, port, now, calls = label_panel(tmp_path)
++    tap(("label", (row["label_ref"], "case")))
++    if change == "expired":
++        now[0] += 91
++    elif change == "replaced":
++        port["serials"] = ["b"]
++    elif change == "stale":
++        menu.panel.age = 60
++    elif change == "new run":
++        row["label_ref"] = "7:"+"f"*64
++    elif change == "moved":
++        row["port_id"] = "9:10"
++    else:
++        row["phase"] = "failed"
++    tap(("label", "send"))
++    assert menu.labels.stage == "rejected" and len(calls) == 1
++
++
++def test_panel_blocks_invalid_bitmap_and_hides_print_for_shared_ports_old_snapshots_and_active_runs(tmp_path):
++    menu, tap, row, port, now, calls = label_panel(tmp_path, pixels=2)
++    tap(("label", (row["label_ref"], "case")))
++    assert menu.labels.stage == "rejected"
++    tap(("key", "KEY2"))
++    port["serials"].append("b")
++    menu.panel.data["modules"].append(dict(row, serial="b"))
++    menu.frame()
++    assert not any(a[0] == "label" for _, a in menu.targets)
++    tap(("section", "members"))
++    tap(("port_device", "a"))
++    row["phase"] = "verify"
++    menu.frame()
++    assert not any(a[0] == "label" for _, a in menu.targets)
++    row["phase"] = "done"
++    del row["label_ref"]
++    menu.frame()
++    assert not any(a[0] == "label" for _, a in menu.targets)
 +
 +
 +def test_choose_each_module_review_its_run_and_return_to_same_port(tmp_path, monkeypatch):
