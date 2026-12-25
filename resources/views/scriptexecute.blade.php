@@ -118,7 +118,6 @@ progress_stop() {
 @if (!empty($usbBatchId))
 @include('scriptexecute.usb-batch-wait', ['usbBatchInclude' => true, 'serial' => $cm->serial])
 @endif
-@include('scriptexecute.leds', ['serial' => $cm->serial])
 @if (!empty($cm->progress_plan))
 # The same frozen weights as the dashboard, separate from the four-field
 # screen state so that older Utility OS builds keep their original protocol.
@@ -126,6 +125,7 @@ if [ "${CMP_HDMI:-0}" = 1 ]; then
     printf '%s\n' '{{ implode(' ', array_map(fn ($stage) => (int) ($cm->progress_plan[$stage] ?? 0), ['preinstall', 'write', 'verify', 'postinstall', 'firstboot'])) }}' 2>/dev/null > /run/cmprovision-screen-plan || :
 fi
 @endif
+@include('scriptexecute.leds', ['serial' => $cm->serial])
 @if (!empty($usbBatchId))
 # Project scripts, including background jobs, inherit the lock until they finish.
 exec 8>> "$USB_BATCH_LOCK" || exit 1
