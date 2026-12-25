@@ -1,3 +1,16 @@
+cmprovision4 (2.31.7) trixie; urgency=medium
+
+  * Bundle Utility OS 2026.12.3 with CM4 USB fallback, full read-back
+    and an HDMI progress display alongside the live module log.
+  * Add a signed S3 image catalog, scoped REST and MCP controls,
+    and optional NetBox inventory updates.
+  * Print case, box and fault labels with NIIMBOT and Brother printers.
+    Add batch printing and HyperPixel actions.
+  * Check image files before re-provisioning and retire restored print
+    and inventory jobs. Keep the station display live across clock jumps.
+
+ -- cmprovision contributors <cmprovision@localhost>  Fri, 25 Dec 2026 22:12:00 +0000
+
 cmprovision4 (2.31.6) trixie; urgency=medium
 
   * Show diagnosed failures in the web lists and on station displays.
