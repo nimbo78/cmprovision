@@ -27,6 +27,7 @@ def decode_request(raw):
         validate_schedule(value['policy'])
         return value
     if value.get('action') == 'space':
+        if value == {'action': 'space', 'component': 'application'}: return value
         if ((set(value) == {'action', 'candidate'} and matches(r'[0-9a-f]{64}', value['candidate']))
                 or (set(value) == {'action', 'operation'} and matches(ID_RE, value['operation']))):
             return value
@@ -95,6 +96,9 @@ class Broker:
         if action == 'space':
             status = self.store.snapshot()
             if status['pending']: raise UpdateError('Wait for maintenance to finish before reviewing another update.')
+            # Storage can preview the next application snapshot before a release is downloaded.
+            if request == {'action': 'space', 'component': 'application'}:
+                return self._snapshot_space(None)
             if 'candidate' in request:
                 if any(row['id'] == request['candidate'] and row['release']['component'] == 'application' for row in status['ready']):
                     return self._snapshot_space(None)

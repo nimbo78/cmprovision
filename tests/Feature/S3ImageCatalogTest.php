@@ -123,6 +123,32 @@ class S3ImageCatalogTest extends TestCase
         $this->assertDatabaseCount('images', 2);
     }
 
+    public function test_catalog_reuses_a_verified_local_image_without_changing_provenance(): void
+    {
+        $image = new Image;
+        $image->filename = 'other.img.gz';
+        $image->filename_extension = 'gz';
+        $image->filename_on_server = bin2hex(random_bytes(20)).'.gz';
+        $image->source_type = 'github';
+        $image->sha256 = $this->entry['sha256'];
+        $image->uncompressed_sha256 = hash('sha256', gzdecode($this->store->data));
+        $image->uncompressed_size = strlen(gzdecode($this->store->data));
+        $image->save();
+        file_put_contents($image->imagepath(), $this->store->data);
+        Livewire::test(ImageSources::class)->set('tab', 's3')->assertSee('On station')->call('fetchS3', 0);
+        $this->assertSame('github', Image::sole()->source_type);
+        Queue::assertNothingPushed();
+        $image->source_type = null;
+        $image->save();
+        $this->assertSame([$image->sha256], $this->store->installed([$this->entry]));
+        file_put_contents($image->imagepath(), str_repeat('!', strlen($this->store->data)));
+        Livewire::test(ImageSources::class)->set('tab', 's3')->assertSee('On station')
+            ->call('fetchS3', 0)->assertDispatched('image-sources-closed');
+        $this->assertDatabaseCount('images', 2);
+        file_put_contents($image->imagepath(), 'short');
+        $this->assertSame([], $this->store->installed([$this->entry]));
+    }
+
     public function test_retry_rechecks_current_bytes_instead_of_trusting_a_previous_worker(): void
     {
         Livewire::test(ImageSources::class)->set('tab', 's3')->call('fetchS3', 0);

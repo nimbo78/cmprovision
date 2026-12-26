@@ -106,7 +106,7 @@
                                 @elseif (!$i->splitReady() && !$i->splitPreparing() && $i->splitNeeded())
                                 <button wire:click="retrySplit({{ $i->id }})" class="cmp-btn cmp-btn-secondary cmp-btn-small">Retry pieces</button>
                                 @endif
-                                <x-row-action icon="delete" :label="'Delete image '.$i->filename" wire:click="delete({{ $i->id }})" wire:confirm="Delete this image and its files? Images used by projects or current runs stay protected." />
+                                <x-row-action icon="delete" :label="'Delete image '.$i->filename" wire:click="delete({{ $i->id }})" wire:confirm="Delete this image and its files? Images used by projects or current runs stay protected.{{ \App\Services\ImageRemoval::linked($i) ? ' A rollback point keeps its own reference until expiry.' : '' }}" />
                             </div></td>
                         </tr>
                         @empty

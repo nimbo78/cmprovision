@@ -98,6 +98,27 @@ class ConvertImageArchiveTest extends TestCase
         return $fresh;
     }
 
+    public function test_distinct_zip_sources_are_remembered_after_deduplicating_the_repacked_image(): void
+    {
+        $sizes = [];
+        foreach (['one.img', 'two.img'] as $name) {
+            $zip = $this->archive([$name => $this->disk]);
+            $hash = hash_file('sha256', $zip);
+            $sizes[$hash] = filesize($zip);
+            $image = $this->convert($this->repacking($zip, ['expected_sha256'=>$hash]));
+            try {
+                app(ImageDownloads::class)->start('url', 'https://example.org/other.zip', 'other.zip', [],
+                    filesize($zip), ['sha256'=>$hash], false);
+                $this->fail('A repacked archive is still being verified.');
+            } catch (\App\Support\ImageSourceException $error) {
+                $this->assertStringContainsString('already being fetched', $error->getMessage());
+            }
+            (new ComputeSHA256($image))->handle();
+        }
+        $this->assertDatabaseCount('images', 1);
+        $this->assertEqualsCanonicalizing(array_keys($sizes), array_keys(Image::localArchives($sizes)));
+    }
+
     public function test_the_image_in_the_archive_becomes_an_img_gz_that_unpacks_to_the_same_bytes_and_the_archive_goes()
     {
         $archive = $this->archive(['wlanpi-os-v3.4.4.img' => $this->disk]);

@@ -265,6 +265,7 @@ class StationUpdatesTest extends TestCase
             ->assertDontSee('Disk space estimate')
             ->call('begin', 'apply', $id)->assertSet('open', true)->assertSee('Disk space estimate')
             ->assertSee('Recovery storage')->assertSee('Package filesystem')
+            ->assertSee('Stop USB Prep')
             ->assertSee('Required')->assertSee('Free now')->assertSee('Potential release')->assertSee('Shortfall')
             ->assertSee('1.00 GiB')->assertSee('512.0 MiB')->assertSee('256.0 MiB')->assertSee('64.0 MiB')->assertSee('128.0 MiB')
             ->assertSee('Recheck space')->assertDontSeeHtml('wire:click="confirm"')

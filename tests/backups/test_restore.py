@@ -210,6 +210,32 @@ class RestoreTest(unittest.TestCase):
         system._remove('etc/value'); system._remove('etc/value')
         self.assertFalse((self.root/'etc/value').exists())
 
+    def test_restore_reuses_only_verified_updater_links_and_does_not_overwrite_recovery_data(self):
+        from unittest.mock import patch
+        name = 'var/lib/cmprovision/public/uploads/'+'a'*40+'.gz'
+        path = self.root/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'old image')
+        source = self.root/'archive-image'
+        source.write_bytes(b'old image')
+        operation = self.root/'var/lib/cmprovision-updates/private/recovery'/('a'*32)
+        operation.mkdir(parents=True, mode=0o700)
+        pin = operation/('pin-'+path.name)
+        unrelated = self.root/'another-link'
+        unrelated.hardlink_to(path)
+        with patch('update_system.IMAGE_OWNER', os.getuid()), source.open('rb') as stream:
+            with self.assertRaises(UpdateError):
+                self.module.write_file(self.root, name, stream)
+            unrelated.unlink()
+            pin.hardlink_to(path)
+            self.module.write_file(self.root, name, stream)
+            self.assertTrue(path.samefile(pin))
+        source.write_bytes(b'new image')
+        with patch('update_system.IMAGE_OWNER', os.getuid()), source.open('rb') as stream:
+            self.module.write_file(self.root, name, stream)
+        self.assertEqual(path.read_bytes(), b'new image')
+        self.assertEqual(pin.read_bytes(), b'old image')
+
     def test_application_restore_replaces_storage_and_checks_sqlite_as_www_data(self):
         import sqlite3
         import subprocess

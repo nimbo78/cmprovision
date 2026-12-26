@@ -247,7 +247,7 @@ class LinuxRestoreSystem(LinuxBackupSystem):
                 for leaf in files:
                     path = Path(current)/leaf; name = path.relative_to(source).as_posix()
                     with safe_open(source, name) as stream:
-                        write_file(self.root, APP+'/'+name, lambda output: shutil.copyfileobj(stream, output, 1024**2), path.stat().st_mode & 0o777, 33, 33)
+                        write_file(self.root, APP+'/'+name, stream, path.stat().st_mode & 0o777, 33, 33)
         if self.command(['/usr/sbin/runuser', '-u', 'www-data', '--', '/usr/bin/sqlite3', app/'database/database.sqlite', 'PRAGMA quick_check;'], timeout=120) != 'ok':
             raise UpdateError('The restored database failed its integrity check.')
 

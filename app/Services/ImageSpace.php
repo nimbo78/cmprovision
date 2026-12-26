@@ -97,6 +97,32 @@ class ImageSpace
         return $sum;
     }
 
+    /** Prefer a copy already needed by a project or a run. Never label the last copy as redundant. */
+    public function inventory(): array
+    {
+        $unused = $this->unused()->keyBy('id');
+        $bytes = ['originals'=>0, 'pieces'=>0, 'partial'=>0];
+        $seen = $copies = [];
+        $linked = 0;
+        $images = Image::orderBy('id')->get()->sortBy(fn ($image) => (int) $unused->has($image->id));
+        foreach ($images as $image) {
+            $path = $image->imagepath();
+            foreach ([[$path, 'originals'], [$image->splitPath(), 'pieces'], [$path.'.part', 'partial'],
+                [$path.'.gz.part', 'partial']] as [$file, $bucket]) {
+                if (!$file || is_link($file) || !is_file($file)) continue;
+                $bytes[$bucket] += (int) filesize($file);
+            }
+            if (ImageRemoval::linked($image)) $linked++;
+            if (!$image->isReady() || !$image->uncompressed_sha256 || !$image->hasLocalFile()
+                || !preg_match('/\A[0-9a-f]{64}\z/', (string) $image->sha256)) continue;
+            $key = $image->sha256.':'.$image->filesize();
+            if (isset($seen[$key]) && $unused->has($image->id)) $copies[$image->id] = $seen[$key];
+            $seen[$key] ??= $image->id;
+        }
+        return ['count'=>$images->count(), 'bytes'=>$bytes, 'linked'=>$linked, 'copies'=>$copies,
+            'unused'=>$unused, 'available'=>$this->bytes($unused)];
+    }
+
     /* Images nobody needs: in no project, not on their way, not in a run of a module that is not over. A failed fetch counts: it has nothing worth keeping. */
     public function unused(): Collection
     {
@@ -114,6 +140,6 @@ class ImageSpace
             $query->whereNull('download_state')->orWhere('download_state', 'failed');
         })->get()->reject(function (Image $image) use ($taken, $ids, $names) {
             return in_array($image->id, $taken, true) || in_array($image->id, $ids, true) || in_array($image->filename, $names, true);
-        })->reject(fn (Image $image) => ImageRemoval::blocker($image) !== null)->values();
+        })->reject(fn (Image $image) => $image->splitPreparing() || $image->uploadPending() || ImageRemoval::linked($image))->values();
     }
 }

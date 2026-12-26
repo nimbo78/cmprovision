@@ -8,6 +8,7 @@ use App\Jobs\DownloadImage;
 use App\Models\Image;
 use App\Support\ImageSourceException;
 use App\Support\ImageUrlGuard;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /** The entry of the images from the internet: a request becomes a queued image and a chain of jobs; a failed one can go on; a deleted one is cancelled */
@@ -44,15 +45,6 @@ class ImageDownloads
         if (empty($checksums['sha256']) && empty($checksums['uncompressed']) && !$unverifiedOk) {
             throw new ImageSourceException('No published checksum for this file: tick "Add without a checksum" to take it anyway.', true);
         }
-        if ($refusal = $this->space->refusal($size, $extension === 'zip')) {
-            throw new ImageSourceException($refusal, true);
-        }
-        foreach (Image::whereIn('download_state', ImageSpace::IN_FLIGHT)->get() as $other) {
-            if ($other->download_url === $url) {
-                throw new ImageSourceException('This file is already being fetched.', true);
-            }
-        }
-
         $image = new Image;
         $image->filename = $filename;
         $image->filename_extension = $extension;
@@ -71,7 +63,32 @@ class ImageDownloads
         $image->expected_sha256 = $checksums['sha256'] ?? null;
         $image->expected_uncompressed_sha256 = $checksums['uncompressed'] ?? null;
         $image->checksum_source = $checksums['source'] ?? (empty($checksums['sha256']) && empty($checksums['uncompressed']) ? 'none' : 'user');
-        $image->save();
+        $digest = strtolower((string) $image->expected_sha256);
+        $match = $digest ? [$digest => $size] : [];
+        $checked = [];
+        // Reading a full image must not hold SQLite's write lock.
+        foreach (Image::localArchives($match)[$digest] ?? [] as $id => $local) {
+            $checked[$id] = [ImageRemoval::revision($local), $local->matchesStoredHash()];
+        }
+        // SQLite uses an immediate write transaction. Two tabs cannot reserve the same archive.
+        DB::transaction(function () use ($image, $size, $extension, $url, $digest, $match, $checked) {
+            foreach (Image::localArchives($match)[$digest] ?? [] as $id => $local) {
+                if (($checked[$id][0] ?? null) !== ImageRemoval::revision($local))
+                    throw new ImageSourceException('The local image changed. Check it again.', true);
+                if ($checked[$id][1])
+                    throw new ImageSourceException('This image is already on the station (#'.$id.').', true);
+            }
+            foreach (Image::whereIn('download_state', ImageSpace::IN_FLIGHT)->get() as $other) {
+                if ($other->download_url === $url || ($digest && ($digest === strtolower((string) $other->expected_sha256)
+                    || array_key_exists($digest, $other->zipArchives())))) {
+                    throw new ImageSourceException('This file is already being fetched.', true);
+                }
+            }
+            if ($refusal = $this->space->refusal($size, $extension === 'zip')) {
+                throw new ImageSourceException($refusal, true);
+            }
+            $image->save();
+        });
 
         DownloadImage::dispatch($image);
 

@@ -4,6 +4,8 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+import os
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[2] / 'tools/station-storage.py'
 
@@ -26,7 +28,8 @@ class StorageTest(unittest.TestCase):
         result=self.storage.collect({'application':app,'uploads':uploads}, app=app, runner=run)
         self.assertEqual(result['schema'],1)
         self.assertEqual(result['categories']['uploads']['bytes'],4096)
-        self.assertEqual(result['snapshot']['required'],4096*2+128*1024**2)
+        self.assertEqual(result['snapshot'], {'shared': 0})
+        self.assertEqual(len(commands), 2)
         self.assertTrue(all(command[0]=='/usr/bin/du' for command in commands))
         self.assertIn('--exclude='+str(uploads), commands[0])
 
@@ -39,6 +42,21 @@ class StorageTest(unittest.TestCase):
             result=self.storage.measure(path, runner=run)
             self.assertIsNone(result['bytes'])
             self.assertEqual(result['state'],'unknown')
+
+    def test_rollback_counts_only_extra_blocks_shared_with_uploads(self):
+        app = self.root/'app'
+        uploads = app/'public/uploads'
+        uploads.mkdir(parents=True)
+        recovery = self.root/'rollback'
+        recovery.mkdir()
+        source = uploads/'demo-arm64.img.xz'
+        source.write_bytes(b'a'*65536)
+        (recovery/'pin-demo-arm64.img.xz').hardlink_to(source)
+        (uploads/'temp.gz.part').write_bytes(b't'*16384)
+        with patch('update_system.IMAGE_OWNER', os.getuid()):
+            result = self.storage.collect({'uploads':uploads, 'update_recovery':recovery}, app=app)
+        self.assertEqual(source.stat().st_blocks * 512, result['snapshot']['shared'])
+        self.assertLess(result['categories']['update_recovery']['bytes'], source.stat().st_blocks * 512)
 
     def test_missing_directory_is_zero_but_timeout_is_unknown(self):
         self.assertEqual(self.storage.measure(self.root/'absent')['bytes'],0)

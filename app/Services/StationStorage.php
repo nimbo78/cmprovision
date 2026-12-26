@@ -7,10 +7,10 @@ use Symfony\Component\Process\Process;
 /** Root measures fixed directories; DB-backed image decisions remain under www-data. */
 class StationStorage
 {
-    const CACHE_KEY = 'station-storage-status-v1';
-    const CATEGORIES = ['application'=>'Application and data (without uploads)', 'uploads'=>'Image files, pieces and partial downloads',
-        'package_backups'=>'OS and package backups (/var/backups)', 'update_recovery'=>'Updater recovery snapshot',
-        'update_downloads'=>'Updater download cache', 'full_backups'=>'Full backups and backup working files'];
+    const CACHE_KEY = 'station-storage-status-v3';
+    const CATEGORIES = ['application'=>'Application and data', 'uploads'=>'Uploads',
+        'package_backups'=>'OS and package backups', 'update_recovery'=>'Rollback points',
+        'update_downloads'=>'Update downloads', 'full_backups'=>'Backups and staging'];
 
     public function status(bool $refresh = false): array
     {
@@ -32,6 +32,8 @@ class StationStorage
                     || !(($row['bytes'] ?? null) === null || (is_int($row['bytes']) && $row['bytes'] >= 0)))
                     throw new \RuntimeException('The storage collector returned an invalid category.');
             }
+            $data['snapshot'] = app(StationUpdates::class)->spaceEstimate()
+                + ['shared' => $data['snapshot']['shared'] ?? null];
             return $data;
         });
     }

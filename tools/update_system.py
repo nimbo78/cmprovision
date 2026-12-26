@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import sqlite3
@@ -28,6 +29,114 @@ WATCHERS = ('cmprovision-wallboard.service', 'cmprovision-wallboard-display.serv
             'cmprovision-fpms.service', 'fpms-lite.service')
 PACKAGE = r'[a-z0-9][a-z0-9+.-]*(?::[a-z0-9]+)?'
 RECOVERY_DATA = ('app.tar.gz', 'database.sqlite', 'system-config.tar.gz')
+IMAGE_OWNER = pwd.getpwnam('www-data').pw_uid
+IMAGE_NAME = re.compile(r'(?:[A-Za-z0-9]{40}|[A-Za-z0-9][A-Za-z0-9_.-]{0,170}\.img)\.(?:gz|xz|bz2)')
+
+
+def image_link_device(uploads, recovery, device):
+    """A bind mount can share st_dev and still reject links across its boundary."""
+    from update_retention import mount_points
+    for mount in mount_points():
+        if uploads.is_relative_to(mount) != recovery.is_relative_to(mount) or mount.parent == uploads:
+            return None
+    return device
+
+
+def safety_image_names(store, selected):
+    # Restoring a tar member can replace a live inode. Only pin names that
+    # the selected restore also pins. Legacy readers need a complete archive.
+    if selected is None: return None
+    backup = store.operation(selected)['backup']
+    digest = backup.get('hashes', {}).get('images.json')
+    if not digest: return set()
+    snapshot = Path(backup['directory'])
+    if snapshot.parent != store.private/'recovery'/selected or not matches(ID_RE, selected):
+        raise UpdateError('Recovery snapshot path does not match.')
+    from update_recovery import protected
+    for directory in (snapshot.parent.parent, snapshot.parent, snapshot):
+        protected(directory, store.owner, directory=True)
+    manifest = snapshot/'images.json'
+    store._file(manifest)
+    data = manifest.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise UpdateError('Recovery image inventory changed.')
+    return set(json.loads(data))
+
+
+def linkable_image(name, info, device):
+    # Include legacy named .img archives alongside the current random names.
+    # Keep partial downloads, packages, firmware and other files in the archive.
+    return (IMAGE_NAME.fullmatch(name) and stat.S_ISREG(info.st_mode) and info.st_size > 0
+            and info.st_uid == IMAGE_OWNER and not info.st_mode & 0o002 and info.st_dev == device)
+
+
+def _image_stamp(info):
+    # A safety snapshot adds a link, which changes ctime but not the payload.
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def _pin_images(directory, allowed=None):
+    uploads = APP/'public/uploads'
+    if not uploads.exists(): return {}, {}
+    device = image_link_device(uploads, directory, directory.stat().st_dev)
+    if device is None: return {}, {}
+    result, stamps = {}, {}
+    fd = os.open(uploads, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in sorted(os.listdir(fd)):
+            if allowed is not None and name not in allowed: continue
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if not linkable_image(name, info, device): continue
+            pin = directory/('pin-'+name)
+            os.link(name, pin, src_dir_fd=fd, follow_symlinks=False)
+            stamps[pin] = _image_stamp(info)
+            if stamps[pin] != _image_stamp(pin.lstat()):
+                raise UpdateError('An image changed while preparing recovery.')
+            with pin.open('rb') as stream:
+                os.fsync(stream.fileno())
+                result[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if stamps[pin] != _image_stamp(os.stat(name, dir_fd=fd, follow_symlinks=False)):
+                raise UpdateError('An image was replaced while preparing recovery.')
+        return result, stamps
+    finally:
+        os.close(fd)
+
+
+def _image_stamps(snapshot, *, verify=False, restore=False, require_live=False):
+    """The trusted manifest is covered by the normal snapshot receipt. Its links are data only."""
+    manifest = json.loads((snapshot/'images.json').read_text())
+    if not isinstance(manifest, dict) or not manifest:
+        raise UpdateError('Invalid recovery image inventory.')
+    stamps = {}
+    for name, digest in manifest.items():
+        if not IMAGE_NAME.fullmatch(name) or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+            raise UpdateError('Invalid recovery image reference.')
+        pin = snapshot.parent/('pin-'+name)
+        info = pin.lstat()
+        if not linkable_image(name, info, snapshot.stat().st_dev):
+            raise UpdateError('Unsafe recovery image reference.')
+        if verify and file_sha256(pin) != digest:
+            raise UpdateError('Recovery image checksum failed.')
+        fd = os.open(APP/'public/uploads', os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if restore:
+                try:
+                    os.link(pin, name, dst_dir_fd=fd, follow_symlinks=False)
+                except FileExistsError:
+                    pass
+                os.fsync(fd)
+            # Reject collisions before changing packages, not just when relinking.
+            try:
+                live = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                if restore or require_live: raise UpdateError('A recovery image disappeared.')
+            else:
+                if not os.path.samestat(info, live):
+                    raise UpdateError('Another file occupies a recovery image path.')
+        finally:
+            os.close(fd)
+        stamps[pin] = _image_stamp(info)
+    return stamps
 
 
 def file_sha256(path):
@@ -296,11 +405,18 @@ class LinuxSystem:
             destination.flush()
             os.fsync(destination.fileno())
         self.store.update(identity, state='snapshot-writing', message=SNAPSHOT_MESSAGES['snapshot-writing'])
+        selected = self.store.operation(identity)['request'].get('operation')
+        images, image_stamps = _pin_images(directory, safety_image_names(self.store, selected))
         self.command(['/usr/sbin/cmprovision-backup', '--with-uploads', '--keep', '1', directory],
                      timeout=1800, strict_snapshot=True)
         snapshots = [path for path in directory.iterdir() if path.is_dir() and not path.is_symlink()]
         if len(snapshots) != 1: raise UpdateError('Could not identify the completed recovery snapshot.')
         snapshot = snapshots[0]
+        if images:
+            with (snapshot/'images.json').open('x') as stream:
+                json.dump(images, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
         if (snapshot/'.incomplete').exists() or not list(snapshot.glob('cmprovision4_*.deb')):
             raise UpdateError('The recovery snapshot has no reinstallable application package.')
         if self.package('fpms-lite'):
@@ -330,6 +446,8 @@ class LinuxSystem:
             raise UpdateError('Could not write the recovery snapshot to stable storage.') from error
         if stamps != self._snapshot_stamps(identity, snapshot, names):
             raise UpdateError('The recovery snapshot changed during verification.')
+        if images and image_stamps != _image_stamps(snapshot, require_live=True):
+            raise UpdateError('A shared image changed during verification.')
         return {'directory': str(snapshot), 'identity': identity,
                 'hashes': {name: hashes[snapshot/name] for name in names}, 'restore_sha256': hashes[restore]}
 
@@ -401,6 +519,13 @@ class LinuxSystem:
         if (file_sha256(snapshot.parent/'restore.sh') != backup['restore_sha256']
                 or any(file_sha256(snapshot/name) != digest for name, digest in hashes.items())):
             raise UpdateError('Recovery snapshot checksum failed.')
+        if 'images.json' in hashes:
+            try:
+                stamps.update(_image_stamps(snapshot, verify=True))
+            except UpdateError:
+                raise
+            except (OSError, ValueError) as error:
+                raise UpdateError('The recovery images are missing or unreadable.') from error
         self._check_snapshot_contents(backup['identity'], snapshot, hashes)
         return stamps
 
@@ -410,7 +535,10 @@ class LinuxSystem:
         if verified is None: verified = self.validate_backup(backup)
         # The worker lock protects the selected source from pruning. Recheck the protected
         # files after taking the safety copy without decompressing the entire library twice.
-        if verified != self._snapshot_stamps(backup['identity'], snapshot, backup['hashes']):
+        current = self._snapshot_stamps(backup['identity'], snapshot, backup['hashes'])
+        if 'images.json' in backup['hashes']:
+            current.update(_image_stamps(snapshot))
+        if verified != current:
             raise UpdateError('The recovery snapshot changed after verification.')
         helper = directory/'restore.sh'
         if safety is not None:
@@ -440,6 +568,8 @@ class LinuxSystem:
         packages = sorted(snapshot/name for name in backup['hashes'] if name.endswith('.deb'))
         if before_mutation: before_mutation()
         self.command(['/usr/bin/dpkg', '--force-confold', '-i', *packages], timeout=1800)
+        if 'images.json' in backup['hashes']:
+            _image_stamps(snapshot, restore=True)
         self.command(['/bin/sh', helper, '--force', data], timeout=1800, strict_snapshot=True)
         from update_recovery import restore_trust
         restore_trust(self.store, backup['identity'])

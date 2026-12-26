@@ -8,6 +8,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from update_system import image_link_device, linkable_image
+
 APP = Path('/var/lib/cmprovision')
 PATHS = {
     'application': APP,
@@ -33,7 +36,7 @@ def path_state(path):
     return 'measured'
 
 
-def measure(path, runner=subprocess.run, exclude=None, timeout=2):
+def measure(path, runner=subprocess.run, exclude=None, timeout=2, shared=None):
     path = Path(path)
     state = path_state(path)
     if state != 'measured':
@@ -42,11 +45,13 @@ def measure(path, runner=subprocess.run, exclude=None, timeout=2):
     if exclude is not None:
         argv.append('--exclude='+str(exclude))
     try:
-        result = runner([*argv, '--', str(path)], capture_output=True, text=True, timeout=timeout)
-        value = result.stdout.split()[0] if result.returncode == 0 else ''
+        # A single du invocation counts links shared with uploads on the uploads side only.
+        first = [str(shared)] if shared and path_state(shared) == 'measured' else []
+        result = runner([*argv, '--', *first, str(path)], capture_output=True, text=True, timeout=timeout)
+        value = result.stdout.splitlines()[-1].split()[0] if result.returncode == 0 else ''
         if value.isdigit():
             return {'bytes': int(value), 'state': 'measured'}
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, IndexError, subprocess.TimeoutExpired):
         pass
     return {'bytes': None, 'state': 'unknown'}
 
@@ -64,6 +69,23 @@ def filesystem(path):
         return None
 
 
+def shared_blocks(uploads, recovery):
+    if not uploads or not recovery or path_state(uploads) != 'measured' or path_state(recovery) == 'unknown':
+        return 0
+    try:
+        while not recovery.exists(): recovery = recovery.parent
+        device = image_link_device(uploads, recovery, recovery.stat().st_dev)
+        blocks = {}
+        with os.scandir(uploads) as files:
+            for entry in files:
+                info = entry.stat(follow_symlinks=False)
+                if linkable_image(entry.name, info, device):
+                    blocks[info.st_ino] = info.st_blocks * 512
+        return sum(blocks.values())
+    except OSError:
+        return 0
+
+
 def collect(paths=None, app=APP, runner=subprocess.run):
     paths = PATHS if paths is None else paths
     started = time.monotonic()
@@ -71,14 +93,11 @@ def collect(paths=None, app=APP, runner=subprocess.run):
     for key, path in paths.items():
         remaining = 12-(time.monotonic()-started)
         categories[key] = (measure(path, runner, exclude=paths.get('uploads') if key == 'application' else None,
+                                   shared=paths.get('uploads') if key == 'update_recovery' else None,
                                    timeout=min(2, remaining)) if remaining > 0 else {'bytes': None, 'state': 'unknown'})
-    remaining = 12-(time.monotonic()-started)
-    app_size = measure(app, runner, timeout=min(2, remaining))['bytes'] if remaining > 0 else None
-    space = filesystem(paths.get('update_recovery', app))
-    required = app_size*2+128*1024**2 if app_size is not None else None
+    shared = shared_blocks(paths.get('uploads'), paths.get('update_recovery'))
     return {'schema': 1, 'measured_at': int(time.time()), 'filesystem': filesystem(app), 'categories': categories,
-            'snapshot': {'required': required, 'free': space['free'] if space else None,
-                         'sufficient': space['free'] >= required if space and required is not None else None}}
+            'snapshot': {'shared': shared}}
 
 
 if __name__ == '__main__':

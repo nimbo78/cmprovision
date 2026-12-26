@@ -113,7 +113,7 @@ class RecoveryMigrationTest(unittest.TestCase):
 
 
 class BrokerTest(unittest.TestCase):
-    def test_space_preview_is_read_only_and_bound_to_an_application_candidate_or_recovery(self):
+    def test_space_preview_is_read_only_for_storage_candidate_or_recovery(self):
         candidate, previous = 'a'*64, 'b'*32
         status = {'ready': [{'id': candidate, 'release': {'component': 'application'}}],
                   'recoveries': [{'id': previous, 'component': 'application'}], 'pending': None}
@@ -129,7 +129,14 @@ class BrokerTest(unittest.TestCase):
             status['ready'][0]['release']['component'] = 'utility-os'
             for req in ({'action': 'space', 'candidate': candidate}, {'action': 'space', 'operation': 'c'*32}):
                 with self.assertRaises(UpdateError): broker.request(req)
-            self.assertEqual(2, preview.call_count)
+            storage = decode_request('{"action":"space","component":"application"}')
+            self.assertEqual(plan, broker.request(storage))
+            preview.assert_called_with(None)
+            status['pending'] = {'id': previous}
+            with self.assertRaises(UpdateError): broker.request(storage)
+            self.assertEqual(3, preview.call_count)
+        for bad in ({}, {'component': 'utility-os'}, {'component': 'application', 'operation': previous}):
+            with self.assertRaises(UpdateError): decode_request(json.dumps(dict(action='space', **bad)))
         for bad in ({'operation': '../backup'}, {'candidate': candidate, 'operation': previous}, {'candidate': []}):
             with self.assertRaises(UpdateError): decode_request(json.dumps(dict(action='space', **bad)))
         store.begin.assert_not_called()

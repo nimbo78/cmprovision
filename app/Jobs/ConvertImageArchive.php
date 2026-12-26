@@ -125,6 +125,12 @@ class ConvertImageArchive implements ShouldQueue
         $image->sha256 = '';
         $image->uncompressed_sha256 = null;
         $image->uncompressed_size = null;
+        if ($image->expected_sha256) {
+            $source = json_decode((string) $image->source, true) ?: [];
+            $source['archive_sha256'] = strtolower($image->expected_sha256);
+            $source['archive_size'] = $image->download_total;
+            $image->source = json_encode($source, JSON_UNESCAPED_SLASHES);
+        }
         $image->expected_sha256 = null;   // the archive's sum is spent; ComputeSHA256 checks the new file by its own hashes
         $image->download_state = 'checking';
         $image->download_total = $image->download_bytes = (int) filesize($image->imagepath());
