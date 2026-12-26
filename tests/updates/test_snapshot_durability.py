@@ -1,6 +1,8 @@
 import errno
 import os
 import shutil
+import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,6 +47,109 @@ class SnapshotDurabilityTest(unittest.TestCase):
                 return read_only(argv, **options)
             self.fail(f'Unexpected system command: {argv[0]}')
         self.system.command = command
+
+    def local_image(self):
+        app = self.operation.parents[2]/'app'
+        self.enterContext(patch('update_system.APP', app))
+        self.enterContext(patch('update_system.IMAGE_OWNER', os.getuid()))
+        uploads = app/'public/uploads'
+        uploads.mkdir(parents=True)
+        path = uploads/('a'*40+'.gz')
+        path.write_bytes(b'local image')
+        return path
+
+    def test_rollback_to_a_legacy_reader_keeps_the_safety_archive_self_contained(self):
+        path = self.local_image()
+        selected = 'b'*32
+        self.store.update(self.identity, request={'action':'rollback', 'operation':selected})
+        lookup = self.store.operation
+        def operation(key):
+            if key == selected:
+                return {'previous': {'cmprovision':'2.31.7'}, 'backup':{'hashes':{'app.tar.gz':'a'*64}}}
+            return lookup(key)
+        with patch.object(self.store, 'operation', side_effect=operation):
+            receipt = self.system.backup(self.identity)
+        self.assertNotIn('images.json', receipt['hashes'])
+        self.assertEqual([], list(self.operation.glob('pin-*')))
+        self.assertEqual(1, path.stat().st_nlink)
+        self.assertTrue(self.system.validate_backup(receipt))
+
+    def test_bind_mount_uses_tar_even_if_device_number_matches(self):
+        path = self.local_image()
+        with patch('update_retention.mount_points', return_value={path.parent}):
+            receipt = self.system.backup(self.identity)
+        self.assertNotIn('images.json', receipt['hashes'])
+        self.assertEqual(1, path.stat().st_nlink)
+
+    def test_local_image_is_shared_and_recovered_without_network(self):
+        path = self.local_image()
+        (path.parent/('b'*40+'.gz')).symlink_to(path)
+        (path.parent/'upload.gz.part').write_bytes(b'partial')
+        receipt = self.system.backup(self.identity)
+        self.assertIn('images.json', receipt['hashes'])
+        self.assertTrue(path.samefile(self.operation/('pin-'+path.name)))
+        self.assertEqual(len(list(self.operation.glob('pin-*'))), 1)
+        verified = self.system.validate_backup(receipt)
+        # A safety snapshot can acquire another reference after preflight.
+        os.link(path, self.operation/'safety-link')
+        path.unlink()
+        with patch.object(self.system, 'command', return_value=''), patch('update_recovery.restore_trust'), \
+                patch.object(self.system, 'activate_utility'):
+            self.system.recover(receipt, verified=verified)
+        self.assertEqual(path.read_bytes(), b'local image')
+        self.assertTrue(path.samefile(self.operation/'safety-link'))
+
+    def test_damaged_or_missing_link_stops_before_package_changes(self):
+        path = self.local_image()
+        receipt = self.system.backup(self.identity)
+        path.write_bytes(b'wrong image')
+        with self.assertRaises(UpdateError):
+            self.system.validate_backup(receipt)
+        (self.operation/('pin-'+path.name)).unlink()
+        with self.assertRaises(UpdateError):
+            self.system.validate_backup(receipt)
+
+    def test_replaced_live_image_blocks_rollback_before_mutation(self):
+        image = self.local_image()
+        receipt = self.system.backup(self.identity)
+        verified = self.system.validate_backup(receipt)
+        image.unlink()
+        image.write_bytes(b'other image')
+        with self.assertRaisesRegex(UpdateError, 'occupies'):
+            self.system.validate_backup(receipt)
+        with self.assertRaisesRegex(UpdateError, 'occupies'):
+            self.system.recover(receipt, verified=verified)
+        self.assertEqual(image.read_bytes(), b'other image')
+
+    def test_changed_shared_image_prevents_snapshot_publication(self):
+        path = self.local_image()
+        command = self.system.command
+        def mutate(argv, **kwargs):
+            if argv[0] == '/usr/sbin/cmprovision-backup':
+                path.write_bytes(b'changed during snapshot')
+            return command(argv, **kwargs)
+        self.system.command = mutate
+        with self.assertRaisesRegex(UpdateError, 'shared image changed'):
+            self.system.backup(self.identity)
+
+    def test_only_the_local_updater_omits_pinned_files_from_the_real_tar_command(self):
+        image = self.local_image()
+        package = image.parent/'packages'
+        package.mkdir()
+        (package/'file.deb').write_bytes(b'package')
+        (image.parent/'other.gz.part').write_bytes(b'partial')
+        self.system.backup(self.identity)
+        source = (TOOLS/'backup.sh').read_text()
+        fragment = source[source.index('EXCLUDE="--exclude=$APP/public/uploads"'):]
+        fragment = fragment.split('\nfi\n', 1)[0] + '\nfi\n'
+        for strict in ('1', '0'):
+            subprocess.run(['sh', '-ec', 'flush_snapshot_output() { :; }\n'+fragment], check=True,
+                           env=dict(os.environ, APP=str(image.parents[2]), DEST=str(self.operation),
+                                    OUT=str(self.operation), STRICT=strict, WITH_UPLOADS='1'), capture_output=True)
+            with tarfile.open(self.operation/'app.tar.gz') as archive:
+                names = {Path(item).name for item in archive.getnames()}
+                self.assertEqual(image.name in names, strict == '0')
+                self.assertTrue({'file.deb','other.gz.part'} <= names)
 
     def test_invalid_identity_cannot_create_a_recovery_directory(self):
         with self.assertRaises(UpdateError):

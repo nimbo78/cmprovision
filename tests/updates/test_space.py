@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,16 @@ class SpaceTests(unittest.TestCase):
                        env=dict(os.environ, CMPROVISION_TEST_PARENT_MOUNT_NS=os.readlink('/proc/self/ns/mnt')))
         return False
 
+    def test_reusable_image_and_pieces_need_only_metadata_on_same_volume(self):
+        before = self.rows()[RECOVERY]['required']
+        with patch('update_system.IMAGE_OWNER', os.getuid()):
+            for name in ('example-arm64.img.xz', 'a'*40+'.gz'):
+                with (self.upload.parent/name).open('wb') as stream:
+                    stream.truncate(8*MIB)
+            self.assertLess(self.rows()[RECOVERY]['required']-before, MIB)
+            with patch('update_system.IMAGE_OWNER', os.getuid()+1):
+                self.assertGreaterEqual(self.rows()[RECOVERY]['required']-before, 16*MIB)
+
     def test_archived_sparse_uploads_count_apparent_bytes_only_once_on_a_shared_disk(self):
         before = self.rows()
         self.assertEqual([RECOVERY], list(before))
@@ -160,6 +171,36 @@ class SpaceTests(unittest.TestCase):
         # Even a record with backup-shaped metadata must agree with the retirement policy.
         self.store.update(identity, component='utility-os')
         self.assertEqual(0, self.rows()[RECOVERY]['reclaimable'])
+
+    def test_legacy_rollback_and_bind_mount_need_portable_image_space(self):
+        identity, _ = self.point()
+        with patch('update_system.IMAGE_OWNER', os.getuid()):
+            image = self.upload.parent/'legacy.img.gz'
+            with image.open('wb') as stream: stream.truncate(8*MIB)
+            shared = self.rows()[RECOVERY]['required']
+            portable = self.rows(selected=identity)[RECOVERY]['required']
+            self.assertGreater(portable - shared, 7*MIB)
+            with patch('update_retention.mount_points', return_value={image.parent}):
+                self.assertEqual(portable, self.rows()[RECOVERY]['required'])
+
+    def test_pins_only_release_space_after_retiring_the_library_name(self):
+        identity, snapshot = self.point()
+        image = self.upload.parent/'retired.img.gz'
+        image.write_bytes(b'a'*MIB)
+        pin = snapshot.parent/('pin-'+image.name)
+        pin.hardlink_to(image)
+        manifest = snapshot/'images.json'
+        manifest.write_text(json.dumps({image.name: hashlib.sha256(image.read_bytes()).hexdigest()}))
+        backup = self.store.operation(identity)['backup']
+        backup['hashes'] = {'images.json': hashlib.sha256(manifest.read_bytes()).hexdigest()}
+        self.store.update(identity, backup=backup, state='succeeded')
+        with patch('update_system.IMAGE_OWNER', os.getuid()):
+            self.assertEqual(0, self.rows()[RECOVERY]['reclaimable'])
+            image.unlink()
+            self.assertEqual(pin.stat().st_blocks*512, self.rows()[RECOVERY]['reclaimable'])
+            self.assertEqual(0, self.rows(selected=identity)[RECOVERY]['reclaimable'])
+            manifest.write_bytes(b'{}')
+            self.assertEqual(0, self.rows()[RECOVERY]['reclaimable'])
 
     def test_replacement_credits_only_owned_unshared_blocks_and_keeps_rollback_source(self):
         identity, snapshot = self.point()

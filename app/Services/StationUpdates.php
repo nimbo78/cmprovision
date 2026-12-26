@@ -104,7 +104,7 @@ class StationUpdates
         return $review;
     }
 
-    private function spaceEstimate(array $target): array
+    public function spaceEstimate(array $target = ['component' => 'application']): array
     {
         $unavailable = ['sufficient' => false, 'volumes' => [], 'error' => 'The local updater returned an incomplete estimate.'];
         try {

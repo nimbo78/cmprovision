@@ -150,6 +150,17 @@ EXCLUDE="--exclude=$APP/public/uploads"
 # shellcheck disable=SC2086
 set -- --exclude="$APP/database/database.sqlite*" --exclude="$APP/storage/framework/configuration-transfer" $EXCLUDE "$APP"
 if [ "$STRICT" = 1 ]; then
+    # Only the updater's private snapshot has pinned image files. Ordinary
+    # --with-uploads archives must remain portable and self-contained.
+    if [ "$WITH_UPLOADS" = 1 ]; then
+        for pin in "$DEST"/pin-*; do
+            [ -f "$pin" ] && [ ! -L "$pin" ] || continue
+            name=${pin##*/pin-}
+            case "$name" in ''|*[!A-Za-z0-9._-]*) exit 1 ;; esac
+            [ "$pin" -ef "$APP/public/uploads/$name" ] || exit 1
+            set -- "--exclude=$APP/public/uploads/$name" "$@"
+        done
+    fi
     { tar czf - "$@"; flush_snapshot_output; } > "$OUT/app.tar.gz"
 else
     tar czf "$OUT/app.tar.gz" --warning=no-file-changed "$@" || [ $? = 1 ]

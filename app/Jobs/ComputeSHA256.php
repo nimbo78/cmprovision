@@ -10,6 +10,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use App\Models\Image;
 use App\Services\ImageVerification;
+use App\Services\ImageRemoval;
+use Illuminate\Support\Facades\DB;
 
 class ComputeSHA256 implements ShouldQueue
 {
@@ -47,6 +49,7 @@ class ComputeSHA256 implements ShouldQueue
         /* An image fetched from the internet (2.8.0) is checked here, last: it is ready only when what it is is what was published.
            An uploaded image has no source and none of this applies. */
         $fetched = $this->image->source_type !== null && $this->image->download_state === 'checking';
+        $newFile = !$this->image->sha256;
 
         if (!$this->image->sha256)
         {
@@ -76,13 +79,48 @@ class ComputeSHA256 implements ShouldQueue
             {
                 return $this->reject('The unpacked image does not match the published checksum: its sha256 is '.$this->image->uncompressed_sha256.', the published one is '.strtolower($this->image->expected_uncompressed_sha256).'.');
             }
+        }
+
+        if ($newFile && $this->discardDuplicate()) return;
+
+        if ($fetched) {
             $this->image->download_state = null;
             $this->image->download_error = null;
             $this->image->save();
         }
     }
 
-    /* what was fetched is not what was published: it is deleted, and the image says why (Retry fetches it again from the start) */
+    /** Uploads and URLs without checksums cannot be compared until the worker has checked them. */
+    private function discardDuplicate(): bool
+    {
+        $incoming = $this->image;
+        if (!$incoming->hasLocalFile()) return false;
+        $revision = ImageRemoval::revision($incoming);
+        $original = Image::ready()->where('id', '<', $incoming->id)->where('sha256', $incoming->sha256)
+            ->where('uncompressed_sha256', $incoming->uncompressed_sha256)->orderBy('id')->get()
+            ->first(fn ($other) => $other->hasLocalFile() && $other->filesize() === $incoming->filesize());
+        if (!$original || $original->filename_on_server === $incoming->filename_on_server) return false;
+        // Never discard good bytes in favour of a damaged file with a stale DB hash.
+        $stamp = @stat($original->imagepath());
+        if (!$stamp || @hash_file('sha256', $original->imagepath()) !== $incoming->sha256) return false;
+
+        return DB::transaction(function () use ($original, $incoming, $stamp, $revision) {
+            $kept = Image::ready()->find($original->id);
+            $new = Image::find($incoming->id);
+            if (!$kept || !$new || !$kept->hasLocalFile() || $kept->sha256 !== $incoming->sha256
+                || $kept->uncompressed_sha256 !== $incoming->uncompressed_sha256
+                || $kept->filename_on_server !== $original->filename_on_server || $revision !== ImageRemoval::revision($new)
+                || $new->split_filename || ImageRemoval::linked($new) || ImageRemoval::blocker($new)) return false;
+            $now = @stat($kept->imagepath());
+            foreach (['dev','ino','size','mtime','ctime'] as $key) {
+                if (!$now || $now[$key] !== $stamp[$key]) return false;
+            }
+            $kept->keepZipArchives($new);
+            return (bool) $new->delete();
+        });
+    }
+
+    /* A failed download can be retried from the start. */
     protected function reject(string $why)
     {
         @unlink($this->image->imagepath());

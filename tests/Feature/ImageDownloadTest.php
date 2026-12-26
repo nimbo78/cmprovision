@@ -46,6 +46,46 @@ class ImageDownloadTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_same_published_file_cannot_be_queued_from_two_sources(): void
+    {
+        $service = app(ImageDownloads::class);
+        $sum = ['sha256' => hash('sha256', 'fixture')];
+        $service->start('github', self::URL, 'one.img.gz', [], 27, $sum, false);
+        try {
+            $service->start('url', 'https://other.example.org/os.gz', 'two.img.gz', [], 27, $sum, false);
+            $this->fail('A second job was queued.');
+        } catch (ImageSourceException $error) {
+            $this->assertStringContainsString('already being fetched', $error->getMessage());
+        }
+        $this->assertDatabaseCount('images', 1);
+        Queue::assertPushed(DownloadImage::class, 1);
+    }
+
+    public function test_duplicate_upload_keeps_original_but_does_not_trust_a_stale_hash(): void
+    {
+        $bytes = gzencode(str_repeat('x', 8192));
+        $upload = function () use ($bytes) {
+            $image = new Image;
+            $image->filename = 'manual.img.gz';
+            $image->filename_extension = 'gz';
+            $image->filename_on_server = bin2hex(random_bytes(20)).'.gz';
+            $image->sha256 = '';
+            $image->save();
+            $this->files[] = $image->imagepath();
+            file_put_contents($image->imagepath(), $bytes);
+            (new ComputeSHA256($image))->handle();
+            return $image;
+        };
+        $kept = $upload();
+        $extra = $upload();
+        $this->assertSame($kept->id, Image::sole()->id);
+        $this->assertFileDoesNotExist($extra->imagepath());
+        file_put_contents($kept->imagepath(), str_repeat('!', strlen($bytes)));
+        $good = $upload();
+        $this->assertFileExists($good->imagepath());
+        $this->assertDatabaseCount('images', 2);
+    }
+
     protected function space(int $free): void
     {
         $this->app->instance(ImageSpace::class, new ImageSpace(fn () => $free));

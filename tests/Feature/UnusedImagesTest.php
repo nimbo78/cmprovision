@@ -39,6 +39,7 @@ class UnusedImagesTest extends TestCase
         $image->filename_extension = 'gz';
         $image->filename_on_server = 'unused-'.uniqid().'.gz';
         $image->sha256 = str_repeat('a', 64);
+        $image->uncompressed_sha256 = str_repeat('b', 64);
         foreach ($attributes as $key => $value) {
             $image->$key = $value;
         }
@@ -52,6 +53,15 @@ class UnusedImagesTest extends TestCase
     protected function project(Image $image): Project
     {
         return Project::create(['name' => 'p'.$image->id, 'device' => 'cm4', 'storage' => '/dev/mmcblk0', 'image_id' => $image->id, 'label_moment' => 'never', 'verify' => false]);
+    }
+
+    public function test_bulk_delete_skips_uploads_until_both_hashes_are_ready(): void
+    {
+        $busy = $this->image('new.img.gz', 1000, ['uncompressed_sha256' => null]);
+        $ready = $this->image('ready.img.gz');
+        Livewire::test(Images::class)->call('deleteUnused');
+        $this->assertFileExists($busy->imagepath());
+        $this->assertFileDoesNotExist($ready->imagepath());
     }
 
     public function test_the_page_offers_to_delete_the_unused_images_with_their_number_and_size_and_nothing_when_all_are_in_use()

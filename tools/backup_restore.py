@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import uuid
 
@@ -287,17 +288,50 @@ def parent_fd(root, name, create=True):
         for fd in reversed(descriptors): os.close(fd)
 
 
+def _pinned_upload(root, name, info):
+    """Only recognize an upload with a second name in a protected updater directory."""
+    from update_system import linkable_image
+    from update_recovery import protected
+    leaf = name.removeprefix(APP+'/public/uploads/')
+    if leaf == name or not linkable_image(leaf, info, info.st_dev): return None
+    directory = root/'var/lib/cmprovision-updates/private/recovery'
+    try:
+        for path in (directory.parent.parent, directory.parent, directory):
+            protected(path, os.geteuid(), directory=True)
+        for operation in directory.iterdir():
+            if not re.fullmatch('[a-f0-9]{32}', operation.name): continue
+            protected(operation, os.geteuid(), directory=True)
+            pin = operation/('pin-'+leaf)
+            try:
+                if os.path.samestat(info, pin.lstat()): return pin
+            except FileNotFoundError: continue
+    except (OSError, RuntimeError): pass
+    return None
+
+
 def write_file(root, name, source, mode=0o600, uid=0, gid=0):
     with parent_fd(root, name) as (parent, leaf):
         try:
             info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1: raise UpdateError('A restore destination is not a private regular file.')
-        except FileNotFoundError: pass
+        except FileNotFoundError:
+            info = None
+        if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+            pin = _pinned_upload(root, name, info) if hasattr(source, 'read') else None
+            if not pin: raise UpdateError('A restore destination is not a private regular file.')
+            # Keep identical images shared and avoid writing a second copy. If the
+            # backup differs, atomic replacement below only changes the live name.
+            with pin.open('rb') as previous:
+                if (os.fstat(source.fileno()).st_size == info.st_size
+                        and hashlib.file_digest(source, 'sha256').digest() == hashlib.file_digest(previous, 'sha256').digest()):
+                    return
+            source.seek(0)
         temporary = '.cmprovision-restore-'+uuid.uuid4().hex
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         try:
             with os.fdopen(fd, 'wb') as output:
                 if type(source) is bytes: output.write(source)
+                elif hasattr(source, 'read'):
+                    shutil.copyfileobj(source, output, 1024**2)
                 else: source(output)
                 os.fchmod(output.fileno(), mode & 0o777)
                 os.fchown(output.fileno(), uid, gid)

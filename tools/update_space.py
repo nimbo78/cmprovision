@@ -2,6 +2,8 @@
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -71,7 +73,8 @@ def _raise(error):
     raise error
 
 
-def _archive_bytes(path, *, app=False):
+def _archive_bytes(path, *, app=False, pin_device=None):
+    from update_system import linkable_image
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode):
         if app: raise UpdateError('The installed application directory is unavailable.')
@@ -92,6 +95,9 @@ def _archive_bytes(path, *, app=False):
             if (database and name.startswith('database.sqlite')) or (framework and name == 'configuration-transfer'):
                 continue
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if app and base == path/'public/uploads' and linkable_image(name, info, pin_device):
+                total += 4096  # link and manifest entry, no second payload on this volume
+                continue
             if not stat.S_ISDIR(info.st_mode):
                 total += _tar_entry(base/name, info, hardlinks)
     return total
@@ -187,6 +193,30 @@ def _disk(label, path):
     return info.st_dev, block, max(0, usage.f_bavail)*block
 
 
+def _retired_images(snapshot_fd, operation_fd, digest):
+    """Only deleting a last, manifest-listed link releases image blocks."""
+    from update_system import linkable_image
+    if not digest: return 0
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        with os.fdopen(os.open('images.json', flags, dir_fd=snapshot_fd), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4*1024**2: return 0
+            data = stream.read()
+        if hashlib.sha256(data).hexdigest() != digest: return 0
+        images = json.loads(data)
+        if not isinstance(images, dict): return 0
+        total = 0
+        for name in images:
+            if '/' in name: continue
+            pin = os.stat('pin-'+name, dir_fd=operation_fd, follow_symlinks=False)
+            if pin.st_nlink == 1 and linkable_image(name, pin, info.st_dev):
+                total += pin.st_blocks*512
+        return total
+    except (OSError, ValueError, RecursionError):
+        return 0
+
+
 def _credits(store, selected):
     # Take only retention references under control.lock. Record lookup and observation
     # do not retire a recovery or clean up anything. Unindexed trees give no credit.
@@ -218,6 +248,7 @@ def _credits(store, selected):
             with ExitStack() as stack:
                 parent = None
                 for part in (recovery, identity, snapshot.name):
+                    operation_fd = parent
                     parent = os.open(part, DIR | os.O_NOFOLLOW, dir_fd=parent)
                     stack.callback(os.close, parent)
                     info = os.fstat(parent)
@@ -225,6 +256,7 @@ def _credits(store, selected):
                             or part == identity and info.st_mtime > store.clock()):
                         break
                 else:
+                    credits[info.st_dev] += _retired_images(parent, operation_fd, backup.get('hashes', {}).get('images.json'))
                     # Ordinary user backups and other unrecorded files never contribute.
                     # The three data members have fixed names in every supported snapshot.
                     packages = [name for name in backup.get('hashes', {})
@@ -263,7 +295,10 @@ def estimate(store, *, selected=None):
         # SQLite may journal every changed page while removing temporary setup codes.
         phase(0, database*2+database//16)
         phase(database, database)
-        saved = database + _packed(_archive_bytes(app, app=True))
+        from update_system import image_link_device, portable_safety_copy
+        pin_device = None if portable_safety_copy(store, selected) else image_link_device(
+            app/'public/uploads', store.private/'recovery', devices[0])
+        saved = database + _packed(_archive_bytes(app, app=True, pin_device=pin_device))
         saved += _packed(sum(_archive_bytes(path) for pattern in SYSTEM_CONFIG for path in ROOT.glob(pattern)))
         for name in ('cmprovision4', 'fpms-lite'):
             package = _package(name, disks[0][1])

@@ -38,7 +38,55 @@ class Image extends Model
     /** A data-only restore can leave a completed download row without its file. */
     public function hasLocalFile(): bool
     {
-        return $this->sourceStat($this->imagepath(), $this->download_total) !== null;
+        return !is_link($this->imagepath()) && $this->sourceStat($this->imagepath(), $this->download_total) !== null;
+    }
+
+    public function matchesStoredHash(): bool
+    {
+        return $this->hasLocalFile() && @hash_file('sha256', $this->imagepath()) === $this->sha256;
+    }
+
+    public function uploadPending(): bool
+    {
+        return $this->source_type === null && $this->isReady() && !$this->uncompressed_sha256 && $this->hasLocalFile();
+    }
+
+    /** A repacked ZIP has a different local hash and size. Older S3 records only stored its digest. */
+    public function zipArchives(): array
+    {
+        $source = json_decode((string) $this->source, true);
+        $archives = $source['zip_archives'] ?? [];
+        $zip = $source['archive_sha256'] ?? null;
+        if ($zip && $zip !== $this->sha256 && !$this->expected_sha256) {
+            $archives[$zip] = $source['archive_size'] ?? null;
+        }
+        return $archives;
+    }
+
+    public function keepZipArchives(Image $copy): void
+    {
+        if (!$archives = $copy->zipArchives()) return;
+        $source = json_decode((string) $this->source, true) ?: [];
+        $source['zip_archives'] = $archives + ($source['zip_archives'] ?? []);
+        $this->source = json_encode($source, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $this->save();
+    }
+
+    /** Metadata candidates only. Verify the bytes on an import request, never while rendering the catalog. */
+    public static function localArchives(array $sizes): array
+    {
+        if (!$sizes) return [];
+        $found = [];
+        foreach (static::ready()->whereNotNull('uncompressed_sha256')->orderBy('id')->get() as $image) {
+            if (!preg_match('/\A[0-9a-f]{64}\z/', (string) $image->sha256) || !$image->hasLocalFile()) continue;
+            if (($sizes[$image->sha256] ?? null) === $image->filesize()) {
+                $found[$image->sha256][$image->id] = $image;
+            }
+            foreach ($image->zipArchives() as $zip => $size) {
+                if (isset($sizes[$zip]) && ($size === null || $size === $sizes[$zip])) $found[$zip][$image->id] = $image;
+            }
+        }
+        return $found;
     }
 
     private function sourceStat(string $path, ?int $expected): ?array

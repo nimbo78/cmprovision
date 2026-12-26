@@ -1,6 +1,8 @@
 # Shared image catalog on S3
 
-Open **Images → Add from the internet → S3 catalog**. Select **Download** next to a version. The station checks the signed list again before queuing the download. Expand **SHA-256** to compare the archive digest. **Refresh** reloads the list. **On station** means that the same archive has already been imported from S3.
+Open **Images → Add from the internet → S3 catalog**. Select **Download** next to a version. The station checks the signed list again before queuing the download. Expand **SHA-256** to compare the archive digest. **Refresh** reloads the list.
+
+**On station** matches a ready local file against the published archive by recorded SHA-256 and size, including files added from other sources. The station retains the original archive identity when converting ZIP files. Use **Check & retry** to verify a local match. If the file is damaged, the station downloads a new copy. Existing projects keep their current image until you select the new one. [Storage](updates.md#storage-and-rollback-space) can identify extra copies already in the library.
 
 The Images queue resumes interrupted transfers, verifies the compressed file against the signed digest and computes the unpacked checksum. ZIP archives must contain exactly one disk image. Once verification succeeds, select the image in **Projects**. Downloads leave active projects and connected boards untouched.
 

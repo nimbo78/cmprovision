@@ -62,6 +62,16 @@ Application snapshots include uploaded images. Downloads preserve a 64 MiB reser
 
 Before changing packages, the updater verifies the new snapshot and flushes its files, restore helper and directories to disk. A write error at this stage stops the installation and lets the station resume its previous services.
 
+### Storage and rollback space
+
+Open **Settings → Storage & power → Storage**. The image library separates originals, resume pieces and incomplete downloads. **Review cleanup** lists unused images and shows the original ID beside each extra copy. Only extra copies are selected by default. Review the size, choose the files and confirm **Delete selected**. The station rechecks project references, active work and the reviewed files. Removing a local entry leaves the remote catalog intact.
+
+Starting with the updater in 2.31.8, a local application recovery point can share compressed images on the same filesystem through hard links. The updater records SHA-256 digests and checks them before rollback. Shared files count once. To retire an unused shared image, delete its entry individually in **Images**. Its bytes stay available for offline recovery until the last link expires. Ineligible files and files on other filesystems are copied into the archive. The first upgrade from an older version uses that version’s snapshot rules.
+
+Storage and Updates use the same calculation for the next application snapshot. Each filesystem has its own peak requirement, free space, potential release from the previous application point and shortfall. Paths on one filesystem share a row. Space on the main volume cannot cover a shortfall on a separate `/tmp`. **Refresh** repeats the measurement. The updater checks actual free space again after retiring the old point. Restoring a legacy snapshot requires room for a self-contained safety copy, so the rollback estimate can be higher.
+
+A disk fault or an in-place change can damage both links. Keep a separate full backup with images for disaster recovery. Full backups with images and manual `--with-uploads` archives include their own image data.
+
 ## Utility OS and recovery
 
 Downloaded Utility OS releases live outside application package directories in `/var/lib/cmprovision-utility-os/releases`. Preparation validates the complete inventory, checksums and required Ethernet/USB files. Checking or downloading never changes the boot selection. Applying changes the boot link as the web user; a package upgrade preserves a valid managed selection. From 2.31.0 a retired 32-bit selection maps to the verified 64-bit bundle, including when restoring an older backup. Select **Use bundled Utility OS** to switch back from a managed release.

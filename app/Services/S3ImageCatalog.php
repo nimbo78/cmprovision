@@ -113,21 +113,13 @@ class S3ImageCatalog extends ImageFetcher
 
     public function installed(array $entries): array
     {
-        $hashes = array_column($entries, 'sha256');
-
-        // ZIP conversion consumes expected_sha256. Keep the original archive identity in source.
-        return Image::ready()->where('source_type', 's3')->whereIn('source->archive_sha256', $hashes)
-            ->get(['source->archive_sha256 as archive_hash', 'filename_on_server', 'download_total'])
-            ->filter(fn (Image $image) => $image->hasLocalFile())->pluck('archive_hash')->all();
+        return array_keys(Image::localArchives(array_column($entries, 'size', 'sha256')));
     }
 
     public function queue(array $selection, ImageDownloads $downloads): void
     {
         if (!in_array($selection, $this->entries(), true)) {
             throw new ImageSourceException('The S3 catalog changed. Refresh the list and choose a version again.', true);
-        }
-        if ($this->installed([$selection])) {
-            throw new ImageSourceException('This image is already on the station.', true);
         }
         $hash = $selection['sha256'];
         $downloads->start('s3', self::ROOT.'objects/'.$hash, $selection['filename'],

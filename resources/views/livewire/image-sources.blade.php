@@ -123,7 +123,10 @@
               </details>
             </div>
             @if (in_array($entry['sha256'], $s3Installed, true))
-            <span class="cmp-chip cmp-chip-ok">On station</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="cmp-chip cmp-chip-ok">On station</span>
+              <button type="button" wire:click="fetchS3({{ $i }})" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small" title="Verify the local file and download again if damaged">Check &amp; retry</button>
+            </div>
             @else
             <button type="button" wire:click="fetchS3({{ $i }})" wire:loading.attr="disabled" class="cmp-btn cmp-btn-small" aria-label="Download {{ $entry['filename'] }} {{ $entry['version'] }}">Download</button>
             @endif
