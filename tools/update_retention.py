@@ -99,7 +99,18 @@ def prune(store, managed=Path('/var/lib/cmprovision-utility-os'), now=None, acti
             if verify:
                 try: verify(path)
                 except Exception: continue # An unknown/damaged tree is left for an administrator, not guessed at.
-            shutil.rmtree(path) # fd-based rmtree does not follow subtree symlinks.
+            with ExitStack() as locks:
+                # Expiry takes effect immediately, but unlinking a pin changes the live
+                # image's ctime. Keep a USB batch's approval valid until the batch stops.
+                if parent == store.private/'recovery' and any(path.glob('pin-*')):
+                    from update_system import LinuxSystem
+                    system = LinuxSystem(store)
+                    try:
+                        locks.enter_context(system.admission_lock())
+                        if system.admission().get('usb_prep') is not False: continue
+                    except (OSError, ValueError, UpdateError, AttributeError):
+                        continue
+                shutil.rmtree(path) # fd-based rmtree does not follow subtree symlinks.
     cleanup(store.payloads, lambda value: re.fullmatch('[0-9a-f]{64}', value), references, grace=0)
     for directory in store.payloads.iterdir():
         if not re.fullmatch('[0-9a-f]{64}', directory.name): continue

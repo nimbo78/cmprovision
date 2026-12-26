@@ -195,6 +195,11 @@ class SpaceTests(unittest.TestCase):
         backup['hashes'] = {'images.json': hashlib.sha256(manifest.read_bytes()).hexdigest()}
         self.store.update(identity, backup=backup, state='succeeded')
         with patch('update_system.IMAGE_OWNER', os.getuid()):
+            # A mixed restore extracts the unpinned filename from tar. Its
+            # safety copy must include that file even if it is now linkable.
+            with (image.parent/'other.img.gz').open('wb') as stream: stream.truncate(8*MIB)
+            self.assertGreater(self.rows(selected=identity)[RECOVERY]['required']
+                               - self.rows()[RECOVERY]['required'], 7*MIB)
             self.assertEqual(0, self.rows()[RECOVERY]['reclaimable'])
             image.unlink()
             self.assertEqual(pin.stat().st_blocks*512, self.rows()[RECOVERY]['reclaimable'])

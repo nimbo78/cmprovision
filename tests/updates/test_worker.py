@@ -532,6 +532,15 @@ class WorkerTest(unittest.TestCase):
         self.assertIsNone(self.store.snapshot()['pending'])
         self.assertFalse(any(item[0] == 'install' for item in self.system.calls))
 
+    def test_manual_install_keeps_an_open_usb_batch_fingerprint_intact(self):
+        self.system.usb_prep = True
+        ready = self.download()
+        result = self.apply(ready)
+        self.assertEqual('failed', result['state'])
+        self.assertIn('USB Prep', result['message'])
+        self.assertFalse(any(item[0] in ('pause', 'backup', 'install') for item in self.system.calls))
+        self.assertIsNone(self.store.snapshot()['pending'])
+
     def test_insufficient_download_space_is_rejected_before_fetching_assets(self):
         self.system.fail_space = True
         result = self.run_operation('download', component='application', tag='v2.28.0')

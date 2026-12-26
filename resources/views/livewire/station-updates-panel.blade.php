@@ -201,6 +201,7 @@
                         <section class="space-y-2" aria-label="Disk space estimate">
                             <h3 class="font-semibold text-fg">Disk space estimate</h3>
                             @include('livewire.partials.snapshot-space')
+                            <p class="text-xs text-fg-muted">Stop USB Prep or USB → ETH before installing or rolling back the application.</p>
                             <button type="button" wire:click="recheckSpace" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">Recheck space</button>
                             <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="recheckSpace">Checking disk space…</span>
                         </section>

@@ -65,19 +65,18 @@ class ImageDownloads
         $image->checksum_source = $checksums['source'] ?? (empty($checksums['sha256']) && empty($checksums['uncompressed']) ? 'none' : 'user');
         $digest = strtolower((string) $image->expected_sha256);
         $match = $digest ? [$digest => $size] : [];
-        $damaged = [];
+        $checked = [];
         // Reading a full image must not hold SQLite's write lock.
         foreach (Image::localArchives($match)[$digest] ?? [] as $id => $local) {
-            $damaged[$id] = ImageRemoval::revision($local);
-            if ($local->matchesStoredHash()) {
-                throw new ImageSourceException('This image is already on the station (#'.$id.').', true);
-            }
+            $checked[$id] = [ImageRemoval::revision($local), $local->matchesStoredHash()];
         }
         // SQLite uses an immediate write transaction. Two tabs cannot reserve the same archive.
-        DB::transaction(function () use ($image, $size, $extension, $url, $digest, $match, $damaged) {
+        DB::transaction(function () use ($image, $size, $extension, $url, $digest, $match, $checked) {
             foreach (Image::localArchives($match)[$digest] ?? [] as $id => $local) {
-                if (($damaged[$id] ?? null) !== ImageRemoval::revision($local))
+                if (($checked[$id][0] ?? null) !== ImageRemoval::revision($local))
                     throw new ImageSourceException('The local image changed. Check it again.', true);
+                if ($checked[$id][1])
+                    throw new ImageSourceException('This image is already on the station (#'.$id.').', true);
             }
             foreach (Image::whereIn('download_state', ImageSpace::IN_FLIGHT)->get() as $other) {
                 if ($other->download_url === $url || ($digest && ($digest === strtolower((string) $other->expected_sha256)

@@ -70,6 +70,8 @@ Starting with the updater in 2.31.8, a local application recovery point can shar
 
 Storage and Updates use the same calculation for the next application snapshot. Each filesystem has its own peak requirement, free space, potential release from the previous application point and shortfall. Paths on one filesystem share a row. Space on the main volume cannot cover a shortfall on a separate `/tmp`. **Refresh** repeats the measurement. The updater checks actual free space again after retiring the old point. Restoring a legacy snapshot requires room for a self-contained safety copy, so the rollback estimate can be higher.
 
+Stop USB Prep or USB → ETH before installing or rolling back the application. An expired point becomes unavailable immediately. The station waits for the USB batch to close before unlinking shared images so that the approved project stays valid.
+
 A disk fault or an in-place change can damage both links. Keep a separate full backup with images for disaster recovery. Full backups with images and manual `--with-uploads` archives include their own image data.
 
 ## Utility OS and recovery

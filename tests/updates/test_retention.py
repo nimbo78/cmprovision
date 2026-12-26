@@ -30,6 +30,24 @@ class RetentionTest(unittest.TestCase):
                      previous={'utility_selector': f'managed:2026.10.{version}'})
         return runner
 
+    def test_expired_image_pin_is_retired_but_not_unlinked_during_a_usb_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store, job, snapshot = self.point(root)
+            live = root/'demo.img.gz'
+            live.write_bytes(b'payload')
+            (snapshot/'pin-demo.img.gz').hardlink_to(live)
+            os.utime(snapshot, (1000, 1000))
+            approved = live.stat().st_ctime_ns
+            with patch('update_system.LinuxSystem.admission_lock'), patch('update_system.LinuxSystem.admission') as inspect:
+                for usb in (True, None, False):
+                    inspect.return_value = {'usb_prep': usb}
+                    prune(store, managed=None, now=1000+RECOVERY_TTL)
+                    self.assertEqual([], store.snapshot()['recoveries'])
+                    self.assertEqual(usb is not False, snapshot.exists())
+                    if usb is not False: self.assertEqual(approved, live.stat().st_ctime_ns)
+            self.assertEqual(1, live.stat().st_nlink)
+
     def test_component_replacement_and_application_preparation_keep_the_other_point(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

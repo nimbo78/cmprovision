@@ -56,12 +56,14 @@ class Worker:
             raise UpdateError('A prepared update file is missing or unreadable.') from error
         return path
 
-    def _idle(self, scheduled=False):
+    def _idle(self, require_usb_idle=False):
         admission = self.system.admission()
         if (type(admission) is not dict or type(admission.get('active')) is not list
                 or type(admission.get('reserved_jobs')) is not int):
             raise UpdateError('Could not verify whether the station is idle.')
-        if admission['active'] or admission['reserved_jobs'] or (scheduled and admission.get('usb_prep') is not False):
+        if require_usb_idle and admission.get('usb_prep') is not False:
+            raise UpdateError('Stop USB Prep or USB → ETH before changing application snapshots.')
+        if admission['active'] or admission['reserved_jobs']:
             raise UpdateError('The station has active or unfinished provisioning/image work. Apply after it finishes.')
 
     def run(self, identity):
@@ -82,7 +84,7 @@ class Worker:
             try:
                 if operation.get('schedule_window'):
                     self.store.require_window(identity)
-                    self._idle(scheduled=True)
+                    self._idle(require_usb_idle=True)
                 action = operation['action']
                 if action == 'check': self._check(identity, operation['request'])
                 elif action == 'install-fpms': self._install_fpms(identity)
@@ -232,7 +234,9 @@ class Worker:
 
     def _prepare(self, identity, component, selected=None, rollback=None):
         scheduled = bool(self.store.operation(identity).get('schedule_window'))
-        self._idle(scheduled)
+        # Adding or removing a recovery link changes ctime, part of a USB batch's approved fingerprint.
+        require_usb_idle = scheduled or component == 'application'
+        self._idle(require_usb_idle)
         self.system.conflicts()
         if rollback: self._check_rollback_station(rollback, self.system.context())
         space = None
@@ -242,7 +246,7 @@ class Worker:
             # A board can arrive during the directory walk. Retire an old point only for
             # a confirmed, still-idle operation. The worker lock protects the selected rollback.
             self.system.conflicts()
-            self._idle(scheduled)
+            self._idle(require_usb_idle)
             if scheduled: self.store.require_window(identity)
             # Keep the existing recovery point if even retiring it cannot
             # make the new snapshot fit. Recheck actual capacity afterwards.
@@ -253,7 +257,7 @@ class Worker:
         self.system.ensure_boot_guard()
         with self.system.admission_lock():
             self.system.conflicts()
-            self._idle(scheduled)
+            self._idle(require_usb_idle)
             services = self.system.capture_services()
             previous = self.system.context()
             self._check_rollback_station(rollback, previous)

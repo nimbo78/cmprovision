@@ -43,6 +43,8 @@ class Image extends Model
 
     public function matchesStoredHash(): bool
     {
+        // A multi-gigabyte file on eMMC can take longer than PHP-FPM's default request limit.
+        if (PHP_SAPI !== 'cli') @set_time_limit(7200);
         return $this->hasLocalFile() && @hash_file('sha256', $this->imagepath()) === $this->sha256;
     }
 

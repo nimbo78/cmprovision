@@ -42,10 +42,25 @@ def image_link_device(uploads, recovery, device):
     return device
 
 
-def portable_safety_copy(store, selected):
-    # A legacy restore can replace live inodes. The older updater must also
-    # be able to restore the safety copy without knowing about images.json.
-    return selected is not None and 'images.json' not in store.operation(selected)['backup'].get('hashes', {})
+def safety_image_names(store, selected):
+    # Restoring a tar member can replace a live inode. Only pin names that
+    # the selected restore also pins. Legacy readers need a complete archive.
+    if selected is None: return None
+    backup = store.operation(selected)['backup']
+    digest = backup.get('hashes', {}).get('images.json')
+    if not digest: return set()
+    snapshot = Path(backup['directory'])
+    if snapshot.parent != store.private/'recovery'/selected or not matches(ID_RE, selected):
+        raise UpdateError('Recovery snapshot path does not match.')
+    from update_recovery import protected
+    for directory in (snapshot.parent.parent, snapshot.parent, snapshot):
+        protected(directory, store.owner, directory=True)
+    manifest = snapshot/'images.json'
+    store._file(manifest)
+    data = manifest.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise UpdateError('Recovery image inventory changed.')
+    return set(json.loads(data))
 
 
 def linkable_image(name, info, device):
@@ -60,7 +75,7 @@ def _image_stamp(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 
 
-def _pin_images(directory):
+def _pin_images(directory, allowed=None):
     uploads = APP/'public/uploads'
     if not uploads.exists(): return {}, {}
     device = image_link_device(uploads, directory, directory.stat().st_dev)
@@ -69,6 +84,7 @@ def _pin_images(directory):
     fd = os.open(uploads, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for name in sorted(os.listdir(fd)):
+            if allowed is not None and name not in allowed: continue
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not linkable_image(name, info, device): continue
             pin = directory/('pin-'+name)
@@ -390,7 +406,7 @@ class LinuxSystem:
             os.fsync(destination.fileno())
         self.store.update(identity, state='snapshot-writing', message=SNAPSHOT_MESSAGES['snapshot-writing'])
         selected = self.store.operation(identity)['request'].get('operation')
-        images, image_stamps = ({}, {}) if portable_safety_copy(self.store, selected) else _pin_images(directory)
+        images, image_stamps = _pin_images(directory, safety_image_names(self.store, selected))
         self.command(['/usr/sbin/cmprovision-backup', '--with-uploads', '--keep', '1', directory],
                      timeout=1800, strict_snapshot=True)
         snapshots = [path for path in directory.iterdir() if path.is_dir() and not path.is_symlink()]

@@ -73,7 +73,7 @@ def _raise(error):
     raise error
 
 
-def _archive_bytes(path, *, app=False, pin_device=None):
+def _archive_bytes(path, *, app=False, pin_device=None, allowed=None):
     from update_system import linkable_image
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode):
@@ -95,7 +95,8 @@ def _archive_bytes(path, *, app=False, pin_device=None):
             if (database and name.startswith('database.sqlite')) or (framework and name == 'configuration-transfer'):
                 continue
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if app and base == path/'public/uploads' and linkable_image(name, info, pin_device):
+            if (app and base == path/'public/uploads' and (allowed is None or name in allowed)
+                    and linkable_image(name, info, pin_device)):
                 total += 4096  # link and manifest entry, no second payload on this volume
                 continue
             if not stat.S_ISDIR(info.st_mode):
@@ -295,10 +296,10 @@ def estimate(store, *, selected=None):
         # SQLite may journal every changed page while removing temporary setup codes.
         phase(0, database*2+database//16)
         phase(database, database)
-        from update_system import image_link_device, portable_safety_copy
-        pin_device = None if portable_safety_copy(store, selected) else image_link_device(
-            app/'public/uploads', store.private/'recovery', devices[0])
-        saved = database + _packed(_archive_bytes(app, app=True, pin_device=pin_device))
+        from update_system import image_link_device, safety_image_names
+        pin_device = image_link_device(app/'public/uploads', store.private/'recovery', devices[0])
+        saved = database + _packed(_archive_bytes(app, app=True, pin_device=pin_device,
+                                                 allowed=safety_image_names(store, selected)))
         saved += _packed(sum(_archive_bytes(path) for pattern in SYSTEM_CONFIG for path in ROOT.glob(pattern)))
         for name in ('cmprovision4', 'fpms-lite'):
             package = _package(name, disks[0][1])

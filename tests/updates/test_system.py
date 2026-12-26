@@ -245,7 +245,7 @@ class SystemTest(unittest.TestCase):
             from update_retention import prune
             from update_worker import Worker
             system.prune = lambda **kwargs: prune(store, root/'managed', **kwargs)
-            system.admission = lambda: {'active': [], 'reserved_jobs': 0}
+            system.admission = lambda: {'active': [], 'reserved_jobs': 0, 'usb_prep': False}
             system.conflicts = lambda: None
             system.plan_snapshot_space = lambda selected: {}
             def no_space(plan, *, reclaimable=False):
