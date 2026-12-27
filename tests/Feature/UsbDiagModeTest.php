@@ -89,6 +89,49 @@ class UsbDiagModeTest extends TestCase
         $this->assertSame([['start', true], ['stop', true]], $this->actions);
     }
 
+    public function test_diag_stays_selected_while_a_usb_port_is_enumerating_without_a_child(): void
+    {
+        $port = $this->dir.'/2-7:1.0/2-7-port4';
+        mkdir($port, 0700, true);
+        file_put_contents($port.'/state', "not attached\n");
+        $prep = app(UsbPrep::class);
+        $prep->startDiagnostics(true);
+        $service = app(UsbPrepBootService::class);
+        $mode = $service->diagnostics();
+        foreach (['default', 'addressed', 'powered', ''] as $state) {
+            file_put_contents($port.'/state', $state."\n");
+            Livewire::test(UsbPrepPanel::class)->call('stopDiagnostics', $mode['id'])->assertSee('Disconnect');
+            $this->assertSame($mode, $service->diagnostics());
+            $this->assertSame([['stop', true], ['start', true]], $this->actions);
+        }
+        file_put_contents($port.'/state', "not attached\n");
+        $prep->stopDiagnostics($mode['id']);
+        $this->assertNull($service->diagnostics());
+        $this->assertSame(['start', false], end($this->actions));
+    }
+
+    public function test_diag_allows_a_known_hub_and_console_but_not_an_unidentified_occupied_port(): void
+    {
+        foreach (['usb2' => ['1d6b', '0002'], '2-7' => ['1a40', '0801'], '2-7.1' => ['0403', '6001']] as $name => [$vendor, $product]) {
+            mkdir($this->dir.'/'.$name);
+            file_put_contents($this->dir.'/'.$name.'/idVendor', $vendor);
+            file_put_contents($this->dir.'/'.$name.'/idProduct', $product);
+        }
+        foreach (['2-0:1.0/usb2-port7' => 'configured', '2-7:1.0/2-7-port1' => 'suspended'] as $port => $state) {
+            mkdir($this->dir.'/'.$port, 0700, true);
+            file_put_contents($this->dir.'/'.$port.'/state', $state);
+        }
+        $prep = app(UsbPrep::class);
+        $prep->startDiagnostics(false);
+        $id = app(UsbPrepBootService::class)->diagnostics()['id'];
+        unlink($this->dir.'/2-7.1/idVendor');
+        Livewire::test(UsbPrepPanel::class)->call('stopDiagnostics', $id)->assertSee('Disconnect');
+        $this->assertSame($id, app(UsbPrepBootService::class)->diagnostics()['id']);
+        file_put_contents($this->dir.'/2-7:1.0/2-7-port1/state', 'not attached');
+        $prep->stopDiagnostics($id);
+        $this->assertNull(app(UsbPrepBootService::class)->diagnostics());
+    }
+
     public function test_prep_and_a_running_module_each_block_the_switch(): void
     {
         Setting::updateOrCreate(['key' => 'usb_prep_until'], ['value' => (string) now()->addHour()->timestamp]);

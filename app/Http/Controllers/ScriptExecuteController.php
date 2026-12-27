@@ -413,7 +413,7 @@ exit 1
         $selected = Project::findOrFail($batch['project_id']);
         $selected->verify = true;
         $this->usbProject = $batch + ['mac' => $mac, 'cid' => strtolower((string) $cid), 'origin' => $this->moduleServer($req),
-            'recovery_boot' => $recoveryBoot,
+            'recovery_boot' => $recoveryBoot, 'reissue' => $reissue,
             'hostname' => $previous?->hostname ?: $record?->hostname,
             'attempt' => $reissue ? $board->attempt : (($board?->attempt ?? 0) + 1)];
         return $selected;
@@ -563,6 +563,8 @@ exit 1
         }
 
         $history = RunProgress::history($previous, $project);
+        // Rebuilding an issued USB script after cache eviction rotates its tokens, not the attempt.
+        $reissue = ($this->usbProject['reissue'] ?? false) && $previous?->production_attempt_id;
         $this->cm = $this->placeModule($previous, array_merge($this->moduleFields($req, $lookUp), [
             'firmware' => $this->usbProject['firmware'] ?? $project?->eeprom_firmware,
             'diagnostics_token' => Str::random(40),
@@ -581,7 +583,7 @@ exit 1
             'provisioning_storage' => $project?->storage,
             'image_filename' => $image ? $image->filename : null,
             'image_sha256'   => $image ? $image->sha256 : null,
-            'provisioning_started_at' => now(),
+            'provisioning_started_at' => $reissue ? $previous->provisioning_started_at : now(),
             'provisioning_complete_at' => null,
             'phase' => null,
             'phase_detail' => null,
@@ -617,10 +619,11 @@ exit 1
             'usb_prep_at' => $prep ? now() : null,
         ]));
 
-
         // The claim transaction owns the transition. A resumed write returns above this point.
-        $this->cm->production_attempt_id = ProductionAttempt::begin($this->cm, $project);
-        $this->cm->saveQuietly();
+        if (!$reissue) {
+            $this->cm->production_attempt_id = ProductionAttempt::begin($this->cm, $project);
+            $this->cm->saveQuietly();
+        }
         if ($this->usbProject) {
             $this->usbProject['run'] = hash('sha256', $this->cm->report_token);
             UsbPrepBoard::updateOrCreate(['serial' => $this->serial], [
@@ -1389,9 +1392,10 @@ exit 1
         $report = \App\Support\EmmcHealth::retain($report, $previousReport);
         $summary = ModuleDiagnostics::summary($report);
         $stored = \Illuminate\Support\Facades\DB::transaction(function () use ($cm, $token, $report, $previousReport, $summary, $req) {
-            $rows = Cm::whereKey($cm->id)->where('diagnostics_token', $token)->update([
-                'storage_diagnostics' => $report, 'storage_diagnostics_at' => now(), 'diagnostics_requested_at' => null]);
-            if ($rows !== 1)
+            // Recheck the token inside the transaction and fire the model's production result hook.
+            $current = Cm::whereKey($cm->id)->where('diagnostics_token', $token)->lockForUpdate()->first();
+            if (!$current || !$current->update([
+                'storage_diagnostics' => $report, 'storage_diagnostics_at' => now(), 'diagnostics_requested_at' => null]))
                 return false;
             if ($report['context'] === 'failure' && $summary['issues'] && $previousReport !== $report)
             {

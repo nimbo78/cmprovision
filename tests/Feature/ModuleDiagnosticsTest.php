@@ -88,6 +88,8 @@ class ModuleDiagnosticsTest extends TestCase
     public function test_real_busy_case_reaches_the_card_with_evidence_and_no_definitive_hardware_verdict()
     {
         $this->onlineSnapshot();
+        $this->assertDatabaseHas('production_attempts', ['id' => $this->cm()->production_attempt_id,
+            'outcome' => 'failed', 'cause' => 'MMC busy at startup', 'confirmed_at' => null]);
         $advice = FailureAdvice::for($this->cm());
         $this->assertStringContainsString('MMC storage did not initialize', $advice['advice']);
         $this->assertStringContainsString('does not prove', $advice['advice']);

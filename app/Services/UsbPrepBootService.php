@@ -67,6 +67,7 @@ class UsbPrepBootService
         $root = config('cmprovision.usb_diag_sys', '/sys/bus/usb/devices');
         $entries = glob($root.'/*/idVendor', GLOB_ERR);
         if ($entries === false || !is_readable($root)) throw new RuntimeException('Cannot check connected USB boards.');
+        $checked = [];
         foreach ($entries as $entry) {
             $vendor = @file_get_contents($entry);
             $product = @file_get_contents(dirname($entry).'/idProduct');
@@ -74,6 +75,21 @@ class UsbPrepBootService
                 in_array(strtolower(trim($vendor).':'.trim($product)), ['0a5c:2711', '0a5c:2763', '0a5c:2764', '1d6b:0104'], true)) {
                 throw new RuntimeException('Disconnect the module from USB before changing USB Diag mode.');
             }
+            $checked[basename(dirname($entry))] = true;
+        }
+        // Between ROM and gadget enumeration a powered port may have no child with a VID/PID.
+        $ports = glob($root.'/*:*/*-port[0-9]*', GLOB_ERR | GLOB_ONLYDIR);
+        if ($ports === false) throw new RuntimeException('Cannot check USB port states.');
+        foreach ($ports as $port) {
+            $state = trim((string) @file_get_contents($port.'/state'));
+            if ($state === 'not attached') continue;
+            if (in_array($state, ['configured', 'suspended'], true)
+                && preg_match('/^(usb)?([0-9.-]+)-port([0-9]+)$/D', basename($port), $match)) {
+                // Root ports use usb1-port2 → 1-2, downstream ports use 1-2-port3 → 1-2.3.
+                $child = $match[2].($match[1] ? '-' : '.').$match[3];
+                if (isset($checked[$child])) continue;
+            }
+            throw new RuntimeException('Disconnect the module and wait for USB device detection to finish before changing USB Diag mode.');
         }
     }
 

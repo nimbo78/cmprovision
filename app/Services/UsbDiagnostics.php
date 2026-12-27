@@ -105,7 +105,7 @@ class UsbDiagnostics
                 'boot_id' => $facts['boot_id'], 'mac' => $facts['mac'] ?: null, 'usb_path' => $path,
                 'report' => $report, 'received_at' => now(),
             ]);
-            $cm = Cm::where('serial', $m['serial'])->first();
+            $cm = Cm::where('serial', $m['serial'])->lockForUpdate()->first();
             if ($cm && $m['token'] !== '-' && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $m['token'])
                 && $facts['target'] === ($cm->provisioning_storage ?: '/dev/mmcblk0'))
             {
@@ -114,7 +114,7 @@ class UsbDiagnostics
                         \App\Models\Cmlog::create(['cm' => $cm->mac, 'board' => $cm->provisioning_board, 'loglevel' => $issue['severity'] === 'error' ? 'error' : 'warning',
                             'msg' => 'Module diagnostics: '.$issue['title'].'. '.$issue['advice'].' (received via USB)']);
                 $snapshot = \App\Support\EmmcHealth::retain($report, $cm->storage_diagnostics);
-                Cm::whereKey($cm->id)->where('diagnostics_token', $m['token'])->update(['storage_diagnostics' => $snapshot, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
+                $cm->update(['storage_diagnostics' => $snapshot, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
             }
             // Bound history independently of provisioning records; no commands or credentials are retained.
             UsbDiagnosticReport::where('received_at', '<', now()->subDays(14))->delete();

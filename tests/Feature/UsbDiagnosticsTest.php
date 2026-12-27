@@ -111,6 +111,20 @@ class UsbDiagnosticsTest extends TestCase
         $this->assertSame(0, UsbDiagnosticReport::count());
     }
 
+    public function test_late_usb_diagnostics_refine_only_the_current_failed_attempt(): void
+    {
+        $cm = $this->cm();
+        $cm->update(['provisioning_started_at' => now(), 'phase_detail' => 'Missing eMMC/SD card.']);
+        $cm->production_attempt_id = \App\Models\ProductionAttempt::begin($cm, null);
+        $cm->saveQuietly();
+        $this->assertDatabaseHas('production_attempts', ['cause' => 'eMMC/SD not detected']);
+        $m = $this->metadata(['token' => $cm->diagnostics_token, 'context' => 'failure']);
+        $bytes = str_replace('block=present', 'block=missing', $this->bytes($m))."mmc0: Card stuck being busy! __mmc_poll_for_busy\n";
+        $this->assertSame('stored', app(UsbDiagnostics::class)->accept($this->input($m, $bytes))['action']);
+        $this->assertDatabaseHas('production_attempts', ['id' => $cm->production_attempt_id, 'outcome' => 'failed',
+            'cause' => 'MMC busy at startup', 'confirmed_at' => null]);
+    }
+
     public function test_current_run_fallback_changes_only_diagnostics_not_flash_progress_or_result()
     {
         $cm = $this->cm();
