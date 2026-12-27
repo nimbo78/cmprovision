@@ -178,6 +178,18 @@ class UtilityOsInitTest extends TestCase
         $this->assertFileDoesNotExist($this->dir.'/calls');
     }
 
+    public function test_diagnostic_audit_brackets_the_checks_and_never_requests_a_project(): void
+    {
+        $this->stub('cmprovision-sensor-check', 'echo "$1" >> "$T/steps"; echo passed');
+        $this->stub('cmprovision-compare-storage', 'echo "compare-$1" >> "$T/steps"');
+        $this->world(['proc/cmdline' => "cmprovision.diagnostics=usb-v1 cmprovision.compare=sha256\n",
+            'proc/device-tree/chosen/bootloader/boot-mode' => "\0\0\0\3", 'sys/class/block/mmcblk0/device/type' => "MMC\n"]);
+        $this->boot();
+        $this->assertSame("compare-before\nram\nemmc\ncompare-after\n", file_get_contents($this->dir.'/steps'));
+        $this->assertSame([], $this->curlCalls());
+        $this->assertFileDoesNotExist($this->dir.'/ran');
+    }
+
     public function test_mixed_unknown_and_non_usb_diagnostic_profiles_cannot_fall_back_to_a_project(): void
     {
         $flag = 'cmprovision.diagnostics=usb-v1';
@@ -185,6 +197,8 @@ class UtilityOsInitTest extends TestCase
             [$flag, 2], [$flag.' '.$flag, 3], [$flag.' cmprovision.transport=spki-v1', 3],
             [$flag.' '.$this->cmdline(), 3], [$this->cmdline().' cmprovision.diagnostics=bad', 3],
             ['cmprovision.diagnostics '.$this->cmdline(), 3],
+            ['cmprovision.compare=sha256 '.$this->cmdline(), 3],
+            [$flag.' cmprovision.compare=bad', 3],
         ] as [$command, $mode]) {
             $this->world(['proc/cmdline' => $command."\n", 'proc/device-tree/chosen/bootloader/boot-mode' => pack('N', $mode)]);
             $this->assertStringContainsString('Diagnostics refused', $this->boot());

@@ -14,6 +14,7 @@ The [WLAN Pi M4+ guide](hardware/wlanpi-m4-plus.md) covers both units' connector
 - [Provisioning workflow](#provisioning-workflow)
 - [The order of the lists](#the-order-of-the-lists)
 - [A module that takes longer than the rest](#a-module-that-takes-longer-than-the-rest)
+- [Production statistics](#production-statistics)
 - [Export for NetBox](#export-for-netbox)
 - [NetBox API sync](#netbox-api-sync)
 - [How a module is named](#how-a-module-is-named)
@@ -91,6 +92,29 @@ for it. The HDMI display adds `/ SLOW +3:20` to the result of the module and dra
 The median is robust against the one run that took an hour; it is also taken from the modules that finished first, which are the
 faster ones, so a module that is only a little slower than the first few can be flagged in the first minutes of a batch and then
 catches up. That is what the two-minute margin and the factor are for; a flag that goes away by itself is not a fault.
+
+## Production statistics
+
+Open **CMs → Production** or **Production statistics** in the Dashboard batch summary.
+Choose a project and a date range. Both dates are inclusive, by start time in the station's
+time zone. The default covers today and the previous six days.
+
+Each new provisioning start counts once, including a refusal recorded on the module.
+Resuming a partial write keeps the original attempt. USB Diag and bootloader-only
+checks do not count. Sensors are distinct module serials. Repeats are starts beyond the
+first for that sensor in the selection. A sensor used in two projects counts once overall
+and once in each project. Average time to Done includes the OS check when enabled.
+
+The report separates unfinished and interrupted attempts from failures. After testing a
+failed sensor, select **Confirm hardware fault** on its row under **Hardware review**.
+The attempt moves from Failed to Hardware faults. **Clear hardware fault** reverses
+the decision. Neither action runs a project or changes the module's provisioning result.
+A resumed write reopens that attempt and clears the previous classification.
+
+Upgrading imports only the latest retained result for each module with a known start.
+Earlier retries cannot be recovered. The local history retains the module serial, reported
+MAC, project, time, outcome and short cause independently of the current module list.
+An active confirmation stores the operator's account ID and its timestamp.
 
 ## Export for NetBox
 

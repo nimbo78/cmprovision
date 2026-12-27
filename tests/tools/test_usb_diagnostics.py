@@ -107,6 +107,38 @@ class RealAgentTest(unittest.TestCase):
             return dict(action='stored')
         self.assertEqual('stored', receiver.inspect(self.device, 'unused', call=app))
 
+    def test_sensor_audit_waits_for_the_second_pass_then_transports_all_digests(self):
+        state = self.root / 'state'
+        (self.root/'proc/cmdline').write_text('cmprovision.diagnostics=usb-v1 cmprovision.compare=sha256\n')
+        (self.root/'proc/uptime').write_text('1090.0 0.0')
+        for key, value in [('network-stage', 'diagnostics'), ('sensor-ram', 'passed'),
+                           ('sensor-emmc', 'passed'), ('compare', 'requested')]:
+            (state/key).write_text(value)
+        expected = []
+        for part in ('emmc', 'boot0', 'boot1', 'eeprom'):
+            for stage in ('before', 'after'):
+                digest = hashlib.sha256(f'{part}-{stage}'.encode()).hexdigest()
+                (state/f'{part}-{stage}').write_text(digest+'\n')
+                expected.append(f'{part}_{stage}={digest}')
+
+        def wait(path, message):
+            self.assertEqual('idle', message['status']['context'])
+            return dict(action='skip')
+
+        self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
+        (state/'compare').write_text('complete')
+
+        def collect(path, data):
+            if data['operation'] == 'status':
+                self.assertEqual('sensor', data['status']['context'])
+                return dict(action='collect', event_id=BOOT, context='sensor')
+            lines = base64.b64decode(data['report']).decode().splitlines()
+            for value in ['compare=sha256', *expected]:
+                self.assertIn(value, lines)
+            return dict(action='stored')
+
+        self.assertEqual('stored', receiver.inspect(self.device, 'unused', call=collect))
+
     def test_real_agent_and_receiver_without_ethernet(self):
         calls=[]
         def app(path,data):

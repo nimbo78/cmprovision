@@ -40,7 +40,8 @@ class StationServices
 
         $blocked = [];
         try {
-            $prep = app(UsbPrep::class)->active() || app(UsbPrepBootService::class)->owned();
+            $boot = app(UsbPrepBootService::class);
+            $prep = app(UsbPrep::class)->active() || $boot->owned() || $boot->diagnostics() !== null;
         } catch (RuntimeException) {
             $prep = true;
         }

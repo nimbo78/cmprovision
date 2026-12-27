@@ -61,6 +61,14 @@ cmp_diag_collect() (
         if [ "$1" = sensor ] && [ "$diag_stage" = diagnostics ]; then
             echo "ram_sample=$(cmp_diag_text "$DIAG_STATE/sensor-ram")"
             echo "emmc_sample=$(cmp_diag_text "$DIAG_STATE/sensor-emmc")"
+            if [ "$(cmp_diag_text "$DIAG_STATE/compare")" = complete ]; then
+                echo "compare=sha256"
+                for part in emmc eeprom boot0 boot1; do
+                    for pass in before after; do
+                        echo "$part"_"$pass=$(cmp_diag_text "$DIAG_STATE/$part-$pass")"
+                    done
+                done
+            fi
             diag_radio=unknown
             for diag_phy in "$DIAG_SYS"/class/ieee80211/phy*; do
                 if [ -d "$diag_phy" ]; then diag_radio=detected; break; fi

@@ -99,7 +99,7 @@ def require_client(initramfs, marker, client, version):
     raise ValueError('Select a Utility OS containing the ' + version.decode().strip() + ' client.')
 
 
-def build_profile(source, output, origin, pin, *, diagnostics=False):
+def build_profile(source, output, origin, pin, *, diagnostics=False, compare=False):
     output = output.absolute()
     parent = output.parent
     if output.exists() or output.is_symlink() or output.is_relative_to(source.resolve()):
@@ -113,8 +113,13 @@ def build_profile(source, output, origin, pin, *, diagnostics=False):
         require_client(source/'scriptexecute.img', b'etc/cmprovision-diagnostics-version',
                        b'usr/sbin/cmprovision-sensor-check', b'usb-v1\n')
         # A dedicated allowlist. Do not copy the station URL or a project from cmdline.txt.
-        cmdline = b'cmprovision.diagnostics=usb-v1\n'
+        if compare:
+            require_client(source/'scriptexecute.img', b'etc/cmprovision-diagnostics-version',
+                           b'usr/sbin/cmprovision-compare-storage', b'usb-v1\n')
+        cmdline = b'cmprovision.diagnostics=usb-v1' + (b' cmprovision.compare=sha256' if compare else b'') + b'\n'
     else:
+        if compare:
+            raise ValueError('Storage comparison requires a diagnostic boot.')
         cmdline = profile_cmdline((source/'cmdline.txt').read_bytes(), origin, pin)
         require_client(source/'scriptexecute.img', CAPABILITY, CLIENT, b'spki-v1\n')
     with tempfile.TemporaryDirectory(prefix='.cm4-profile-', dir=parent) as temporary:
@@ -128,11 +133,11 @@ def build_profile(source, output, origin, pin, *, diagnostics=False):
         stage.rename(output)
 
 
-def prepare(source, output, origin, pin, owner=0, *, diagnostics=False):
+def prepare(source, output, origin, pin, owner=0, *, diagnostics=False, compare=False):
     metadata = verify_tree(source, owner=owner)
     if metadata.get('bits') != '64':
         raise ValueError('Select a 64-bit Utility OS.')
-    build_profile(source, output, origin, pin, diagnostics=diagnostics)
+    build_profile(source, output, origin, pin, diagnostics=diagnostics, compare=compare)
 
 
 def main():

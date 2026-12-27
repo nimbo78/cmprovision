@@ -1,7 +1,9 @@
+import fcntl
 import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +31,7 @@ class UsbBootRescanTest(unittest.TestCase):
             (path / 'idVendor').write_text(vendor)
             (path / 'idProduct').write_text(product)
         (self.hub / 'devnum').write_text('2')
+        (self.bt / 'devnum').write_text('3')
         (self.hub / 'maxchild').write_text('4')
         (self.hub / 'power/control').write_text('auto')
         (self.hub / 'power/runtime_status').write_text('suspended')
@@ -71,6 +74,100 @@ class UsbBootRescanTest(unittest.TestCase):
                 self.state('4').write_text('configured')
 
         rescan.recover(self.cm.name, self.root, connect)
+        self.assertEqual(0, self.requests)
+        self.assertEqual('on\n', self.control.read_text())
+
+    def add_console(self):
+        self.diag = self.root / 'boot.img'
+        self.enterContext(patch.object(rescan, 'DIAG_IMAGE', self.diag))
+        self.uart = self.root / '2-7.2'
+        self.uart_power = self.uart / 'power/control'
+        self.uart_power.parent.mkdir(parents=True)
+        self.uart_power.write_text('on\n')
+        self.state('2').write_text('configured')
+        for attr, value in [('idVendor', '0403'), ('idProduct', '6001'), ('devnum', '6'), ('bNumInterfaces', '1')]:
+            (self.uart / attr).write_text(value)
+        interface = self.root / '2-7.2:1.0'
+        self.guard = interface / 'ttyUSB7/tty/ttyUSB7/dev'
+        self.guard.parent.mkdir(parents=True)
+        self.guard.write_text('188:7\n')
+        (self.root / 'ftdi_sio').mkdir()
+        (interface / 'driver').symlink_to(self.root / 'ftdi_sio')
+        (interface / 'supports_autosuspend').write_text('1')
+
+    def test_only_diagnostics_may_resume_with_idle_single_port_ftdi(self):
+        self.add_console()
+        rescan.recover(self.cm.name, self.root, self.tick)
+        self.assertEqual(0, self.requests)
+        (self.root / 'gone').rename(self.cm)
+        self.diag.touch()
+
+        def watch(seconds):
+            self.tick(seconds)
+            if seconds == 0.25:
+                self.assertEqual('auto', self.uart_power.read_text().strip())
+                with self.guard.open() as tty, self.assertRaises(BlockingIOError):
+                    fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        rescan.recover(self.cm.name, self.root, watch)
+        self.assertEqual(1, self.requests)
+        for path in (self.control, self.uart_power):
+            self.assertEqual('on', path.read_text().splitlines()[0])
+        with self.guard.open() as tty:
+            fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_active_console_and_replacement_are_untouched(self):
+        self.add_console()
+        self.diag.touch()
+        with self.guard.open() as tty:
+            fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rescan.recover(self.cm.name, self.root, self.tick)
+        (self.root / 'gone').rename(self.cm)
+
+        def replace(seconds):
+            self.tick(seconds)
+            if seconds == 65:
+                (self.uart / 'devnum').write_text('7')
+
+        rescan.recover(self.cm.name, self.root, replace)
+        self.assertEqual(0, self.requests)
+        self.assertEqual('on\n', self.control.read_text())
+        self.assertEqual('on\n', self.uart_power.read_text())
+
+    def test_exit_during_diagnostics_restores_both_policies(self):
+        self.add_console()
+        self.diag.touch()
+
+        def stop(seconds):
+            self.tick(seconds)
+            if seconds == 0.25:
+                raise SystemExit
+
+        with self.assertRaises(SystemExit):
+            rescan.recover(self.cm.name, self.root, stop)
+        for path in (self.control, self.uart_power):
+            self.assertEqual('on', path.read_text().splitlines()[0])
+
+    def test_skip_when_diagnostic_boot_ends_during_wait_or_uart_is_unsupported(self):
+        self.add_console()
+        self.diag.touch()
+
+        def finish(seconds):
+            self.tick(seconds)
+            if seconds == 65:
+                self.diag.unlink()
+
+        rescan.recover(self.cm.name, self.root, finish)
+        self.diag.touch()
+        for path, value in [(self.uart / 'bNumInterfaces', '2'), (self.uart / 'idProduct', '6010'),
+                            (self.root / '2-7.2:1.0/supports_autosuspend', '0'), (self.uart_power, 'auto')]:
+            with self.subTest(path=path):
+                (self.root / 'gone').rename(self.cm)
+                previous = path.read_text()
+                path.write_text(value)
+                rescan.recover(self.cm.name, self.root, self.tick)
+                self.assertEqual(value, path.read_text())
+                path.write_text(previous)
         self.assertEqual(0, self.requests)
         self.assertEqual('on\n', self.control.read_text())
 

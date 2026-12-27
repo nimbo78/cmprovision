@@ -1,0 +1,38 @@
+#!/bin/sh
+# Optional two-pass audit. All output lives on the diagnostic RAM disk.
+umask 077
+case "$1" in before|after) stage=$1 ;; *) exit 1 ;; esac
+dir=$2
+[ -d "$dir" ] || exit 1
+result=0
+digest() {
+    line=$(sha256sum "$2") || { result=1; return; }
+    value=$(printf '%s' "$line" | cut -d' ' -f1)
+    printf '%s\n' "$value" | grep -Eq '^[0-9a-f]{64}$' || { result=1; return; }
+    echo "$value" > "$dir/$1-$stage" || result=1
+    echo "cmprovision: $1 SHA-256 ($stage) $value"
+}
+tries=0
+while [ "$tries" -lt 8 ] && { [ ! -b /dev/mmcblk0 ] || [ ! -c /dev/spidev0.0 ]; }; do
+    sleep 1
+    tries=$((tries+1))
+done
+echo "cmprovision: reading boot EEPROM ($stage)"
+rom="$dir/eeprom-$stage.bin"
+if [ -c /dev/spidev0.0 ] && flashrom -p linux_spi:dev=/dev/spidev0.0,spispeed=16000 -r "$rom" &&
+    [ "$(wc -c < "$rom")" -eq 524288 ]; then
+    digest eeprom "$rom"
+else
+    result=1
+fi
+rm -f "$rom"
+if [ "$(cat /sys/class/block/mmcblk0/device/type 2>/dev/null)" = MMC ] && [ -b /dev/mmcblk0 ]; then
+    for boot in boot0 boot1; do
+        if [ -b "/dev/mmcblk0$boot" ]; then digest "$boot" "/dev/mmcblk0$boot"; fi
+    done
+    echo "cmprovision: reading full eMMC ($stage). Keep USB connected."
+    digest emmc /dev/mmcblk0
+else
+    result=1
+fi
+exit "$result"

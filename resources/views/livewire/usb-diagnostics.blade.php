@@ -36,6 +36,17 @@
             @if (\App\Support\ModuleDiagnostics::sensorCheck($row->report))
                 <p class="text-sm font-bold mb-2">Sensor check · read-only USB boot</p>
                 <p class="text-sm text-fg-muted mb-2">The samples cover part of RAM and the beginning, middle and end of eMMC. Ethernet is optional. This check is separate from the last provisioning result.</p>
+                @if ($comparison = \App\Support\ModuleDiagnostics::comparison($row->report))
+                    <details class="text-sm mb-2">
+                        <summary class="cursor-pointer">SHA-256 · {{ $comparison }} · Before and after</summary>
+                        @foreach (\App\Support\ModuleDiagnostics::STORAGE_PARTS as $part => $label)
+                            <p class="mt-2 font-bold">{{ $label }}</p>
+                            @foreach (['before', 'after'] as $stage)
+                                <p class="font-mono text-xs break-all">{{ ucfirst($stage) }} · {{ $row->report['facts'][$part.'_'.$stage] ?? 'Unavailable' }}</p>
+                            @endforeach
+                        @endforeach
+                    </details>
+                @endif
             @endif
             <h2 class="font-bold mb-2 break-all">{{ $row->mac ?: $row->serial }}@if ($row->mac) <span class="font-normal text-fg-muted text-sm">serial {{ $row->serial }}</span>@endif</h2>
             <p class="text-sm text-fg-muted mb-2">USB connection {{ $row->usb_path }} · {{ $cm ? 'A module record exists; this report may describe another boot.' : 'No provisioning record yet.' }}</p>

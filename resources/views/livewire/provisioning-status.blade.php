@@ -27,6 +27,7 @@
                     {{-- one string (escaped parts, the silent ones in the warning colour): Livewire's markers would split a sentence of inline ifs --}}
                     @php($facts = array_filter([e($summary->modules->count().($summary->modules->count() === 1 ? ' module' : ' modules')), $summary->averageSeconds ? e($fmt::duration($summary->averageSeconds).' per module') : null, $summary->silent ? '<span class="text-warn">'.$summary->silent.' no report</span>' : null, $summary->open && $summary->slow ? '<span class="text-warn">'.count($summary->slow).' slower than the rest</span>' : null, $summary->open && $summary->leftSeconds !== null ? e('the running ones finish in '.($summary->leftSeconds < 60 ? 'under a minute' : 'about '.ceil($summary->leftSeconds / 60).' min')) : null]))
                     <div class="text-fg-muted">{!! implode(' · ', $facts) !!}</div>
+                    <a class="text-sm text-link hover:underline" href="{{ route('production') }}">Production statistics</a>
                 </div>
                 @if ($summary->open)
                     <div class="ml-auto flex flex-wrap gap-2">

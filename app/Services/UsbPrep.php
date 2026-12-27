@@ -61,10 +61,28 @@ class UsbPrep
         return $json === null ? null : json_decode($json, true, 512, JSON_THROW_ON_ERROR);
     }
 
+    public function startDiagnostics(bool $full): void
+    {
+        $this->change(function () use ($full) {
+            if ($this->active()) throw new RuntimeException('Stop USB Prep or USB → ETH before starting diagnostics.');
+            if ($this->runningWrites()->isNotEmpty() || Cm::whereIn('phase', Cm::ACTIVE_PHASES)
+                ->where('provisioning_started_at', '>=', now()->subHours(Cm::ACTIVE_HOURS))->exists()) {
+                throw new RuntimeException('Wait for provisioning to finish before starting USB Diag.');
+            }
+            $this->boot->startDiagnostics($full);
+        });
+    }
+
+    public function stopDiagnostics(string $id): void
+    {
+        $this->change(fn () => $this->boot->stopDiagnostics($id));
+    }
+
     /** A local confirmation must still match the reviewed state inside the write transaction. */
     public function start(?array $review = null, ?callable $check = null): void
     {
         $this->change(function () use ($review, $check) {
+            if ($this->boot->diagnostics()) throw new RuntimeException('Stop USB Diag before starting another USB mode.');
             DB::transaction(function () use ($review, $check) {
                 if ($check) $check();
                 if ($this->batch() !== null || ($review !== null && ($this->until() ?? 0) > now()->timestamp)) {
@@ -93,6 +111,7 @@ class UsbPrep
     public function stop(?string $expectedBatch = null, ?callable $check = null): void
     {
         $this->change(function () use ($expectedBatch, $check) {
+            if ($this->boot->diagnostics()) throw new RuntimeException('USB Diag is active. Refresh the Dashboard.');
             DB::transaction(function () use ($expectedBatch, $check) {
                 if ($check) $check();
                 if (($this->batch()['id'] ?? null) !== $expectedBatch) {
@@ -315,6 +334,7 @@ class UsbPrep
     {
         // Backups, updates and role changes can temporarily stop USB boot. Let them finish.
         app(NetworkChangeGate::class)->start(function () {
+            if ($this->boot->diagnostics()) return;
             $this->expireInterruptedWrites();
             if (!$this->active() && !$this->boot->owned()) return;
 

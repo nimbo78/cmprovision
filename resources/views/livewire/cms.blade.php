@@ -1,6 +1,7 @@
 <div class="cmp-page" @if ($CMs->contains(fn ($module) => $module->isRunning()) || $prints->whereIn('state', \App\Models\SensorPrint::PENDING)->isNotEmpty()) wire:poll.5s @endif>
     <div class="cmp-title">
         <h1>CMs</h1>
+        <a class="cmp-btn cmp-btn-secondary cmp-btn-small" href="{{ route('production') }}">Production</a>
         <span class="text-fg-muted">{{ $CMs->count() === $total ? number_format($total) : number_format($CMs->count()).' of '.number_format($total) }} {{ $total === 1 ? 'module' : 'modules' }}</span>
         <select wire:model.live="projectId" class="cmp-field pr-8" aria-label="Project">
             <option value="0">All projects</option>

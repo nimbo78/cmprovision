@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\UsbDiagnosticReport;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /** Track only the rpiboot instance borrowed by USB Prep on this boot. */
@@ -11,6 +14,102 @@ class UsbPrepBootService
 {
     const UNIT = 'cmprovision-rpiboot.service';
     private const RELEASED = 'released';
+
+    // Unlike a timed prep lease, an unplugged station must resume in read-only
+    // mode. The systemd launcher only sees the existence of these two names.
+    private function diagnosticMarker(bool $full): string
+    {
+        return config('cmprovision.usb_diag_dir', storage_path('framework')).($full ? '/usb-diag-full.json' : '/usb-diag.json');
+    }
+
+    public function diagnostics(): ?array
+    {
+        $mode = null;
+        foreach ([false, true] as $full) {
+            $path = $this->diagnosticMarker($full);
+            clearstatcache(true, $path);
+            if (!file_exists($path) && !is_link($path)) continue;
+            $saved = is_file($path) && !is_link($path) ? json_decode((string) @file_get_contents($path), true) : null;
+            if ($mode || !is_array($saved) || !Str::isUuid($saved['id'] ?? '') || !is_bool($saved['restart'] ?? null)
+                || !is_string($saved['policy'] ?? null) || !is_int($saved['after'] ?? null)) {
+                throw new RuntimeException('USB Diag state is unreadable. Keep boards disconnected and check the station.');
+            }
+            $mode = ['full' => $full] + $saved;
+        }
+        return $mode;
+    }
+
+    public function diagnosticStatus(): string
+    {
+        try {
+            $output = $this->run(['/bin/systemctl', 'show', '--property=ActiveState,MainPID', self::UNIT], 'read');
+            $info = parse_ini_string($output, false, INI_SCANNER_RAW);
+            if (!in_array($info['ActiveState'] ?? '', ['activating', 'active'], true)) return 'stopped';
+            $pid = (int) ($info['MainPID'] ?? 0);
+            $args = $pid > 1 ? @file_get_contents("/proc/$pid/cmdline") : false;
+            if ($args === "/usr/bin/rpiboot\0-l\0-d\0/run/cmprovision-usb-diag/boot\0") {
+                $this->checkReceiver();
+                return 'ready';
+            }
+            return 'preparing';
+        } catch (RuntimeException) {
+            return 'stopped';
+        }
+    }
+
+    private function checkReceiver(): void
+    {
+        $this->run(['/bin/systemctl', 'is-active', 'cmprovision-usb-diagnostics.service'], 'check the receiver for');
+    }
+
+    private function requireDisconnected(): void
+    {
+        $root = config('cmprovision.usb_diag_sys', '/sys/bus/usb/devices');
+        $entries = glob($root.'/*/idVendor', GLOB_ERR);
+        if ($entries === false || !is_readable($root)) throw new RuntimeException('Cannot check connected USB boards.');
+        foreach ($entries as $entry) {
+            $vendor = @file_get_contents($entry);
+            $product = @file_get_contents(dirname($entry).'/idProduct');
+            if ($vendor === false || $product === false ||
+                in_array(strtolower(trim($vendor).':'.trim($product)), ['0a5c:2711', '0a5c:2763', '0a5c:2764', '1d6b:0104'], true)) {
+                throw new RuntimeException('Disconnect the module from USB before changing USB Diag mode.');
+            }
+        }
+    }
+
+    public function startDiagnostics(bool $full): void
+    {
+        if ($this->diagnostics() || $this->owned()) throw new RuntimeException('Stop the current USB mode first.');
+        $state = $this->state();
+        if ($state['LoadState'] !== 'loaded' || !in_array($state['ActiveState'], ['active', 'inactive', 'failed'], true)) {
+            throw new RuntimeException('USB boot is masked or changing state. Check Settings → Services & logs.');
+        }
+        $this->checkReceiver();
+        $this->requireDisconnected();
+        $restart = $state['ActiveState'] === 'active';
+        $marker = ['id' => (string) Str::uuid(), 'restart' => $restart, 'policy' => $state['UnitFileState'],
+            'after' => (int) UsbDiagnosticReport::max('id')];
+        File::replace($this->diagnosticMarker($full), json_encode($marker, JSON_THROW_ON_ERROR), 0600);
+        if (($this->diagnostics()['id'] ?? null) !== $marker['id']) throw new RuntimeException('Could not select USB Diag.');
+        // Keep the marker even on start failure. Never retry with the project image.
+        if ($restart) $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'stop', self::UNIT], 'stop');
+        $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'start', self::UNIT], 'start');
+    }
+
+    public function stopDiagnostics(string $id): void
+    {
+        $saved = $this->diagnostics();
+        if (!$saved || $id !== $saved['id']) throw new RuntimeException('USB Diag changed. Refresh the Dashboard.');
+        $this->requireDisconnected();
+        $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'stop', self::UNIT], 'stop');
+        $state = $this->state();
+        if (!in_array($state['ActiveState'], ['inactive', 'failed'], true)) throw new RuntimeException('USB boot is still running.');
+        $this->requireDisconnected();
+        if (!@unlink($this->diagnosticMarker($saved['full']))) throw new RuntimeException('Could not release USB Diag.');
+        if ($saved['restart'] && $state['UnitFileState'] === $saved['policy'] && $state['LoadState'] === 'loaded') {
+            $this->run(['/usr/bin/sudo', '-n', '/bin/systemctl', 'start', self::UNIT], 'start');
+        }
+    }
 
     private function marker(): string
     {
@@ -27,6 +126,7 @@ class UsbPrepBootService
     /** A board from the temporary USB server may still be booting after the lease ended. */
     public function permitsProjectBoot(bool $enrolled = false): bool
     {
+        if ($this->diagnostics()) return false;
         $saved = $this->savedState();
         if ($saved === null && !$enrolled) return true;
         if ($saved !== null && $saved !== self::RELEASED) return false;
@@ -42,6 +142,7 @@ class UsbPrepBootService
 
     public function ensureRunning(): void
     {
+        if ($this->diagnostics()) throw new RuntimeException('Stop USB Diag first.');
         $state = $this->state();
         if ($state['LoadState'] === 'masked') {
             throw new RuntimeException('USB boot service is masked. Enable USB boot in the primary station role in Settings → Network → Ethernet & VLANs.');
@@ -67,6 +168,7 @@ class UsbPrepBootService
 
     public function restore(): void
     {
+        if ($this->diagnostics()) return;
         $previous = $this->savedState();
         if ($previous === null || $previous === self::RELEASED) return;
 

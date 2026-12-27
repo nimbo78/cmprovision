@@ -1,3 +1,15 @@
+cmprovision4 (2.31.10) trixie; urgency=medium
+
+  * Add read-only CM4 diagnostics to the Dashboard. Optionally compare
+    eMMC and boot EEPROM contents before and after the checks.
+  * Bundle Utility OS 2026.12.4 with the diagnostic tools. Keep the
+    selected boot tree for ordinary provisioning.
+  * Track production attempts and repeats by date and project. Import
+    each module's latest known result and let operators confirm or clear
+    a hardware fault on a failed attempt.
+
+ -- cmprovision contributors <cmprovision@localhost>  Sun, 27 Dec 2026 14:46:00 +0000
+
 cmprovision4 (2.31.9) trixie; urgency=medium
 
   * Let console managers reset an idle single-port FTDI or PL2303

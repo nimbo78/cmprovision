@@ -35,6 +35,7 @@ level() {
 URL=
 READJUMPER=
 sensor_mode=
+compare=
 protected=0
 duplicate=0
 request=curl
@@ -46,6 +47,9 @@ for p in $(cat "$PROC/cmdline"); do
         cmprovision.diagnostics|cmprovision.diagnostics=*)
             [ -z "$sensor_mode" ] || duplicate=1
             sensor_mode=$p ;;
+        cmprovision.compare|cmprovision.compare=*)
+            [ -z "$compare" ] || duplicate=1
+            compare=$p ;;
         cmprovision.transport|cmprovision.transport=*) protected=1; [ -z "${mode+x}" ] || duplicate=1; mode=${p#*=} ;;
         cmprovision.origin|cmprovision.origin=*) protected=1; [ -z "${origin+x}" ] || duplicate=1; origin=${p#*=} ;;
         cmprovision.spki|cmprovision.spki=*) protected=1; [ -z "${pin+x}" ] || duplicate=1; pin=${p#*=} ;;
@@ -55,9 +59,10 @@ set +f
 
 # The separate diagnostics ramdisk must never become a provisioning client,
 # including when the profile is malformed, the receiver is gone or a probe fails.
-if [ -n "$sensor_mode" ]; then
+if [ -n "$sensor_mode$compare" ]; then
     boot=$(od -An -tx1 -N5 "$PROC/device-tree/chosen/bootloader/boot-mode" 2>/dev/null | tr -d ' \n')
     if [ "$sensor_mode" != cmprovision.diagnostics=usb-v1 ] || [ "$duplicate" != 0 ] ||
+       { [ -n "$compare" ] && [ "$compare" != cmprovision.compare=sha256 ]; } ||
        [ "$boot" != 00000003 ] || [ "$protected" != 0 ] || [ -n "$URL$READJUMPER" ]; then
         say "Diagnostics refused. Provisioning is disabled for this boot."
         exit 0
@@ -67,6 +72,31 @@ if [ -n "$sensor_mode" ]; then
     diag_state=${CMP_DIAG_STATE:-$TMP/cmprovision-diagnostics}
     mkdir -p "$diag_state" || exit 0
     echo diagnostics > "$diag_state/network-stage" || exit 0
+    # The hub may have given up during the transition from ROM to Linux.
+    # Retry only this module's unconfigured gadget, never the station's USB hub.
+    if [ -d "$SYS/class/udc" ]; then
+        (
+            for delay in 10 30 40; do
+                sleep "$delay"
+                controller=$(text "$SYS/kernel/config/usb_gadget/cmprovision/UDC")
+                [ -n "$controller" ] || continue
+                udc="$SYS/class/udc/$controller"
+                case "$(text "$udc/state")" in
+                    configured|suspended) break ;;
+                    'not attached'|attached|powered|default|addressed) ;;
+                    *) continue ;;
+                esac
+                [ -w "$udc/soft_connect" ] || continue
+                echo disconnect > "$udc/soft_connect" || continue
+                sleep 1
+                echo connect > "$udc/soft_connect"
+            done
+        ) &
+    fi
+    if [ -n "$compare" ]; then
+        echo requested > "$diag_state/compare"
+        cmprovision-compare-storage before "$diag_state" || say "Baseline incomplete."
+    fi
     for probe in ram emmc; do
         if [ "$probe" = emmc ]; then
             # Device discovery may finish after userspace has started.
@@ -86,6 +116,10 @@ if [ -n "$sensor_mode" ]; then
         echo "$result" > "$diag_state/sensor-$probe"
         say "$probe sample: $result"
     done
+    if [ -n "$compare" ]; then
+        cmprovision-compare-storage after "$diag_state" || say "Final comparison incomplete."
+        echo complete > "$diag_state/compare"
+    fi
     say "Check the USB diagnostics report on the station."
     exit 0
 fi

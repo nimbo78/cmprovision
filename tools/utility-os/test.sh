@@ -68,7 +68,7 @@ esac
 if grep -qx 'CONFIG_TELNETD=y' "$OUT"/build/busybox-*/.config; then fail "contents: BusyBox has telnetd"; else ok "contents: no telnetd"; fi
 
 # Verify shipped initramfs bytes as well as the staging tree: a stale image must not pass.
-for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent etc/init.d/S98diagnostics etc/init.d/S99scriptexec usr/bin/cmprovision-request etc/cmprovision-transport-version etc/cmprovision-diagnostics-version; do
+for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagnostics-agent usr/sbin/cmprovision-compare-storage etc/init.d/S98diagnostics etc/init.d/S99scriptexec usr/bin/cmprovision-request etc/cmprovision-transport-version etc/cmprovision-diagnostics-version; do
     case "$file" in
         usr/lib/*) source=$REPO/resources/shell/module-diagnostics.sh ;;
         *) source=$REPO/utility-os/board/cmprovision/rootfs-overlay/$file ;;
@@ -83,7 +83,7 @@ for file in usr/lib/cmprovision/module-diagnostics.sh usr/sbin/cmprovision-diagn
     rm -f "$extracted"
 done
 if [ -x "$TARGET/etc/init.d/S98diagnostics" ] && [ -x "$TARGET/usr/sbin/cmprovision-diagnostics-agent" ] &&
-   [ -x "$TARGET/usr/sbin/cmprovision-sensor-check" ]; then
+   [ -x "$TARGET/usr/sbin/cmprovision-sensor-check" ] && [ -x "$TARGET/usr/sbin/cmprovision-compare-storage" ]; then
     ok "USB diagnostics: init and agent are executable"
 else
     fail "USB diagnostics: init or agent is not executable"

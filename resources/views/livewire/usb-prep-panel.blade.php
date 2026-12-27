@@ -1,12 +1,14 @@
 @php
     $latest = $boards->first();
 @endphp
-<div class="contents" @if ($active) wire:poll.5s @else wire:poll.30s @endif>
+<div class="contents" @if ($diag || $active) wire:poll.5s @else wire:poll.30s @endif>
     <section @class(['cmp-tile cmp-usb-prep col-span-full min-w-0', 'cmp-usb-expanded' => $batch || $choosing, 'min-[1440px]:col-span-1' => !$batch && !$choosing]) aria-labelledby="usb-prep-title">
         <div class="flex items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <h2 id="usb-prep-title" class="font-bold">USB prep</h2>
-                @if ($batch || (!$active && $choosing))
+                @if ($diag || ($diagnosing && !$active))
+                    <span class="cmp-chip cmp-chip-run">USB Diag</span>
+                @elseif ($batch || (!$active && $choosing))
                     <span class="cmp-chip cmp-chip-stale">USB → ETH</span>
                 @elseif ($active)
                     <span class="cmp-chip cmp-chip-run"><span class="dot"></span>Bootloader only</span>
@@ -15,9 +17,11 @@
                     <span class="text-sm text-fg-muted">{{ $batch ? 'Accepting USB boards' : $minutes.' min left' }}</span>
                 @endif
             </div>
-            @if ($active)
+            @if ($diag)
+                <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-small" wire:click="stopDiagnostics(@js($diag['id']))" wire:loading.attr="disabled" aria-describedby="usb-diag-stop-note">Stop USB Diag</button>
+            @elseif ($active)
                 <button type="button" wire:key="usb-prep-stop-{{ $batch['id'] ?? 'bootloader' }}" wire:click="stop(@js($batch['id'] ?? null))" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary" aria-label="Stop USB prep" aria-describedby="usb-prep-stop-note">Stop</button>
-            @elseif ($choosing)
+            @elseif ($choosing || $diagnosing)
                 <button type="button" wire:click="cancelProject" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary">Cancel</button>
             @else
                 <a href="{{ route('settings', ['tab' => 'usb-prep']) }}#usb-prep" class="text-sm text-link hover:underline">Bootloader settings</a>
@@ -32,7 +36,38 @@
             @if ($active)
                 <p id="usb-prep-stop-note" class="text-fg-muted">Stop ends this mode only. Active writes continue. Normal USB boot may erase new boards if it was already enabled.</p>
             @endif
-            @if (!$active && $choosing)
+            @if ($diag)
+                @if ($diagStatus === 'ready')
+                    <p class="font-bold">Ready for USB · Read-only</p>
+                    <p>Connect a CM4 with BOOT and OTG set for USB device mode. Leave Ethernet unplugged.</p>
+                    @if ($diag['full'])
+                        <p class="text-fg-muted">Full SHA-256 check · Two reads of eMMC and EEPROM. Keep USB connected until the report arrives.</p>
+                    @endif
+                @elseif ($diagStatus === 'preparing')
+                    <p>Preparing USB Diag. Wait for Ready before connecting a module.</p>
+                @else
+                    <p class="text-neg">USB Diag unavailable. Keep modules disconnected. Check the Utility OS and USB services.</p>
+                @endif
+                @if ($diagReport)
+                    <p class="mt-2">Latest report · <a class="text-link hover:underline" href="{{ route('diagnostics', $diagReport->id) }}">{{ ($diagReport->report['facts']['mac'] ?? '') ?: 'View sensor check' }}</a></p>
+                    @if ($comparison === 'matched')
+                        <p class="text-pos">eMMC and EEPROM SHA-256 matched</p>
+                    @elseif ($comparison === 'mismatch')
+                        <p class="text-neg">Storage SHA-256 mismatch</p>
+                    @elseif ($diag['full'])
+                        <p class="text-warn">Incomplete storage comparison</p>
+                    @endif
+                @endif
+                <p id="usb-diag-stop-note" class="mt-2 text-fg-muted">Disconnect the module before Stop. This restores the previous USB boot service.</p>
+            @elseif (!$active && $diagnosing)
+                <p><strong>Read-only CM4 check.</strong> Boot into RAM over USB. Sample RAM and eMMC without installing a project or updating EEPROM.</p>
+                <label class="mt-2 flex items-center gap-2">
+                    <x-checkbox wire:model="compareStorage" />
+                    <span>Compare eMMC and EEPROM with SHA-256 before and after the check (two full reads)</span>
+                </label>
+                <p class="mt-2 text-fg-muted">Disconnect all modules. Connect a CM4 only when USB Diag is ready.</p>
+                <button type="button" wire:click="startDiagnostics" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary mt-2">Start USB Diag</button>
+            @elseif (!$active && $choosing)
                 <p class="mb-2 text-fg-muted">Boot over USB and write over Ethernet. If there is no link after 60 seconds, compatible Utility OS builds can write over USB. Keep USB connected until Done.</p>
                 @if (!$review)
                     <label for="usb-prep-project" class="block font-bold">Project</label>
@@ -78,6 +113,7 @@
                             aria-label="USB → ETH · {{ $activeProject ? 'Flash active project' : 'Choose project' }}">USB → ETH</button>
                         <button type="button" wire:key="usb-prep-toggle" wire:click="start" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small" aria-label="Bootloader only"
                             @disabled($problem !== null) @if ($problem) aria-describedby="usb-prep-note" @endif>Bootloader only</button>
+                        <button type="button" wire:click="chooseDiagnostics" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small" title="Read-only CM4 diagnostics">USB Diag</button>
                     </div>
                 </div>
                 @if ($problem)

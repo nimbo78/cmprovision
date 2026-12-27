@@ -13,9 +13,10 @@ status() {
     current_token=-; bound_target=/dev/mmcblk0
     # The sensor profile has no provisioning run or network delivery deadline.
     # S99 publishes the last sample only after both checks have finished.
-    if grep -Eq '(^|[[:space:]])cmprovision\.diagnostics(=|[[:space:]]|$)' "$DIAG_PROC/cmdline" 2>/dev/null; then
+    if grep -Eq '(^|[[:space:]])cmprovision\.(diagnostics|compare)(=|[[:space:]]|$)' "$DIAG_PROC/cmdline" 2>/dev/null; then
         event=-; context=idle; collected=0; age=0; event_token=-
         if [ "$(cmp_diag_text "$DIAG_STATE/network-stage")" = diagnostics ] &&
+           [ "$(cmp_diag_text "$DIAG_STATE/compare")" != requested ] &&
            [ -s "$DIAG_STATE/sensor-ram" ] && [ -s "$DIAG_STATE/sensor-emmc" ]; then
             context=sensor; event=$DIAG_BOOT_ID
         fi
@@ -113,7 +114,7 @@ gadget_setup() {
         case "$(cmp_diag_text "$DIAG_PROC/device-tree/model")" in
             *"Compute Module 4 "*)
                 mode=$(od -An -tu1 -j3 -N1 "$DIAG_PROC/device-tree/chosen/bootloader/boot-mode" 2>/dev/null | tr -d ' \n')
-                if [ "$mode" = 3 ] && ! grep -Eq 'cmprovision\.(transport|origin|spki|diagnostics)' "$DIAG_PROC/cmdline"; then
+                if [ "$mode" = 3 ] && ! grep -Eq 'cmprovision\.(transport|origin|spki|diagnostics|compare)' "$DIAG_PROC/cmdline"; then
                     if mkdir "$gadget/functions/ecm.usb0" && ln -s "$gadget/functions/ecm.usb0" "$gadget/configs/c.1/ecm.usb0"; then
                         echo 'Diagnostics and USB fallback' > "$gadget/configs/c.1/strings/0x409/configuration"
                     fi

@@ -17,6 +17,7 @@ use App\Models\Cmlog;
 use App\Models\EthernetSwitch;
 use App\Models\Image;
 use App\Models\NotificationBatch;
+use App\Models\ProductionAttempt;
 use App\Models\Project;
 use App\Models\Script;
 use App\Models\Setting;
@@ -440,6 +441,9 @@ exit 1
     /** Select the image and record its run before another writer can retire its files. */
     protected function claimProvisioning(Request $req)
     {
+        if ($req->query('bootmode') == 3 && app(\App\Services\UsbPrepBootService::class)->diagnostics()) {
+            return response('', 403)->header('Cache-Control', 'no-store');
+        }
         $previous = $this->findForStart($req);
         $enrolled = $req->routeIs('module.enrolled');
         if ($previous?->pinned_transport && !$enrolled
@@ -614,6 +618,9 @@ exit 1
         ]));
 
 
+        // The claim transaction owns the transition. A resumed write returns above this point.
+        $this->cm->production_attempt_id = ProductionAttempt::begin($this->cm, $project);
+        $this->cm->saveQuietly();
         if ($this->usbProject) {
             $this->usbProject['run'] = hash('sha256', $this->cm->report_token);
             UsbPrepBoard::updateOrCreate(['serial' => $this->serial], [
