@@ -60,6 +60,9 @@
 .sc-details dd .cmp-btn { margin: 3px 4px; }
 #sc-details .sc-sheet-body, #sc-saved .sc-sheet-body { display: flex; flex-direction: column; gap: 15px; }
 .sc-details .sc-inline-status { margin: 0; }
+#sc-reset-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 15px; border-top: 1px solid var(--line); }
+#sc-reset-help { flex: 1 1 210px; margin: 0; }
+#sc-reset-help[data-success] { color: var(--pos-text); }
 .sc-page #sc-exit-confirm { margin-inline-end: 0; background: var(--neg-bg); color: var(--neg-text); }
 .sc-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 10px; }
 .sc-settings > .sc-wide { grid-column: 1 / -1; }

@@ -94,6 +94,41 @@ class BrokerTest(unittest.TestCase):
             self.until(lease, "busy")
         self.assertEqual(self.claims, 1)
 
+    def reset_port(self, **overrides):
+        return self.request("reset", **(dict(port=self.line.by_id, generation=web.generation(self.line)) | overrides))
+
+    def test_reset_requires_a_current_free_port_and_excludes_connect_and_second_reset(self):
+        with patch.object(web.cli, "can_reset", return_value=True), patch.object(web, "reset_adapter") as reset:
+            self.assertTrue(self.request("ports")["ports"][0]["resettable"])
+            self.assertEqual(self.reset_port(generation="f"*64)["error"], "conflict")
+            self.assertEqual(self.reset_port(path="/dev/zero")["error"], "invalid")
+            with patch.object(self.server, "busy", return_value=True):
+                self.assertEqual(self.reset_port()["error"], "busy")
+            reset.assert_not_called()
+
+            def during_reset(line):
+                self.assertEqual(line, self.line)
+                self.assertTrue(self.request("ports")["ports"][0]["busy"])
+                self.assertEqual(self.open()["error"], "busy")
+                self.assertEqual(self.reset_port()["error"], "busy")
+
+            reset.side_effect = during_reset
+            self.assertTrue(self.reset_port()["ok"])
+            reset.assert_called_once()
+            self.assertEqual(self.claims, 0)
+            session = self.open()["session"]
+            self.assertEqual(self.reset_port()["error"], "busy")
+            self.request("close", session=session)
+            reset.assert_called_once()
+
+    def test_reset_failure_and_logout_do_not_leave_a_reservation(self):
+        with patch.object(web.cli, "can_reset", return_value=True), patch.object(web, "reset_adapter", side_effect=OSError) as reset:
+            self.assertEqual(self.reset_port()["error"], "unavailable")
+            self.assertFalse(self.request("ports")["ports"][0]["busy"])
+            self.request("close_owner")
+            self.assertEqual(self.reset_port()["error"], "expired")
+            reset.assert_called_once()
+
     def test_reverse_telnet_line_is_exclusive_and_never_uses_usb_or_saved_passwords(self):
         telnet = web.reverse_telnet
         server = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -107,6 +142,8 @@ class BrokerTest(unittest.TestCase):
         self.ports = list(telnet.inventory(web.cli.Line, self.root, os.getuid()))
         port, = self.request("ports")["ports"]
         self.assertEqual(port["id"], "telnet/rack-a")
+        self.assertFalse(port["resettable"])
+        self.assertEqual(self.reset_port(port=port["id"], generation=port["generation"])["error"], "invalid")
         self.assertIsNone(port["wake_scope"])
         opts = dict(baud="auto", frame="auto")
         self.assertEqual(self.open(**opts, wake=True)["error"], "invalid")

@@ -8,11 +8,19 @@ Use a local FTDI or PL2303 USB adapter to reach a switch or a board from the web
 
 ## Use the browser terminal
 
-On the first visit, a console manager can save the management interface and IPv4 address or select **Use web terminal only**. A previously selected address or a single unambiguous management uplink set by cmprovision skips this step. **Remote access** opens the same settings later. Saving an address leaves the console ports stopped until you enable them.
+On the provisioner, operators with console access can use the terminal in their current web session without entering the web password again. The connected device may still ask for its own login.
 
-1. Plug the USB adapter into the station. An operator with console access will see **Console** beside **Ports** on the next inventory refresh. A busy adapter stays visible. Open **Console** and confirm your web password.
+If no management address is set, a console manager can select **Set up remote access** and confirm their web password to choose an interface and IPv4 address or **Use web terminal only**. After recent password confirmation these options appear directly in **Console**. Saving an address leaves remote ports stopped until you enable them.
+
+1. Plug the USB adapter into the station. Open **Console** beside **Ports** after the next inventory refresh. A busy adapter stays visible.
 2. Choose a cable by USB port, label or last observed hostname. **Connect** listens for one second and opens the keyboard even on a quiet line. Auto starts with the last settings that produced a device prompt for that cable, or 9600 8N1 on first use. If you move the cable to another device, **Re-detect** listens for repeated output. You can also choose a known baud rate and format in **Port details**.
 3. Type into the terminal. Only one session can own the port. Disconnect, leave the tab or sign out to release it. If the browser loses contact, automatic sending pauses after two seconds and the station releases the port after twelve. Use HTTPS on the management network when entering device credentials.
+
+### Reset a stalled USB adapter
+
+If a cable floods the terminal with null bytes or the console reports an unread buffer overflow, disconnect the session. A console manager or standalone administrator can select the cable and press **Port details → Reset USB adapter**. On a phone, open **More → Port details**. Wait for the adapter to return, then press **Connect**. The reset leaves switch power and port settings unchanged and sends no keystrokes.
+
+The button is available for single-port FTDI and PL2303 adapters. Close any web, SSH, Raw TCP or local terminal session using that cable first. The station checks the attachment again before resetting it. Multi-interface devices and reverse Telnet lines are excluded. If the fault returns, try another cable.
 
 ### Read the device serial number
 

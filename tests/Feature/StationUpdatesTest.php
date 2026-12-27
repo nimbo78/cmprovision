@@ -250,6 +250,22 @@ class StationUpdatesTest extends TestCase
         $updates->confirm($intent['token'], 'web:1:session');
     }
 
+    public function test_only_apply_can_use_a_signed_in_session_without_password_confirmation(): void
+    {
+        $control = $this->control();
+        $panel = fn () => \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class);
+        $panel()->call('begin', 'apply', str_repeat('b', 64))->assertForbidden();
+        $this->actingAs(User::factory()->create());
+        $panel()->call('confirm')->assertForbidden();
+        $panel()->call('begin', 'rollback', str_repeat('a', 32))->assertForbidden();
+        $panel()->call('begin', 'activate', 'bundled-modern')->assertForbidden();
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $review = $panel()->call('begin', 'activate', 'bundled-modern')->assertSet('open', true);
+        $this->withSession(['auth.password_confirmed_at' => 0]);
+        $review->call('confirm')->assertForbidden();
+        $this->assertSame([], $control->calls);
+    }
+
     public function test_application_space_review_displays_each_volume_and_blocks_apply_until_rechecked(): void
     {
         $id = str_repeat('b', 64);
@@ -260,7 +276,7 @@ class StationUpdatesTest extends TestCase
             ['location' => 'Recovery storage', 'required' => 1073741824, 'free' => 536870912, 'reclaimable' => 268435456, 'shortfall' => 268435456],
             ['location' => 'Package filesystem', 'required' => 67108864, 'free' => 134217728, 'reclaimable' => 0, 'shortfall' => 0],
         ]];
-        $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs(User::factory()->create());
         $panel = \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class)
             ->assertDontSee('Disk space estimate')
             ->call('begin', 'apply', $id)->assertSet('open', true)->assertSee('Disk space estimate')
@@ -387,15 +403,21 @@ class StationUpdatesTest extends TestCase
     public function test_prepared_updates_do_not_cross_component_or_compatibility_boundaries(): void
     {
         $release = ['component' => 'utility-os', 'version' => '2026.11.1', 'tag' => 'utility-os-2026.11.1', 'notes' => 'Boot files'];
-        $control = $this->control(['checks' => ['utility-os' => ['id' => str_repeat('b', 64), 'release' => $release]],
-            'ready' => [['id' => str_repeat('b', 64), 'receipt' => str_repeat('c', 64), 'release' => $release, 'plan' => []]]]);
+        $id = str_repeat('b', 64);
+        $control = $this->control(['checks' => ['utility-os' => ['id' => $id, 'release' => $release]],
+            'ready' => [['id' => $id, 'receipt' => str_repeat('c', 64), 'release' => $release, 'plan' => []]]]);
         $this->actingAs(User::factory()->create());
         $component = \Livewire\Livewire::test(\App\Http\Livewire\StationUpdatesPanel::class)
             ->assertDontSee('Review and apply')
-            ->call('selectComponent', 'utility-os')->assertSee('Review and apply');
+            ->call('selectComponent', 'utility-os')->assertSee('Review and apply')
+            ->assertSeeHtml("wire:click=\"begin('apply', '$id')\"");
         $control->state['checks']['utility-os']['incompatible'] = 'This station requires another boot-file format.';
         $component->call('$refresh')->assertDontSee('Review and apply')->assertSee('another boot-file format');
         $this->assertSame([], $control->calls);
+        unset($control->state['checks']['utility-os']['incompatible']);
+        $component->call('begin', 'apply', $id)->assertSee('Confirm apply')
+            ->call('confirm')->assertDispatched('station-update-started');
+        $this->assertSame(['apply'], array_column($control->calls, 'action'));
     }
 
     public function test_failed_apply_with_a_retained_receipt_can_prepare_the_files_again(): void
@@ -433,6 +455,7 @@ class StationUpdatesTest extends TestCase
             'ready' => [['id' => str_repeat('b', 64), 'receipt' => str_repeat('c', 64), 'release' => $release, 'plan' => []]]]);
         $this->actingAs(User::factory()->create())->get('/settings?tab=updates')->assertOk()
             ->assertSee('2.27.0~dev2')->assertSee('2.28.0')->assertSee('Review and apply')
+            ->assertSee("wire:click=\"begin('apply', '", false)
             ->assertDontSee('<script>alert(1)</script>', false)->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;', false);
     }
 

@@ -8,6 +8,7 @@
                     <symbol id="sc-icon-terminal" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
                     <symbol id="sc-icon-plug" viewBox="0 0 24 24"><path d="m13 7 4 4m-6-2 4 4-4 4a3 3 0 0 1-4-4l4-4Zm3-3 3-3m0 6 3-3M8 16l-5 5"/></symbol>
                     <symbol id="sc-icon-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+                    <symbol id="sc-icon-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 8"/></symbol>
                     <symbol id="sc-icon-scan" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M7 12h3l2-4 2 8 2-4h2"/></symbol>
                     <symbol id="sc-icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
                     <symbol id="sc-icon-details" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
@@ -114,6 +115,13 @@
                                 <span class="sc-help" id="sc-wake-help">After one quiet second or a login invitation. On a silent console, Enter can submit a pending command.</span>
                             </div>
                           </form>
+                          <div id="sc-reset-panel" hidden>
+                            <button type="button" class="cmp-btn cmp-btn-secondary" id="sc-reset-usb" aria-describedby="sc-reset-help" disabled>
+                                <svg aria-hidden="true" class="sc-icon"><use href="#sc-icon-reset"/></svg>
+                                <span id="sc-reset-label">Reset USB adapter</span>
+                            </button>
+                            <p id="sc-reset-help" role="status"></p>
+                          </div>
                           <p id="sc-details-error" role="alert"></p>
                         </div>
                         <div class="sc-sheet-foot">

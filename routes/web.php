@@ -66,16 +66,16 @@ Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->get('/ports', Ports::class)->name('ports');
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'can:use-serial-console'])
     ->prefix('console')->name('serial-console.')->controller(SerialConsoleController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
         Route::get('ports', 'ports')->name('ports');
+        Route::post('ports/label', 'label');
+        Route::post('ports/reset', 'operation')->defaults('operation', 'reset')
+            ->middleware(['can:manage-serial-console', 'throttle:6,1,serial-reset']);
+        Route::post('session/open', 'operation')->defaults('operation', 'open')->middleware('throttle:30,1');
         Route::post('session/close', 'operation')->defaults('operation', 'close');
-        Route::middleware('password.confirm')->group(function () {
-            Route::get('/', 'index')->name('index');
-            Route::post('ports/label', 'label');
-            Route::post('session/open', 'operation')->defaults('operation', 'open')->middleware('throttle:30,1');
-            Route::post('session/{operation}', 'operation')->whereIn('operation', [
-                'poll', 'write', 'file_preview', 'file_page', 'file_action', 'inventory_start',
-            ]);
-        });
+        Route::post('session/{operation}', 'operation')->whereIn('operation', [
+            'poll', 'write', 'file_preview', 'file_page', 'file_action', 'inventory_start',
+        ]);
     });
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified', 'can:manage-serial-console'])
     ->prefix('console')->controller(\App\Http\Controllers\DeviceVaultController::class)->group(function () {

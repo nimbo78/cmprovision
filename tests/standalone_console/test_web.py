@@ -202,6 +202,19 @@ class FirstAccessTest(unittest.TestCase):
         form["web_revision"] = "w2"
         self.assertEqual(302, self.post("/console/remote-access", form, csrf).status_code)
 
+    def test_admin_can_request_reset_by_port_and_generation_only(self):
+        self.register()
+        url = "/console/ports/reset"
+        body = {"port": "by-id/sample", "generation": "d" * 64}
+        headers = {"X-CSRF-TOKEN": self.csrf("/console")}
+        self.assertIn(b'data-reset-usb="1"', self.get("/console").data)
+        self.assertEqual(403, self.client.post(url, base_url=ORIGIN, json=body).status_code)
+        for invalid in (dict(body, port="telnet/sample"), dict(body, path="/dev/zero"), dict(body, generation="")):
+            self.assertEqual(422, self.client.post(url, base_url=ORIGIN, json=invalid, headers=headers).status_code)
+        self.assertEqual(200, self.client.post(url, base_url=ORIGIN, json=body, headers=headers).status_code)
+        self.assertEqual("reset", self.messages[-1]["op"])
+        self.assertEqual(body["generation"], self.messages[-1]["generation"])
+
     def test_operator_can_open_terminal_and_cannot_modify_listeners(self):
         self.register()
         self.accounts.put_user("operator", PASSWORD, "operator")
@@ -213,6 +226,11 @@ class FirstAccessTest(unittest.TestCase):
         self.assertIn(b'id="sc-read-serial"', terminal)
         self.assertIn(b'aria-current="page">Terminal', terminal)
         self.assertNotIn(b'href="/console/remote-access"', terminal)
+        self.assertNotIn(b'data-reset-usb="1"', terminal)
+        reset = self.client.post("/console/ports/reset", base_url=ORIGIN,
+                                 json={"port": "by-id/sample", "generation": "d" * 64},
+                                 headers={"X-CSRF-TOKEN": self.csrf("/console")})
+        self.assertEqual(403, reset.status_code)
         self.assertEqual(403, self.get("/console/remote-access").status_code)
         csrf = self.csrf("/console")
         self.assertEqual(403, self.post("/console/remote-access",

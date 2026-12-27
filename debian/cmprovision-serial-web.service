@@ -3,7 +3,8 @@ Description=cmprovision USB console broker
 Requires=cmprovision-serial-web.socket
 PartOf=cmprovision-serial-web.socket
 After=cmprovision-serial-web.socket modprobe@usbserial.service
-Wants=modprobe@usbserial.service
+Wants=modprobe@usbserial.service cmprovision-serial-reset.socket
+After=cmprovision-serial-reset.socket
 
 [Service]
 ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/serial-web/serial_web_broker.py

@@ -19,7 +19,8 @@ class SerialConsoleBroker
     /** This fixed local endpoint accepts one bounded JSON exchange per connection. */
     public function request(#[\SensitiveParameter] array $payload): array
     {
-        return LocalJsonSocket::request(config('services.serial_console.socket'), $payload, 2, self::MAX_REPLY)
+        $timeout = ($payload['op'] ?? null) === 'reset' ? 6 : 2;
+        return LocalJsonSocket::request(config('services.serial_console.socket'), $payload, $timeout, self::MAX_REPLY)
             ?? self::UNAVAILABLE;
     }
 

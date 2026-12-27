@@ -110,7 +110,7 @@ class StationUpdatesPanel extends Component
     public function begin(string $action, string $target): void
     {
         $actor = $this->actor();
-        $this->ensurePasswordIsConfirmed();
+        if ($action !== 'apply') $this->ensurePasswordIsConfirmed();
         $this->back();
         try { $this->confirmation = app(StationUpdates::class)->prepare($action, $target, $actor); $this->open = true; }
         catch (\RuntimeException|\InvalidArgumentException $error) { $this->error = $error->getMessage(); }
@@ -123,8 +123,8 @@ class StationUpdatesPanel extends Component
     public function confirm(): void
     {
         $actor = $this->actor();
-        $this->ensurePasswordIsConfirmed();
         abort_unless($this->open && $this->confirmation !== null, 403);
+        if ($this->confirmation['action'] !== 'apply') $this->ensurePasswordIsConfirmed();
         if (!isset($this->confirmation['token'])) {
             $this->error = 'Recheck disk space before confirming.';
             return;
