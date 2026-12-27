@@ -18,8 +18,9 @@ class ModuleDiagnostics
         'boot_id', 'event_id', 'mac', 'network_stage', 'last_http_code', 'last_curl_exit',
         'architecture', 'utility_os', 'boot_mode', 'bootloader_version', 'temperature_mc', 'thermal_sensor', 'thermal_trip_mc',
         'mem_total_kb', 'mem_available_kb', 'uptime_seconds', 'ethernet', 'eth_carrier', 'eth_operstate', 'eth_speed_mbps',
-        'eth_duplex', 'eth_rx_errors', 'eth_tx_errors', 'eth_rx_dropped', 'eth_tx_dropped'];
-    const CONTEXTS = ['discovery', 'startup', 'failure', 'complete', 'manual'];
+        'eth_duplex', 'eth_rx_errors', 'eth_tx_errors', 'eth_rx_dropped', 'eth_tx_dropped',
+        'ram_sample', 'emmc_sample', 'wifi_phy'];
+    const CONTEXTS = ['discovery', 'startup', 'failure', 'complete', 'manual', 'sensor'];
 
     public static function parse(string $text, ?Cm $cm = null): array
     {
@@ -70,8 +71,19 @@ class ModuleDiagnostics
         else
             $facts['mac'] = strtolower($facts['mac']);
         if (!in_array($facts['network_stage'] ?? '', ['waiting_interface', 'waiting_link', 'dhcp', 'script_download', 'script_running', 'script_ended',
-            'target_refused', 'storage_refused', 'transport_refused'], true))
+            'target_refused', 'storage_refused', 'transport_refused', 'diagnostics'], true))
             $facts['network_stage'] = '';
+        if ($facts['network_stage'] === 'diagnostics' || $context === 'sensor') {
+            if ($cm || $context !== 'sensor' || $facts['network_stage'] !== 'diagnostics' || $facts['target'] !== '/dev/mmcblk0')
+                throw new InvalidArgumentException('A sensor check cannot belong to a provisioning run.');
+            foreach (['ram_sample', 'emmc_sample'] as $field)
+                if (!in_array($facts[$field] ?? '', ['passed', 'failed', 'skipped'], true)) $facts[$field] = 'unavailable';
+            if ($facts['emmc_sample'] === 'passed' && (($facts['block'] ?? '') !== 'present' || ($facts['card_type'] ?? '') !== 'MMC'))
+                $facts['emmc_sample'] = 'unavailable';
+            if (($facts['wifi_phy'] ?? '') !== 'detected') $facts['wifi_phy'] = 'unknown';
+        } else {
+            unset($facts['ram_sample'], $facts['emmc_sample'], $facts['wifi_phy']);
+        }
         foreach (['block', 'controller', 'ethernet'] as $key)
             if (!in_array($facts[$key] ?? '', ['present', 'missing', 'unknown'], true))
                 $facts[$key] = 'unknown';
@@ -158,6 +170,12 @@ class ModuleDiagnostics
             ? trim($match[0]) : null;
     }
 
+    public static function sensorCheck(array $report): bool
+    {
+        return ($report['source'] ?? '') === 'usb' && ($report['context'] ?? '') === 'sensor'
+            && ($report['facts']['network_stage'] ?? '') === 'diagnostics';
+    }
+
     public static function summary(?array $report, ?string $onlyGroup = null): ?array
     {
         if (!$report)
@@ -221,7 +239,14 @@ class ModuleDiagnostics
         if (preg_match('/^.*(?:Out of memory: Killed process|oom-kill:|invoked oom-killer).*$/mi', $kernel, $match))
             $add('oom', 'warning', 'The kernel reported an out-of-memory event',
                 'A process exhausted available memory during this boot. Inspect the workload; this message does not prove a defective RAM chip.', trim($match[0]), 'memory');
-        if (($facts['ethernet'] ?? '') === 'missing' || ($facts['eth_carrier'] ?? '') === '0')
+        $sensor = self::sensorCheck($report);
+        if ($sensor && ($facts['emmc_sample'] ?? '') === 'failed')
+            $add('emmc_sample', 'error', 'eMMC sample read failed',
+                'Check power and repeat the read with the module seated securely. A failed read does not identify the faulty component.');
+        if ($sensor && ($facts['ram_sample'] ?? '') === 'failed')
+            $add('ram_sample', 'error', 'RAM sample mismatch',
+                'Repeat the memory check with stable power before setting the module aside.', '', 'memory');
+        if (($facts['ethernet'] ?? '') === 'missing' || (!$sensor && ($facts['eth_carrier'] ?? '') === '0'))
             $add('ethernet_link', 'warning', ($facts['ethernet'] ?? '') === 'missing' ? 'eth0 was not detected' : 'Ethernet link was down at collection',
                 ($facts['ethernet'] ?? '') === 'missing'
                     ? 'This utility OS did not expose eth0. Check interface naming and whether the image includes the Ethernet driver. This alone does not diagnose a faulty Ethernet controller.'
@@ -244,7 +269,7 @@ class ModuleDiagnostics
             $issues = array_values(array_filter($issues, fn ($issue) => $issue['group'] === $onlyGroup));
         $severity = collect($issues)->contains('severity', 'error') ? 'error' : ($issues ? 'warning' : 'info');
         return ['title' => $issues[0]['title'] ?? ($onlyGroup === 'storage' ? ($facts['block'] === 'present' ? 'Storage detected' : 'Storage status not reported') : 'No recognized warnings'),
-            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues)];
+            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues, $sensor)];
     }
 
     protected static function reading(array $facts, string $key): ?float
@@ -268,7 +293,7 @@ class ModuleDiagnostics
             '00000004' => 'USB mass storage', '00000006' => 'NVMe'][$value ?? ''] ?? 'not reported';
     }
 
-    protected static function checks(array $facts, array $issues): array
+    protected static function checks(array $facts, array $issues, bool $sensor): array
     {
         $temperature = self::reading($facts, 'temperature_mc');
         $total = self::reading($facts, 'mem_total_kb');
@@ -291,6 +316,18 @@ class ModuleDiagnostics
             'network' => ['Ethernet · eth0', $ethernet],
             'boot' => ['Boot & system', self::bootMode($facts['boot_mode'] ?? null).' · kernel '.($facts['kernel'] ?? 'not reported')],
         ];
+        if ($sensor) {
+            $values['storage'][1] .= ' · '.match ($facts['emmc_sample'] ?? '') {
+                'passed' => '3 × 64 KiB read', 'failed' => 'Read failed', 'skipped' => 'eMMC check skipped',
+                default => 'eMMC check unavailable',
+            };
+            $values['memory'][1] .= ' · '.match ($facts['ram_sample'] ?? '') {
+                'passed' => '8 MiB passed', 'failed' => '8 MiB mismatch', 'skipped' => 'RAM check skipped',
+                default => 'RAM check unavailable',
+            };
+            $values['wifi'] = ['Wi-Fi', ($facts['wifi_phy'] ?? '') === 'detected'
+                ? 'Wi-Fi radio detected · scan not tested' : 'Radio detection unavailable'];
+        }
         $checks = [];
         foreach ($values as $group => [$label, $value])
         {

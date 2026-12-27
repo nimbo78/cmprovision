@@ -58,7 +58,7 @@ class BootImageTest(unittest.TestCase):
         (self.source/'cmdline.txt').write_bytes(b'readjumper script=http://172.20.0.1/scriptexecute\n')
         self.output = self.base/'new-profile'
 
-    def make_source(self, supported=True):
+    def make_source(self, supported=True, diagnostics=False):
         init = self.base/'initramfs'
         (init/'etc').mkdir(parents=True)
         (init/'usr/bin').mkdir(parents=True)
@@ -67,8 +67,16 @@ class BootImageTest(unittest.TestCase):
         helper = init/'usr/bin/cmprovision-request'
         helper.write_bytes(b'#!/bin/sh\nexit 0\n')
         helper.chmod(0o755)
+        members = b'etc/cmprovision-transport-version\nusr/bin/cmprovision-request\n'
+        if diagnostics:
+            (init/'etc/cmprovision-diagnostics-version').write_bytes(b'usb-v1\n')
+            members += b'etc/cmprovision-diagnostics-version\n'
+            if diagnostics != 'missing-probe':
+                (init/'usr/sbin').mkdir()
+                shutil.copy(helper, init/'usr/sbin/cmprovision-sensor-check')
+                members += b'usr/sbin/cmprovision-sensor-check\n'
         archive = subprocess.run(['cpio', '--quiet', '-o', '-H', 'newc'], cwd=init,
-                                 input=b'etc/cmprovision-transport-version\nusr/bin/cmprovision-request\n',
+                                 input=members,
                                  check=True, stdout=subprocess.PIPE).stdout
         (self.source/'scriptexecute.img').write_bytes(lzma.compress(archive))
         usb.build(self.source)
@@ -95,6 +103,27 @@ class BootImageTest(unittest.TestCase):
         with self.assertRaises((ValueError, FileExistsError)):
             image.prepare(self.source, self.output, ORIGIN, PIN, owner=os.getuid())
         self.assertTrue(boot.is_file())
+
+    def test_diagnostics_has_no_provisioning_url_and_does_not_change_the_installed_usb_image(self):
+        self.make_source(diagnostics=True)
+        original = hashlib.sha256((self.source/'usb/boot.img').read_bytes()).digest()
+        image.prepare(self.source, self.output, None, None, owner=os.getuid(), diagnostics=True)
+        usb.verify(self.source, directory=self.output, cmdline=b'cmprovision.diagnostics=usb-v1\n')
+        self.assertEqual(original, hashlib.sha256((self.source/'usb/boot.img').read_bytes()).digest())
+
+    def test_diagnostics_rejects_an_old_os_and_mixed_enrollment(self):
+        self.make_source()
+        with self.assertRaisesRegex(ValueError, 'usb-v1'):
+            image.prepare(self.source, self.output, None, None, owner=os.getuid(), diagnostics=True)
+        with self.assertRaisesRegex(ValueError, 'enrollment'):
+            image.prepare(self.source, self.output, ORIGIN, PIN, owner=os.getuid(), diagnostics=True)
+        self.assertFalse(self.output.exists())
+
+    def test_diagnostics_requires_an_executable_probe_in_the_selected_image(self):
+        self.make_source(diagnostics='missing-probe')
+        with self.assertRaisesRegex(ValueError, 'usb-v1'):
+            image.prepare(self.source, self.output, None, None, owner=os.getuid(), diagnostics=True)
+        self.assertFalse(self.output.exists())
 
     def test_incompatible_ramdisk_never_becomes_an_enrolled_image(self):
         self.make_source(supported=False)

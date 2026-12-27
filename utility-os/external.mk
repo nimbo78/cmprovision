@@ -11,3 +11,11 @@ define CMPROVISION_LINUX_GPL_TEXT
 	cp $(@D)/LICENSES/preferred/GPL-2.0 $(@D)/LICENSES/preferred/GPL-2.0.cmprovision
 endef
 LINUX_POST_EXTRACT_HOOKS += CMPROVISION_LINUX_GPL_TEXT
+
+# Local read-only sampler for the separate USB diagnostics boot.
+define CMPROVISION_SENSOR_CHECK
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 \
+		$(BR2_EXTERNAL_CMPROVISION_PATH)/board/cmprovision/sensor-check.c \
+		-o $(TARGET_DIR)/usr/sbin/cmprovision-sensor-check
+endef
+TARGET_FINALIZE_HOOKS += CMPROVISION_SENSOR_CHECK

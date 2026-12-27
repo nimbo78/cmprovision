@@ -84,6 +84,29 @@ class RealAgentTest(unittest.TestCase):
         self.device=receiver.Device(os.ttyname(self.slave),SERIAL,'1-1')
     def tearDown(self):
         self.agent.terminate(); self.agent.communicate(timeout=3); os.close(self.master); os.close(self.slave); self.temp.cleanup()
+    def test_sensor_boot_announces_the_sample_only_after_both_probes_finish(self):
+        (self.root/'proc/cmdline').write_text('cmprovision.diagnostics=usb-v1\n')
+        (self.root/'proc/uptime').write_text('7.0 0.0')
+        (self.root/'state/network-stage').write_text('diagnostics')
+        (self.root/'state/sensor-ram').write_text('passed')
+        def wait(path, message):
+            self.assertEqual('idle', message['status']['context'])
+            return dict(action='skip')
+        self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
+        (self.root/'state/sensor-emmc').write_text('skipped')
+        def app(path, data):
+            if data['operation'] == 'status':
+                self.assertEqual('sensor', data['status']['context'])
+                self.assertEqual(BOOT, data['status']['event_id'])
+                self.assertEqual('-', data['status']['token'])
+                return dict(action='collect', event_id=BOOT, context='sensor')
+            payload = base64.b64decode(data['report']).decode()
+            for value in ['context=sensor', 'network_stage=diagnostics', 'ram_sample=passed',
+                          'emmc_sample=skipped', 'wifi_phy=unknown']:
+                self.assertIn(value, payload)
+            return dict(action='stored')
+        self.assertEqual('stored', receiver.inspect(self.device, 'unused', call=app))
+
     def test_real_agent_and_receiver_without_ethernet(self):
         calls=[]
         def app(path,data):

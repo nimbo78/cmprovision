@@ -34,6 +34,7 @@ level() {
 
 URL=
 READJUMPER=
+sensor_mode=
 protected=0
 duplicate=0
 request=curl
@@ -42,12 +43,52 @@ for p in $(cat "$PROC/cmdline"); do
     case "$p" in
         script=*) URL=${p#script=} ;;
         readjumper) READJUMPER=1 ;;
+        cmprovision.diagnostics|cmprovision.diagnostics=*)
+            [ -z "$sensor_mode" ] || duplicate=1
+            sensor_mode=$p ;;
         cmprovision.transport|cmprovision.transport=*) protected=1; [ -z "${mode+x}" ] || duplicate=1; mode=${p#*=} ;;
         cmprovision.origin|cmprovision.origin=*) protected=1; [ -z "${origin+x}" ] || duplicate=1; origin=${p#*=} ;;
         cmprovision.spki|cmprovision.spki=*) protected=1; [ -z "${pin+x}" ] || duplicate=1; pin=${p#*=} ;;
     esac
 done
 set +f
+
+# The separate diagnostics ramdisk must never become a provisioning client,
+# including when the profile is malformed, the receiver is gone or a probe fails.
+if [ -n "$sensor_mode" ]; then
+    boot=$(od -An -tx1 -N5 "$PROC/device-tree/chosen/bootloader/boot-mode" 2>/dev/null | tr -d ' \n')
+    if [ "$sensor_mode" != cmprovision.diagnostics=usb-v1 ] || [ "$duplicate" != 0 ] ||
+       [ "$boot" != 00000003 ] || [ "$protected" != 0 ] || [ -n "$URL$READJUMPER" ]; then
+        say "Diagnostics refused. Provisioning is disabled for this boot."
+        exit 0
+    fi
+    say "Diagnostics only. Keeping eMMC and EEPROM unchanged."
+    umask 077
+    diag_state=${CMP_DIAG_STATE:-$TMP/cmprovision-diagnostics}
+    mkdir -p "$diag_state" || exit 0
+    echo diagnostics > "$diag_state/network-stage" || exit 0
+    for probe in ram emmc; do
+        if [ "$probe" = emmc ]; then
+            # Device discovery may finish after userspace has started.
+            tries=0
+            while [ ! -r "$SYS/class/block/mmcblk0/device/type" ] && [ "$tries" -lt 5 ]; do
+                sleep 1
+                tries=$((tries+1))
+            done
+            if [ "$(text "$SYS/class/block/mmcblk0/device/type")" != MMC ]; then
+                echo skipped > "$diag_state/sensor-emmc"
+                say "eMMC not detected. Read check skipped."
+                continue
+            fi
+        fi
+        result=$(cmprovision-sensor-check "$probe" 2>/dev/null) || result=unavailable
+        case "$result" in passed|failed|skipped) ;; *) result=unavailable ;; esac
+        echo "$result" > "$diag_state/sensor-$probe"
+        say "$probe sample: $result"
+    done
+    say "Check the USB diagnostics report on the station."
+    exit 0
+fi
 
 # ACT dark until the script takes it: led0 up to Linux 6.0, ACT since 6.1
 for led in "$SYS/class/leds/led0" "$SYS/class/leds/ACT"; do

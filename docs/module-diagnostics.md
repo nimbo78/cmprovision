@@ -168,6 +168,26 @@ output or EEPROM configuration credentials. Review it before sharing publicly.
 Reports are bounded to 32 KiB. Available sensors depend on the utility OS and
 hardware. The Ethernet collector is server-generated; the USB agent and its drivers are included in utility OS 2026.10.1.
 
+## Separate sensor check (experimental)
+
+**USB diagnostics → Sensor check** shows the result of a dedicated USB boot.
+It preserves the module's last provisioning result. A normal USB Prep or USB → ETH
+session can write to a board, so never use one to test this profile.
+
+The profile builder accepts `--diagnostics-only` instead of the enrollment parameters.
+It requires a verified 64-bit Utility OS containing both the `usb-v1` diagnostics
+marker and the probe. It creates a separate boot directory and leaves the station's
+normal boot files and running services alone. Creating the directory does not
+activate it. The station must serve only that directory to the test board. The
+dashboard launcher and physical acceptance are pending.
+
+The module skips project selection and EEPROM programming. The USB receiver
+collects the snapshot on its next poll once both samples are ready. RAM is checked with two patterns in an
+8 MiB allocation when enough free memory is available. The read-only check samples
+64 KiB each at the start, middle and end of eMMC. A skipped or unavailable check
+cannot establish that a component works. Wi-Fi detection means the kernel exposed
+a radio. It does not test association. Ethernet is optional for this check.
+
 ## Automatic USB fallback
 
 The policy is **Ethernet first, USB only when the expected Ethernet report cannot

@@ -46,6 +46,37 @@ class UsbDiagnosticsTest extends TestCase
             'diagnostics_token' => str_repeat('a', 40), 'polled_at' => now()]);
     }
 
+    public function test_sensor_check_is_read_only_and_shows_measured_ranges_without_a_false_link_alarm(): void
+    {
+        $before = $this->cm()->fresh();
+        $m = $this->metadata(['context' => 'sensor', 'age' => 7, 'event_id' => self::BOOT]);
+        $report = str_replace('network_stage=waiting_link',
+            "network_stage=diagnostics\nram_sample=passed\nemmc_sample=passed\ncard_type=MMC\nwifi_phy=detected", $this->bytes($m));
+        $response = app(UsbDiagnostics::class)->accept($this->input($m, $report));
+        $this->assertSame('stored', $response['action']);
+        $this->assertSame('skip', app(UsbDiagnostics::class)->status($m)['action']);
+        $this->assertSame($before->getRawOriginal(), $before->fresh()->getRawOriginal());
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$response['id'])->assertOk()
+            ->assertSee('Sensor check')->assertSee('3 × 64 KiB read')->assertSee('8 MiB passed')
+            ->assertSee('Wi-Fi radio detected')->assertSee('Link down')->assertDontSee('Ethernet link was down at collection');
+    }
+
+    public function test_sensor_check_reports_failed_and_missing_samples_and_rejects_a_provisioning_binding(): void
+    {
+        $cm = $this->cm();
+        $m = $this->metadata(['context' => 'sensor', 'event_id' => self::BOOT]);
+        $bytes = str_replace('network_stage=waiting_link',
+            "network_stage=diagnostics\nram_sample=fake\nemmc_sample=failed\ncard_type=MMC", $this->bytes($m));
+        $receiver = app(UsbDiagnostics::class);
+        $id = $receiver->accept($this->input($m, $bytes))['id'];
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)->assertOk()
+            ->assertSee('eMMC sample read failed')->assertSee('RAM check unavailable')->assertDontSee('8 MiB passed')
+            ->assertSee('Radio detection unavailable');
+        $m['token'] = $cm->diagnostics_token;
+        $this->expectException(\InvalidArgumentException::class);
+        $receiver->status($m);
+    }
+
     public function test_usb_waits_for_ethernet_and_does_not_duplicate_a_delivered_report()
     {
         $receiver = app(UsbDiagnostics::class);

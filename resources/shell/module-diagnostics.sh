@@ -56,7 +56,17 @@ cmp_diag_collect() (
         echo "boot_id=$DIAG_BOOT_ID"
         echo "event_id=$diag_event"
         echo "mac=$(cmp_diag_text "$DIAG_SYS/class/net/eth0/address")"
-        echo "network_stage=$(cmp_diag_text "$DIAG_STATE/network-stage")"
+        diag_stage=$(cmp_diag_text "$DIAG_STATE/network-stage")
+        echo "network_stage=$diag_stage"
+        if [ "$1" = sensor ] && [ "$diag_stage" = diagnostics ]; then
+            echo "ram_sample=$(cmp_diag_text "$DIAG_STATE/sensor-ram")"
+            echo "emmc_sample=$(cmp_diag_text "$DIAG_STATE/sensor-emmc")"
+            diag_radio=unknown
+            for diag_phy in "$DIAG_SYS"/class/ieee80211/phy*; do
+                if [ -d "$diag_phy" ]; then diag_radio=detected; break; fi
+            done
+            echo "wifi_phy=$diag_radio"
+        fi
         echo "last_http_code=$(cmp_diag_text "$DIAG_STATE/http-code")"
         echo "last_curl_exit=$(cmp_diag_text "$DIAG_STATE/curl-exit")"
         echo "serial=$DIAG_SERIAL"

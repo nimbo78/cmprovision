@@ -34,6 +34,15 @@ class UsbDiagnostics
     public function status(array $m): array
     {
         $this->validate($m);
+        // A dedicated probe works without a module record. Never associate this boot
+        // with an earlier write or wait for an Ethernet report it will not send.
+        if ($m['context'] === 'sensor') {
+            if ($m['token'] !== '-' || $m['event_id'] !== $m['boot_id'])
+                throw new InvalidArgumentException('Invalid sensor check binding.');
+            if (UsbDiagnosticReport::where('serial', $m['serial'])->where('event_id', $m['event_id'])->exists())
+                return ['action' => 'skip', 'reason' => 'already collected'];
+            return ['action' => 'collect', 'event_id' => $m['boot_id'], 'context' => 'sensor'];
+        }
         $cm = Cm::where('serial', $m['serial'])->first();
         $current = $cm && $m['token'] !== '-' && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $m['token']);
         if ($cm && $m['token'] !== '-' && !$current)

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Build a separate CM4 boot ramdisk bound to an enrolled station TLS key."""
+"""Build a separate CM4 USB ramdisk for pinned enrollment or read-only diagnostics."""
 import argparse
 import base64
 import ipaddress
@@ -61,7 +61,7 @@ def profile_cmdline(original, origin, pin):
     return result
 
 
-def require_pinned_client(initramfs):
+def require_client(initramfs, marker, client, version):
     """Inspect two regular newc members without extracting files to the station."""
     found = set()
     with lzma.open(initramfs, 'rb') as stream:
@@ -80,26 +80,26 @@ def require_pinned_client(initramfs):
             stream.read((-stream.tell()) % 4)
             end = stream.tell() + size
             if name == b'TRAILER!!!':
-                if size or found != {CAPABILITY, CLIENT} or stream.read(4097).strip(b'\0'):
+                if size or found != {marker, client} or stream.read(4097).strip(b'\0'):
                     break
                 if stream.read(1):
                     break
                 return
-            if name in (CAPABILITY, CLIENT):
+            if name in (marker, client):
                 if name in found or not stat.S_ISREG(mode):
                     break
-                if name == CAPABILITY and (size != 8 or stream.read(size) != b'spki-v1\n'):
+                if name == marker and (size != len(version) or stream.read(size) != version):
                     break
-                if name == CLIENT and (not mode & 0o111 or not 1 <= size <= 1024**2):
+                if name == client and (not mode & 0o111 or not 1 <= size <= 1024**2):
                     break
                 found.add(name)
             aligned = end + (-end % 4)
             if stream.seek(aligned) != aligned:
                 break
-    raise ValueError('Select a Utility OS containing the spki-v1 client.')
+    raise ValueError('Select a Utility OS containing the ' + version.decode().strip() + ' client.')
 
 
-def build_profile(source, output, origin, pin):
+def build_profile(source, output, origin, pin, *, diagnostics=False):
     output = output.absolute()
     parent = output.parent
     if output.exists() or output.is_symlink() or output.is_relative_to(source.resolve()):
@@ -107,8 +107,16 @@ def build_profile(source, output, origin, pin):
     info = parent.stat()
     if parent != parent.resolve() or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ValueError('Use an existing output parent owned by you and writable only by you.')
-    cmdline = profile_cmdline((source/'cmdline.txt').read_bytes(), origin, pin)
-    require_pinned_client(source/'scriptexecute.img')
+    if diagnostics:
+        if origin is not None or pin is not None:
+            raise ValueError('Diagnostics cannot include an enrollment profile.')
+        require_client(source/'scriptexecute.img', b'etc/cmprovision-diagnostics-version',
+                       b'usr/sbin/cmprovision-sensor-check', b'usb-v1\n')
+        # A dedicated allowlist. Do not copy the station URL or a project from cmdline.txt.
+        cmdline = b'cmprovision.diagnostics=usb-v1\n'
+    else:
+        cmdline = profile_cmdline((source/'cmdline.txt').read_bytes(), origin, pin)
+        require_client(source/'scriptexecute.img', CAPABILITY, CLIENT, b'spki-v1\n')
     with tempfile.TemporaryDirectory(prefix='.cm4-profile-', dir=parent) as temporary:
         stage = Path(temporary)/'image'
         stage.mkdir()
@@ -120,28 +128,35 @@ def build_profile(source, output, origin, pin):
         stage.rename(output)
 
 
-def prepare(source, output, origin, pin, owner=0):
+def prepare(source, output, origin, pin, owner=0, *, diagnostics=False):
     metadata = verify_tree(source, owner=owner)
     if metadata.get('bits') != '64':
         raise ValueError('Select a 64-bit Utility OS.')
-    build_profile(source, output, origin, pin)
+    build_profile(source, output, origin, pin, diagnostics=diagnostics)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--utility', required=True, help='bundled-modern or managed:<signed version>')
-    parser.add_argument('--origin', required=True, help='HTTPS provisioning origin trusted by the engineer')
-    parser.add_argument('--spki', required=True, help='sha256// pin read over a trusted channel')
+    parser.add_argument('--origin', help='HTTPS provisioning origin trusted by the engineer')
+    parser.add_argument('--spki', help='sha256// pin read over a trusted channel')
+    parser.add_argument('--diagnostics-only', action='store_true', help='prepare a read-only USB sensor check')
     parser.add_argument('--output', type=Path, required=True, help='new directory for the enrolled boot image')
     args = parser.parse_args()
+    if args.diagnostics_only and (args.origin is not None or args.spki is not None):
+        parser.error('--diagnostics-only cannot be combined with --origin or --spki')
+    if not args.diagnostics_only and not (args.origin and args.spki):
+        parser.error('enrollment requires both --origin and --spki')
     if args.utility == 'bundled-modern':
-        prepare(BUNDLED, args.output, args.origin, args.spki)
+        prepare(BUNDLED, args.output, args.origin, args.spki, diagnostics=args.diagnostics_only)
     else:
         managed = ManagedUtility()
         managed.validate(args.utility)
         version = args.utility.split(':', 1)[1]
-        build_profile(managed.root/'releases'/version/'boot', args.output, args.origin, args.spki)
-    print(f'Prepared enrolled CM4 boot files in {args.output}')
+        build_profile(managed.root/'releases'/version/'boot', args.output, args.origin, args.spki,
+                      diagnostics=args.diagnostics_only)
+    profile = 'diagnostics-only' if args.diagnostics_only else 'enrolled'
+    print(f'Prepared {profile} CM4 boot files in {args.output}')
 
 
 if __name__ == '__main__':
