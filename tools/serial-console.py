@@ -63,6 +63,24 @@ class Line:
     def aliases(self):
         return [name for name in (self.by_id, self.by_path) if name]
 
+    def fingerprint(self, salt=b""):
+        identity = (self.usb_path, self.interface, self.rdev, self.driver,
+                    self.generation, self.serial, self.usb_instance)
+        return hashlib.sha256(salt + json.dumps(identity).encode()).hexdigest()
+
+
+def can_reset(line):
+    # USBDEVFS_RESET resets the whole USB device, not an individual UART.
+    if line.driver not in ("ftdi_sio", "pl2303"):
+        return False
+    usb = Path(line.usb_path)
+    try:
+        return ((usb / "bNumInterfaces").read_text().strip() == "1"
+                and (usb / "bDeviceClass").read_text().strip() in ("00", "ff")
+                and [p.name for p in usb.glob("*/ttyUSB[0-9]*")] == [line.node.name])
+    except OSError:
+        return False
+
 
 def unique_ids(lines):
     counts = Counter((p.serial, p.interface) for p in lines)
@@ -227,8 +245,9 @@ def operator_lock(line, attribute=None):
 
 
 @contextmanager
-def claim(line, refresh, policies=reserved_services, proc=Path("/proc"),
-          locks=Path("/run/lock"), runtime=Path("/run/cmprovision-console"), *, writable=False):
+def reserve(line, refresh, policies=reserved_services, proc=Path("/proc"),
+            locks=Path("/run/lock"), runtime=Path("/run/cmprovision-console")):
+    """Reserve the port without opening the UART or toggling its modem lines."""
     private_directory(runtime)
     name = f"{os.major(line.rdev)}-{os.minor(line.rdev)}"
     with (runtime / name).open("a") as guard:
@@ -243,6 +262,13 @@ def claim(line, refresh, policies=reserved_services, proc=Path("/proc"),
         check_owners(line.rdev, proc)
         if refresh() != line:
             raise Unavailable("adapter changed before opening the terminal")
+        yield
+
+
+@contextmanager
+def claim(line, refresh, policies=reserved_services, proc=Path("/proc"),
+          locks=Path("/run/lock"), runtime=Path("/run/cmprovision-console"), *, writable=False):
+    with reserve(line, refresh, policies, proc, locks, runtime):
         try:
             access = os.O_RDWR if writable else os.O_RDONLY
             fd = os.open(line.node, access | os.O_NOCTTY | os.O_NONBLOCK | os.O_NOFOLLOW)

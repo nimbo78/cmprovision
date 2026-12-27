@@ -269,7 +269,7 @@
     let screen, pollTimer, inventoryTimer, inventoryRun = 0, revision = 0, suspended = false, authExpired = false;
     let openedAs, picker = false, working = false, fileEpoch = 0, jobKey, controlsKey, page = 0, pageCount = 0;
     let nativePicker = null, returnedFile = null;
-    let inventoryIntent = null;
+    let inventoryIntent = null, resetting = false, resetComplete = false, savingSettings = false;
     const sheetTriggers = new WeakMap();
     const leaveGuard = new TransferLeaveGuard(transferWarning);
     let inputEvent = null;
@@ -384,7 +384,9 @@
             reset();
             show('auth', true);
         } else if (!session.active && snapshot) reset();
-        const message = denied ? 'Console access requires a new sign-in or password confirmation.' :
+        const message = error.status === 423 ? 'Confirm your password to reopen the console.' :
+            error.status === 403 ? 'Console access denied. Check your permissions.' :
+            denied ? 'Your session expired. Sign in again.' :
             disconnected && (error instanceof TypeError || error.name === 'TimeoutError') ? 'Station connection lost. Check the device before reconnecting.' : error.message;
         put('message', [message, last].filter(Boolean).join(' '));
         if (el('details').open) put('details-error', message);
@@ -438,7 +440,17 @@
         if (heading) heading.textContent = ports.some(external) ? 'Console lines' : 'USB cables';
         listPorts();
         if (!p) return;
-        const status = state(p), available = status === 'available' && !authExpired && Boolean(window.Terminal);
+        const status = state(p), available = status === 'available' && !authExpired && !resetting && Boolean(window.Terminal);
+        show('reset-panel', root.dataset.resetUsb === '1' && !external(p) && p.resettable === true);
+        // A tab switch changes the view revision even when the same cable returns.
+        el('save').disabled = savingSettings || resetting || authExpired || suspended;
+        el('reset-usb').disabled = el('save').disabled || session.active || p.busy;
+        put('reset-label', resetting ? 'Resetting…' : 'Reset USB adapter');
+        el('reset-help').toggleAttribute('data-success', resetComplete && status === 'available');
+        put('reset-help', resetting ? 'Waiting for the USB adapter to return…' :
+            status !== 'available' ? 'Disconnect all sessions on this cable to reset it.' :
+            resetComplete ? 'Adapter reset. Ready to connect.' :
+            'Restarts this adapter only. The switch stays powered on.');
         const waiting = status === 'waiting', listening = status === 'listening';
         const options = lineSettings(), baud = snapshot?.baud || options.baud;
         const line = baud === 'auto' ? 'Auto' : baud + ' · ' + String(snapshot?.frame || options.frame).toUpperCase();
@@ -555,7 +567,6 @@
         reset();
         selected = id;
         loadSettings();
-        el('save').disabled = false;
         put('message', '');
         render();
     }
@@ -634,7 +645,7 @@
 
     async function open(mode, forceAuto = false, explicitConnect = false) {
         const p = port(), view = revision;
-        if (!p || p.busy || session.active || authExpired || suspended) return;
+        if (!p || p.busy || session.active || authExpired || suspended || resetting) return;
         const manual = !external(p) && !forceAuto && mode === 'connect' && lineSettings().baud !== 'auto';
         openedAs = mode;
         put('message', returnedFile ? 'Open an authenticated device prompt to review your selected file.' : '');
@@ -736,7 +747,9 @@
     }
 
     function openDetails(trigger, field) {
+        resetComplete = false;
         loadSettings();
+        render();
         openSheet(el('details'), trigger, field);
     }
 
@@ -870,6 +883,27 @@
     }
     el('version').onclick = () => readDevice(snapshot?.version_command, versionCommands);
     el('read-serial').onclick = () => readDevice(snapshot?.serial_command, serialCommands);
+    el('reset-usb').onclick = () => handle(async () => {
+        const p = port(), view = revision;
+        if (!p || !el('details').open || el('reset-panel').hidden || el('reset-usb').disabled) return;
+        // A reset can briefly remove the tty. Ignore stale inventory until it returns.
+        clearTimeout(inventoryTimer);
+        inventoryRun++;
+        resetting = true;
+        resetComplete = false;
+        put('details-error', ''); put('message', ''); render();
+        try {
+            await request('ports/reset', { port: p.id, generation: p.generation });
+            if (view === revision) {
+                resetComplete = true;
+                put('message', usb(p) + ' · USB adapter reset.');
+            }
+        } finally {
+            resetting = false;
+            render();
+            if (!suspended && !authExpired) await inventory();
+        }
+    });
     el('baud').onchange = () => { el('frame').disabled = el('baud').value === 'auto'; };
     el('form').onsubmit = event => {
         event.preventDefault();
@@ -880,7 +914,8 @@
         if (label !== (p.label || '')) changes.label = label;
         if (el('wake').checked !== Boolean(p.wake_on_connect)) changes.wake_on_connect = el('wake').checked;
         const resumeManual = session.active && ['waiting', 'listening'].includes(snapshot?.state) && config.baud !== 'auto';
-        el('save').disabled = true;
+        savingSettings = true;
+        render();
         handle(async () => {
             try {
                 if (Object.keys(changes).length) await request('ports/label', { port: p.id, generation: p.generation, ...changes });
@@ -890,7 +925,10 @@
                 el('details').close();
                 if (resumeManual) await reconnect(false);
                 else { put('message', 'Port settings saved.'); render(); }
-            } finally { if (selected === p.id) el('save').disabled = false; }
+            } finally {
+                savingSettings = false;
+                render();
+            }
         });
     };
     el('paste-file').onclick = () => {

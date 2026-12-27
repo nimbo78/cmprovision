@@ -37,8 +37,11 @@ class SerialConsoleWebTest extends TestCase
         $broker = Mockery::mock(SerialConsoleBroker::class)->makePartial();
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $broker->shouldNotReceive('request');
+        $this->get('/console')->assertRedirect(route('login'));
         $this->getJson('/console/ports')->assertUnauthorized();
+        $this->postJson('/console/session/open')->assertUnauthorized();
         $this->actingAs(User::factory()->create());
+        $this->get('/console')->assertForbidden();
         $this->getJson('/console/ports')->assertForbidden();
         $this->postJson('/console/session/open')->assertForbidden();
         $this->get('/dashboard')->assertOk()->assertDontSee('href="'.url('/console').'"', false);
@@ -49,7 +52,7 @@ class SerialConsoleWebTest extends TestCase
         $user = $this->operator();
         $token = $user->createToken('inventory')->plainTextToken;
         $this->withToken($token)->getJson('/console/ports')->assertUnauthorized();
-        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($user);
         $this->artisan('auth:serial-console', ['email' => $user->email, '--revoke' => true])->assertSuccessful();
         $this->actingAs($user->fresh());
         $this->postJson('/console/session/poll', ['session' => self::LEASE, 'cursor' => 0])->assertForbidden();
@@ -91,7 +94,7 @@ class SerialConsoleWebTest extends TestCase
     public function test_section_navigation_is_above_the_terminal_and_respects_management_access(): void
     {
         $user = $this->operator();
-        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($user);
         $this->get('/console')->assertOk()
             ->assertSeeInOrder(['class="sc-section-nav"', 'aria-current="page"', 'id="sc-screen"'], false)
             ->assertDontSee('href="'.secure_url('/console/device-accounts').'"', false)
@@ -105,14 +108,41 @@ class SerialConsoleWebTest extends TestCase
         ], false);
     }
 
-    public function test_password_confirmation_and_body_only_rpc_preserve_exact_file_text(): void
+    public function test_only_console_managers_can_reset_a_specific_usb_connection(): void
+    {
+        $url = '/console/ports/reset';
+        $body = ['port' => self::PORT, 'generation' => self::GENERATION];
+        $broker = $this->mock(SerialConsoleBroker::class);
+        $broker->shouldReceive('hasPorts')->andReturn(true);
+        $this->getJson($url)->assertMethodNotAllowed();
+        $this->postJson($url, $body)->assertUnauthorized();
+        $user = $this->operator();
+        $this->actingAs($user);
+        $this->get('/console')->assertDontSee('data-reset-usb="1"', false);
+        $this->postJson($url, $body)->assertForbidden();
+        $user->forceFill(['serial_console_manage' => true])->save();
+        $this->mock(SerialConsoleBinding::class)->shouldReceive('status')->andReturn(['ok' => false]);
+        $this->get('/console')->assertSee('data-reset-usb="1"', false)->assertSee('Reset USB adapter');
+        $this->postJson($url, $body, ['Sec-Fetch-Site' => 'cross-site'])->assertForbidden();
+        $this->postJson($url, ['port' => self::PORT])->assertUnprocessable();
+        $this->postJson($url, $body + ['path' => '/dev/ttyUSB0'])->assertUnprocessable();
+        $this->postJson($url, ['port' => 'telnet/line'] + $body)->assertUnprocessable();
+        $this->travel(61)->seconds();
+        $broker->shouldReceive('request')->twice()->withArgs(fn ($req) =>
+            $req['op'] === 'reset' && $req['port'] === self::PORT && $req['generation'] === self::GENERATION
+            && strlen($req['owner']) === 64)->andReturn(['ok' => false, 'error' => 'busy'], ['ok' => true]);
+        $this->postJson($url, $body)->assertConflict();
+        $this->postJson($url, $body)->assertOk()->assertJson(['ok' => true]);
+    }
+
+    public function test_operator_can_open_and_use_the_terminal_without_reentering_the_web_password(): void
     {
         $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class);
         $this->app->instance(SerialConsoleBroker::class, $broker);
-        $this->get('/console')->assertRedirect(route('password.confirm'));
-        $this->postJson('/console/session/open')->assertStatus(423);
-        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $broker->shouldReceive('hasPorts')->andReturn(true);
+        $this->get('/console')->assertOk()->assertSee('id="sc-screen"', false)
+            ->assertDontSee('confirm your password');
         $this->withCredentials()->withCookie(config('session.cookie'), session()->getId());
         $owner = null;
         $broker->shouldReceive('request')->once()->withArgs(function (array $request) use (&$owner) {
@@ -123,23 +153,29 @@ class SerialConsoleWebTest extends TestCase
         })->andReturn(['ok' => true, 'session' => self::LEASE]);
         $this->postJson('/console/session/open', ['port' => self::PORT, 'generation' => self::GENERATION,
             'mode' => 'connect', 'baud' => 'auto', 'frame' => 'auto'])->assertOk()->assertJsonPath('session', self::LEASE);
+        $broker->shouldReceive('request')->once()->withArgs(fn (array $r) => $r['owner'] === $owner
+            && $r['op'] === 'poll' && $r['session'] === self::LEASE)->andReturn(['ok' => true]);
+        $this->postJson('/console/session/poll', ['session' => self::LEASE, 'cursor' => 0])->assertOk();
+        $broker->shouldReceive('request')->once()->withArgs(fn (array $r) => $r['owner'] === $owner
+            && $r['op'] === 'write' && $r['session'] === self::LEASE)->andReturn(['ok' => true]);
+        $this->postJson('/console/session/write', ['session' => self::LEASE, 'seq' => 1, 'data' => base64_encode('show')])->assertOk();
         $file = "\r\n system-view  \r\n display clock\r\n";
         $broker->shouldReceive('request')->once()->withArgs(fn (array $r) => $r['owner'] === $owner
-            && $r['op'] === 'file_preview' && $r['text'] === $file && $r['seq'] === 1 && $r['session'] === self::LEASE)
+            && $r['op'] === 'file_preview' && $r['text'] === $file && $r['seq'] === 2 && $r['session'] === self::LEASE)
             ->andReturn(['ok' => true]);
-        $this->postJson('/console/session/file_preview', ['session' => self::LEASE, 'seq' => 1,
+        $this->postJson('/console/session/file_preview', ['session' => self::LEASE, 'seq' => 2,
             'filename' => 'test.cfg', 'text' => $file])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
         $broker->shouldReceive('request')->once()->withArgs(fn (array $r) => $r['owner'] === $owner
             && $r['op'] === 'file_action' && $r['action'] === 'start' && $r['mode'] === 'bulk')
             ->andReturn(['ok' => true]);
-        $this->postJson('/console/session/file_action', ['session' => self::LEASE, 'seq' => 2,
+        $this->postJson('/console/session/file_action', ['session' => self::LEASE, 'seq' => 3,
             'action' => 'start', 'mode' => 'bulk'])->assertOk();
         $this->getJson('/console/session/write?session='.self::LEASE)->assertStatus(405);
     }
 
     public function test_reverse_telnet_opens_named_lines_without_accepting_network_destinations(): void
     {
-        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class);
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $broker->shouldReceive('request')->once()->withArgs(fn (array $request) =>
@@ -157,7 +193,7 @@ class SerialConsoleWebTest extends TestCase
 
     public function test_wrong_shape_raw_path_or_cross_origin_never_reaches_the_broker(): void
     {
-        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class);
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $broker->shouldNotReceive('request');
@@ -174,7 +210,7 @@ class SerialConsoleWebTest extends TestCase
 
     public function test_labels_are_cable_specific_and_require_the_current_generation(): void
     {
-        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class)->makePartial();
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $broker->shouldReceive('request')->with(['op' => 'ports'])->andReturn($this->inventory());
@@ -187,7 +223,7 @@ class SerialConsoleWebTest extends TestCase
 
     public function test_wake_is_opt_in_per_cable_and_path_only_permission_expires_on_replug(): void
     {
-        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class)->makePartial();
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $inventory = $this->inventory();
@@ -213,7 +249,7 @@ class SerialConsoleWebTest extends TestCase
 
     public function test_open_checks_saved_wake_permission_and_identify_is_passive(): void
     {
-        $this->actingAs($this->operator())->withSession(['auth.password_confirmed_at' => time()]);
+        $this->actingAs($this->operator());
         $broker = Mockery::mock(SerialConsoleBroker::class)->makePartial();
         $this->app->instance(SerialConsoleBroker::class, $broker);
         $broker->shouldReceive('request')->with(['op' => 'ports'])->andReturn($this->inventory());

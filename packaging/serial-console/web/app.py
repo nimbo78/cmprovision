@@ -39,7 +39,7 @@ def exchange(path, payload, timeout, response_limit):
 
 
 def broker_request(payload):
-    return exchange(SOCKET, payload, 3, 3145728)
+    return exchange(SOCKET, payload, 6 if payload.get("op") == "reset" else 3, 3145728)
 
 
 def control_request(payload):
@@ -180,6 +180,19 @@ def create_app(database=None, broker=broker_request, control=control_request):
         for entry in result.get("ports", []):
             entry.pop("wake_scope", None)
         return reply(result)
+
+    @app.post("/console/ports/reset")
+    def reset_port():
+        if g.user[1] != "admin":
+            abort(403)
+        if not confirmed():
+            abort(423)
+        data = request.get_json()
+        if (request.args or not isinstance(data, dict) or set(data) != {"port", "generation"}
+                or not clean_text(data["port"], 263) or not data["port"].startswith(("by-id/", "by-path/"))
+                or not isinstance(data["generation"], str) or not re.fullmatch("[0-9a-f]{64}", data["generation"])):
+            return failure("invalid", "Invalid USB adapter.")
+        return reply(broker({**data, "op": "reset", "owner": owner()}))
 
     @app.post("/console/ports/label")
     def label():

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-<div class="sc-page" id="serial-console" data-base="{{ url_for('console') }}">
+<div class="sc-page" id="serial-console" data-base="{{ url_for('console') }}" {% if g.user[1] == "admin" %}data-reset-usb="1"{% endif %}>
     <h1 class="sc-page-title">Serial console</h1>
     {% set console_section = 'terminal' %}{% include 'console-nav.html' %}
     {% if network and network.binding.state == 'unset' and network.addresses %}

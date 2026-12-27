@@ -88,9 +88,22 @@ def garbled(data):
 
 
 def generation(line):
-    identity = (line.usb_path, line.interface, line.rdev, line.driver,
-                line.generation, line.serial, line.usb_instance)
-    return hashlib.sha256(GENERATION_SALT + json.dumps(identity).encode()).hexdigest()
+    return line.fingerprint(GENERATION_SALT)
+
+
+def reset_adapter(line):
+    # The broker cannot open raw USB nodes. Send only a physical attachment
+    # fingerprint to the root-only helper, which independently matches it.
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(5)
+        conn.connect("/run/cmprovision-serial-reset.sock")
+        conn.sendall(line.fingerprint().encode() + b"\n")
+        with conn.makefile("rb") as stream:
+            result = stream.readline(32)
+    if result == b"busy\n":
+        raise Denied("busy")
+    if result != b"ok\n":
+        raise Denied("unavailable", "USB reset could not be verified. Check the adapter before retrying.")
 
 
 def wake_scope_for_install():
@@ -675,6 +688,7 @@ class Broker:
         self.remote_ids = cli.RemoteInventory(write_markers=True)
         self.lock = threading.RLock()
         self.leases = {}
+        self.resetting = set()
         self.revoked = {}
         self.revoke_overflow_until = 0
         self.observed = {}
@@ -734,8 +748,8 @@ class Broker:
             if not aliases:
                 continue
             gen = generation(line)
-            occupied = False
             with self.lock:
+                occupied = line.rdev in self.resetting
                 for _, lease in self.leases.values():
                     if lease.line != line:
                         continue
@@ -747,9 +761,34 @@ class Broker:
             ports.append(dict(id=aliases[0], aliases=aliases, generation=gen,
                               wake_scope=None if external else (self.wake_scope if line.by_id else gen),
                               usb="" if external else Path(line.usb_path).name, driver=line.driver,
+                              resettable=cli.can_reset(line),
                               busy=occupied or (not external and self.busy(line)),
                               hostname=host, seen_at=seen, device_serial=device_serial))
         return {"ports": ports}
+
+    def require_idle(self, owner, line):
+        require(owner not in self.revoked and time.monotonic() >= self.revoke_overflow_until, "expired")
+        require(line.rdev not in self.resetting and all(l.line.rdev != line.rdev or l.released.is_set()
+                for _, l in self.leases.values()), "busy")
+
+    def reset(self, owner, body):
+        require(set(body) == {"op", "owner", "port", "generation"})
+        port = body["port"]
+        require(isinstance(port, str) and len(port) <= 263 and token(body["generation"]))
+        line = cli.select_line(self.inventory(), port)
+        require(generation(line) == body["generation"], "conflict")
+        require(cli.can_reset(line))
+        with self.lock:
+            self.require_idle(owner, line)
+            self.resetting.add(line.rdev)
+        try:
+            require(not self.busy(line), "busy")
+            reset_adapter(line)
+            logging.getLogger("cmprovision.serial").info(json.dumps({"event": "usb_reset", "driver": line.driver}))
+            return {}
+        finally:
+            with self.lock:
+                self.resetting.discard(line.rdev)
 
     def open(self, owner, body):
         port, gen = body.get("port"), body.get("generation")
@@ -767,9 +806,7 @@ class Broker:
             require(mode == "connect" and not wake and baud == frame == "auto")
         require(frame == "auto" or line.driver != "ftdi_sio" or frame[0] in "78")
         with self.lock:
-            require(owner not in self.revoked and time.monotonic() >= self.revoke_overflow_until, "expired")
-            require(all(l.line.rdev != line.rdev or l.released.is_set()
-                        for _, l in self.leases.values()), "busy")
+            self.require_idle(owner, line)
             if len(self.leases) >= MAX_LEASES * 2:
                 dead = [k for k, (_, l) in self.leases.items() if l.released.is_set()]
                 if dead:
@@ -791,6 +828,8 @@ class Broker:
         require(token(owner))
         if op == "open":
             return self.open(owner, body)
+        if op == "reset":
+            return self.reset(owner, body)
         with self.lock:
             if op == "close_owner":
                 until = time.monotonic() + RETAIN_SECONDS

@@ -1,0 +1,12 @@
+[Unit]
+Description=cmprovision private USB serial reset socket
+StopWhenUnneeded=yes
+
+[Socket]
+ListenStream=/run/cmprovision-serial-reset.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes

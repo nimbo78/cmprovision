@@ -63,6 +63,7 @@ class SerialConsoleController extends Controller
     public function operation(Request $request, SerialConsoleBroker $broker, string $operation): JsonResponse
     {
         $rules = match ($operation) {
+            'reset' => ['port' => self::PORT, 'generation' => self::KEY],
             'open' => ['port' => self::PORT, 'generation' => self::KEY, 'mode' => 'required|in:connect,identify',
                 'baud' => ['required', Rule::in(['auto', 9600, 19200, 38400, 57600, 115200])],
                 'frame' => ['required', 'string', 'regex:/\A(?:auto|[5-8][neo][12])\z/'], 'wake' => 'sometimes|boolean:strict'],
@@ -79,6 +80,7 @@ class SerialConsoleController extends Controller
         };
         $body = $this->validated($request, $rules);
         if ($body instanceof JsonResponse) return $body;
+        if ($operation === 'reset' && str_starts_with($body['port'], 'telnet/')) return $this->invalid();
         if ($operation === 'open' && $body['baud'] !== 'auto' && !is_int($body['baud'])) return $this->invalid();
         if ($operation === 'open' && ($body['wake'] ?? false)) {
             if ($body['mode'] !== 'connect') return $this->invalid();
@@ -95,7 +97,7 @@ class SerialConsoleController extends Controller
         $userId = $request->user()->getAuthIdentifier();
         if ($operation === 'open' && ($proof = DeviceVault::proof($request))) $body['proof'] = $proof;
         $result = $broker->request(['op' => $operation, 'owner' => SerialConsoleBroker::owner($request, $userId)] + $body);
-        if ($operation === 'open' || $operation === 'close') {
+        if (in_array($operation, ['open', 'close', 'reset'], true)) {
             $lease = $result['session'] ?? $body['session'] ?? null;
             Log::info('USB console '.$operation, array_filter([
                 'user_id' => $userId, 'port' => $body['port'] ?? null,

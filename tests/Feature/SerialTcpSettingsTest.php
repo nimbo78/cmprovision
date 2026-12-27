@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\NetworkStatus;
+use App\Services\SerialConsoleBinding;
 use App\Services\SerialConsoleBroker;
 use App\Services\SerialTcpControl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -35,6 +36,18 @@ class SerialTcpSettingsTest extends TestCase
         $this->post('/console/remote-access/binding', ['revision' => str_repeat('a', 64), 'choice' => 'web_only'])
             ->assertForbidden();
         $this->actingAs($this->account(true))->get('/console/remote-access')->assertRedirect(route('password.confirm'));
+    }
+
+    public function test_unconfirmed_manager_can_use_the_terminal_but_must_confirm_before_setting_up_remote_access(): void
+    {
+        $this->mock(SerialConsoleBinding::class)->shouldReceive('status')->once()
+            ->andReturn(['ok' => true, 'result' => ['binding' => ['state' => 'unset'],
+                'addresses' => [['address' => '192.0.2.20', 'interface' => 'wlan1']]]]);
+        $this->actingAs($this->account(true))->get('/console')->assertOk()
+            ->assertSee('id="sc-screen"', false)->assertDontSee('Use web terminal only')
+            ->assertSee(route('serial-console.remote-access', ['edit' => 'network']), false);
+        $this->get('/console/remote-access?edit=network')->assertRedirect(route('password.confirm'));
+        $this->postJson('/console/remote-access/binding', ['choice' => 'web_only'])->assertStatus(423);
     }
 
     public function test_first_console_visit_offers_binding_until_web_only_is_saved(): void

@@ -120,7 +120,7 @@
                             <div class="cmp-updates-next-action">
                                 <p>{{ $ready ? 'Review the changes before installation. The station must be idle to apply.' : 'Download and verify first. This does not install the update.' }}</p>
                                 @if ($ready)
-                                    <x-confirms-password wire:then="begin('apply', '{{ $ready['id'] }}')"><button type="button" class="cmp-btn" :disabled="blocked()" wire:loading.attr="disabled">Review and apply</button></x-confirms-password>
+                                    <button type="button" class="cmp-btn" wire:click="begin('apply', '{{ $ready['id'] }}')" :disabled="blocked()" wire:loading.attr="disabled">Review and apply</button>
                                     @if ($part === 'application')
                                         <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="begin('apply', '{{ $ready['id'] }}')">Checking disk space…</span>
                                     @endif

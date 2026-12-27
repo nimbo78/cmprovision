@@ -55,6 +55,22 @@ class SerialPackageTest(unittest.TestCase):
                     ]
                     self.assertEqual(tcp_expected, tcp_calls)
 
+    def test_raw_usb_access_is_isolated_from_both_terminal_services(self):
+        for kind in ("web", "tcp"):
+            service = (ROOT / f"debian/cmprovision-serial-{kind}.service").read_text()
+            self.assertIn("DevicePolicy=closed", service)
+            self.assertNotIn("char-usb_device", service)
+        helper = (ROOT / "debian/cmprovision-serial-reset@.service").read_text()
+        self.assertIn("DeviceAllow=char-usb_device rw", helper)
+        self.assertNotIn("char-ttyUSB", helper)
+        socket = (ROOT / "debian/cmprovision-serial-reset.socket").read_text()
+        self.assertIn("SocketMode=0600", socket)
+        self.assertIn("Accept=yes", socket)
+        self.assertIn("cmprovision-serial-reset.socket", (ROOT / "debian/cmprovision-serial-web.service").read_text())
+        runtime = (ROOT / "tools/install-serial-runtime.sh").read_text()
+        for item in ("serial_usb_reset.py", "cmprovision-serial-reset.socket", "cmprovision-serial-reset@.service"):
+            self.assertIn(item, runtime)
+
     def test_the_network_listener_requires_a_manual_activation(self):
         unit = "cmprovision-serial-tcp.service"
         rules = (ROOT / "debian/rules").read_text().splitlines()

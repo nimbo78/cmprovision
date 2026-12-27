@@ -1,7 +1,8 @@
 <x-app-layout title="Serial console">
     <link rel="stylesheet" href="{{ asset('vendor/xterm/xterm.css') }}">
     <link rel="stylesheet" href="{{ asset('css/serial-console.css') }}?v={{ @filemtime(public_path('css/serial-console.css')) }}">
-    <div class="sc-page" id="serial-console" data-base="{{ route('serial-console.index', [], false) }}">
+    <div class="sc-page" id="serial-console" data-base="{{ route('serial-console.index', [], false) }}"
+         @can('manage-serial-console') data-reset-usb="1" @endcan>
         <h1 class="sc-page-title">Serial console</h1>
         @include('partials.serial-console-nav', ['current' => 'terminal'])
         @error('console')
@@ -9,12 +10,16 @@
         @enderror
         @can('manage-serial-console')
             @if (($consoleNetwork['binding']['state'] ?? null) === 'unset' && $consoleNetwork['addresses'])
-                @include('partials.serial-console-binding', ['inline' => true])
+                @if (time() - (int) session('auth.password_confirmed_at', 0) < config('auth.password_timeout'))
+                    @include('partials.serial-console-binding', ['inline' => true])
+                @else
+                    <p class="sc-remote-notice">Web terminal ready. <a class="text-link" href="{{ route('serial-console.remote-access', ['edit' => 'network']) }}">Set up remote access</a></p>
+                @endif
             @endif
         @endcan
         <noscript>Enable JavaScript to use the serial console.</noscript>
         <div id="sc-message" role="status" aria-live="polite"></div>
-        <a class="text-link" id="sc-auth" href="{{ route('serial-console.index') }}" hidden>Reopen console and confirm your password</a>
+        <a class="text-link" id="sc-auth" href="{{ route('serial-console.index') }}" hidden>Reopen console</a>
         <div class="sc-workspace">
             @include('partials.serial-terminal')
                 <template id="sc-saved-template">
