@@ -2,6 +2,9 @@
 
 namespace App\Http\Livewire;
 
+use App\Models\UsbDiagnosticReport;
+use App\Services\UsbPrepBootService;
+use App\Support\ModuleDiagnostics;
 use App\Models\Project;
 use App\Services\UsbPrep;
 use App\Support\ShortCause;
@@ -15,6 +18,8 @@ class UsbPrepPanel extends Component
 
     public $error;
     public bool $choosing = false;
+    public bool $diagnosing = false;
+    public bool $compareStorage = false;
     public ?int $projectId = null;
     #[Locked]
     public ?array $review = null;
@@ -28,6 +33,7 @@ class UsbPrepPanel extends Component
 
     public function chooseProject(): void
     {
+        $this->reset('diagnosing', 'compareStorage');
         $this->choosing = true;
         $this->projectId = $this->activeUsbProject()?->id;
         $this->review = null;
@@ -56,7 +62,35 @@ class UsbPrepPanel extends Component
 
     public function cancelProject(): void
     {
-        $this->reset('choosing', 'projectId', 'review', 'error');
+        $this->reset('choosing', 'projectId', 'review', 'error', 'diagnosing', 'compareStorage');
+    }
+
+    public function chooseDiagnostics(): void
+    {
+        $this->cancelProject();
+        $this->diagnosing = true;
+    }
+
+    public function startDiagnostics(): void
+    {
+        abort_unless(auth()->check(), 403);
+        try {
+            app(UsbPrep::class)->startDiagnostics($this->compareStorage);
+            $this->cancelProject();
+        } catch (\RuntimeException $error) {
+            $this->error = $error->getMessage();
+        }
+    }
+
+    public function stopDiagnostics(string $id): void
+    {
+        abort_unless(auth()->check(), 403);
+        try {
+            app(UsbPrep::class)->stopDiagnostics($id);
+            $this->cancelProject();
+        } catch (\RuntimeException $error) {
+            $this->error = $error->getMessage();
+        }
     }
 
     public function startProject(): void
@@ -124,6 +158,10 @@ class UsbPrepPanel extends Component
     public function render()
     {
         $prep = app(UsbPrep::class);
+        $boot = app(UsbPrepBootService::class);
+        $diag = $boot->diagnostics();
+        $report = $diag ? UsbDiagnosticReport::where('id', '>', $diag['after'])->where('report->context', 'sensor')
+            ->where('report->source', 'usb')->latest('id')->first() : null;
         $batch = $prep->batch();
         $minutes = $batch ? 0 : max(0, (int) ceil((($prep->until() ?? 0) - now()->timestamp) / 60));
         $active = $batch !== null || $minutes > 0;
@@ -138,6 +176,10 @@ class UsbPrepPanel extends Component
         }
 
         return view('livewire.usb-prep-panel', [
+            'diag' => $diag,
+            'diagStatus' => $diag ? $boot->diagnosticStatus() : null,
+            'diagReport' => $report,
+            'comparison' => $report ? ModuleDiagnostics::comparison($report->report) : null,
             'batch' => $batch,
             'activeProject' => !$active && !$this->choosing ? $this->activeUsbProject() : null,
             'batchBoards' => $batchBoards,
@@ -148,7 +190,7 @@ class UsbPrepPanel extends Component
                 ->where('storage', '/dev/mmcblk0')->whereNotNull('image_id')->orderBy('name')->get(['id', 'name']) : [],
             'active' => $active,
             'minutes' => $minutes,
-            'problem' => !$active && !$this->choosing ? $prep->problem() : null,
+            'problem' => !$diag && !$active && !$this->choosing && !$this->diagnosing ? $prep->problem() : null,
             'boards' => $active && !$batch ? $prep->recent(20)->filter(fn ($cm) => $cm->usb_prep_at->gt(now()->subMinutes(self::MINUTES)))
                 ->sort(fn ($a, $b) => [$b->usb_prep_at->getTimestamp(), $b->id] <=> [$a->usb_prep_at->getTimestamp(), $a->id])->values() : collect(),
         ]);

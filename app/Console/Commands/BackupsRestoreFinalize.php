@@ -41,6 +41,8 @@ class BackupsRestoreFinalize extends Command
                 'password_reset_tokens', 'configuration_transfer_operations', 'station_setup_runs'] as $table) {
                 if (Schema::hasTable($table)) DB::table($table)->delete();
             }
+            if (Schema::hasTable('production_attempts'))
+                DB::table('production_attempts')->where('outcome', 'unfinished')->update(['outcome' => 'interrupted', 'cause' => 'Station restored']);
             Cm::whereIn('phase', Cm::ACTIVE_PHASES)->update(['phase' => 'failed', 'phase_detail' => $reason]);
             Setting::updateOrCreate(['key' => 'usb_prep_until'], ['value' => '0']);
             if ($this->option('deactivate-project')) Setting::destroy('active_project');

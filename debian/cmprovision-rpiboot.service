@@ -3,8 +3,11 @@ Description=rpiboot
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/rpiboot -l -d /var/lib/cmprovision/etc/boot/usb
+RuntimeDirectory=cmprovision-usb-diag
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I /usr/lib/cmprovision/usb_boot.py
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=2
 
 [Install]

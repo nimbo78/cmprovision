@@ -34,6 +34,15 @@ class UsbDiagnostics
     public function status(array $m): array
     {
         $this->validate($m);
+        // A dedicated probe works without a module record. Never associate this boot
+        // with an earlier write or wait for an Ethernet report it will not send.
+        if ($m['context'] === 'sensor') {
+            if ($m['token'] !== '-' || $m['event_id'] !== $m['boot_id'])
+                throw new InvalidArgumentException('Invalid sensor check binding.');
+            if (UsbDiagnosticReport::where('serial', $m['serial'])->where('event_id', $m['event_id'])->exists())
+                return ['action' => 'skip', 'reason' => 'already collected'];
+            return ['action' => 'collect', 'event_id' => $m['boot_id'], 'context' => 'sensor'];
+        }
         $cm = Cm::where('serial', $m['serial'])->first();
         $current = $cm && $m['token'] !== '-' && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $m['token']);
         if ($cm && $m['token'] !== '-' && !$current)
@@ -96,7 +105,7 @@ class UsbDiagnostics
                 'boot_id' => $facts['boot_id'], 'mac' => $facts['mac'] ?: null, 'usb_path' => $path,
                 'report' => $report, 'received_at' => now(),
             ]);
-            $cm = Cm::where('serial', $m['serial'])->first();
+            $cm = Cm::where('serial', $m['serial'])->lockForUpdate()->first();
             if ($cm && $m['token'] !== '-' && $cm->diagnostics_token && hash_equals($cm->diagnostics_token, $m['token'])
                 && $facts['target'] === ($cm->provisioning_storage ?: '/dev/mmcblk0'))
             {
@@ -105,7 +114,7 @@ class UsbDiagnostics
                         \App\Models\Cmlog::create(['cm' => $cm->mac, 'board' => $cm->provisioning_board, 'loglevel' => $issue['severity'] === 'error' ? 'error' : 'warning',
                             'msg' => 'Module diagnostics: '.$issue['title'].'. '.$issue['advice'].' (received via USB)']);
                 $snapshot = \App\Support\EmmcHealth::retain($report, $cm->storage_diagnostics);
-                Cm::whereKey($cm->id)->where('diagnostics_token', $m['token'])->update(['storage_diagnostics' => $snapshot, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
+                $cm->update(['storage_diagnostics' => $snapshot, 'storage_diagnostics_at' => $row->received_at, 'diagnostics_requested_at' => null]);
             }
             // Bound history independently of provisioning records; no commands or credentials are retained.
             UsbDiagnosticReport::where('received_at', '<', now()->subDays(14))->delete();

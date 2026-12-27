@@ -51,6 +51,11 @@ Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->g
 })->name('dashboard');
 
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->any('/cms', Cms::class)->name('cms');
+Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->group(function () {
+    Route::get('/production', [\App\Http\Controllers\ProductionController::class, 'index'])->name('production');
+    Route::post('/production/{attempt}/hardware', [\App\Http\Controllers\ProductionController::class, 'hardware'])
+        ->whereNumber('attempt')->name('production.hardware');
+});
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->get('/cms/{mac}', CmCard::class)->name('cm');
 Route::middleware(['auth:web', config('jetstream.auth_session'), 'verified'])->prefix('cms/{mac}/setup-code')->group(function () {
     Route::get('/', StationSetupCodeController::class)->middleware(RequireSetupCodePassword::class)->name('cm.setup-code');

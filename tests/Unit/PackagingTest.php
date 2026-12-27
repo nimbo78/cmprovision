@@ -439,9 +439,14 @@ SH
         // so postinst moves tftp-root in the live file instead
         $this->assertStringContainsString("tftp-root=/var/lib/cmprovision/scriptexecute\n", $this->file('etc/dnsmasq.conf'));
         $rpiboot = $this->file('debian/cmprovision-rpiboot.service');
-        $this->assertStringContainsString("ExecStart=/usr/bin/rpiboot -l -d /var/lib/cmprovision/etc/boot/usb\n", $rpiboot);
+        $this->assertStringContainsString("ExecStart=/usr/bin/python3 -I /usr/lib/cmprovision/usb_boot.py\n", $rpiboot);
+        $this->assertStringContainsString('tools/usb_boot.py debian/cmprovision4/usr/lib/cmprovision/usb_boot.py', $this->file('debian/rules'));
+        $this->assertStringContainsString("NORMAL = Path('/var/lib/cmprovision/etc/boot/usb')", $this->file('tools/usb_boot.py'));
+        $this->assertStringContainsString("RuntimeDirectory=cmprovision-usb-diag\n", $rpiboot);
+        $this->assertStringContainsString("RestartPreventExitStatus=78\n", $rpiboot);
         // rpiboot exits on a file it cannot serve (since 20261002 a CM4 asks for one the old directory lacked)
-        $this->assertStringContainsString("Restart=on-failure\nRestartSec=2\n", $rpiboot);
+        $this->assertStringContainsString("Restart=on-failure\n", $rpiboot);
+        $this->assertStringContainsString("RestartSec=2\n", $rpiboot);
     }
 
     public function test_the_dhcp_pool_starts_at_eleven_in_the_live_file_and_the_shipped_conffile_stays()

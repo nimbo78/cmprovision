@@ -24,7 +24,7 @@ MAX_FRAME = 49152
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 SERIAL = re.compile(r"[0-9a-f]{16}\Z")
 TOKEN = re.compile(r"(?:-|[A-Za-z0-9]{40})\Z")
-CONTEXTS = {"idle", "discovery", "startup", "failure", "complete", "manual"}
+CONTEXTS = {"idle", "discovery", "startup", "failure", "complete", "manual", "sensor"}
 
 
 @dataclass(frozen=True)

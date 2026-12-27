@@ -426,7 +426,8 @@ body { background: var(--page); color: var(--text); }
     .cmp-usb-prep .cmp-btn { min-height: 44px; max-width: 100%; white-space: normal; }
     .cmp-usb-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .cmp-usb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-    .cmp-usb-options .cmp-usb-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 15rem); }
+    .cmp-usb-options .cmp-usb-actions { display: grid; grid-template-columns: 1fr 1.25fr 1fr; width: min(100%, 20rem); }
+    .cmp-usb-options .cmp-usb-actions .cmp-btn { min-width: 0; padding-inline: 5px; white-space: normal; }
     .cmp-usb-options .cmp-btn { position: relative; min-height: 32px; line-height: 16px; }
     @media (pointer: coarse) {
         .cmp-usb-options .cmp-usb-actions { padding-block: 6px; }

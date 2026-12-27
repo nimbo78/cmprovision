@@ -57,7 +57,12 @@ class Cm extends Model
     ];
 
     // The snapshot is up to 32 KiB per module with kernel output: it is read through the card and its download, not the API.
-    protected $hidden = ['diagnostics_token', 'report_token', 'storage_diagnostics', 'station_setup_required', 'progress_plan'];
+    protected $hidden = ['diagnostics_token', 'report_token', 'storage_diagnostics', 'station_setup_required', 'progress_plan', 'production_attempt_id'];
+
+    protected static function booted(): void
+    {
+        static::updated([ProductionAttempt::class, 'recordResult']);
+    }
 
     // The original storage_diagnostics columns also hold the extended module snapshot.
     protected $casts = [

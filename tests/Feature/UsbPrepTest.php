@@ -226,6 +226,26 @@ class UsbPrepTest extends TestCase
         $this->assertSame('wlanpi-'.substr($cm->netBoxSerial(), -3), SensorLabel::data($cm, 'case')['host']);
     }
 
+    public function test_reissuing_an_uncached_usb_script_preserves_the_original_production_attempt(): void
+    {
+        $this->startUsbBatch();
+        $batch = $this->prep()->batch()['id'];
+        $url = self::USB.'&cid='.str_repeat('7', 32);
+        $this->get($url)->assertOk()->assertSee('Verifying written image');
+        $cm = Cm::sole();
+        $board = $this->prep()->boards($batch)->sole();
+        $this->assertTrue(\Illuminate\Support\Facades\Cache::forget('usb-project-script:'.$board->run));
+        $this->travel(20)->seconds();
+        $this->get($url)->assertOk()->assertSee('Verifying written image');
+        $this->assertNotSame($board->run, $board->fresh()->run);
+        $this->assertSame($board->attempt, $board->fresh()->attempt);
+        $this->assertDatabaseCount('production_attempts', 1);
+        $this->assertSame($cm->production_attempt_id, $cm->fresh()->production_attempt_id);
+        $this->assertTrue($cm->provisioning_started_at->eq($cm->fresh()->provisioning_started_at));
+        $this->finishUsbWrite(self::SERIAL);
+        $this->assertDatabaseHas('production_attempts', ['id' => $cm->production_attempt_id, 'outcome' => 'done']);
+    }
+
     public function test_two_boards_receive_the_selected_usb_project_and_only_an_explicit_retry_repeats_a_completed_write(): void
     {
         $project = $this->startUsbBatch();

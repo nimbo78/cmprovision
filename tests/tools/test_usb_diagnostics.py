@@ -84,6 +84,61 @@ class RealAgentTest(unittest.TestCase):
         self.device=receiver.Device(os.ttyname(self.slave),SERIAL,'1-1')
     def tearDown(self):
         self.agent.terminate(); self.agent.communicate(timeout=3); os.close(self.master); os.close(self.slave); self.temp.cleanup()
+    def test_sensor_boot_announces_the_sample_only_after_both_probes_finish(self):
+        (self.root/'proc/cmdline').write_text('cmprovision.diagnostics=usb-v1\n')
+        (self.root/'proc/uptime').write_text('7.0 0.0')
+        (self.root/'state/network-stage').write_text('diagnostics')
+        (self.root/'state/sensor-ram').write_text('passed')
+        def wait(path, message):
+            self.assertEqual('idle', message['status']['context'])
+            return dict(action='skip')
+        self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
+        (self.root/'state/sensor-emmc').write_text('skipped')
+        def app(path, data):
+            if data['operation'] == 'status':
+                self.assertEqual('sensor', data['status']['context'])
+                self.assertEqual(BOOT, data['status']['event_id'])
+                self.assertEqual('-', data['status']['token'])
+                return dict(action='collect', event_id=BOOT, context='sensor')
+            payload = base64.b64decode(data['report']).decode()
+            for value in ['context=sensor', 'network_stage=diagnostics', 'ram_sample=passed',
+                          'emmc_sample=skipped', 'wifi_phy=unknown']:
+                self.assertIn(value, payload)
+            return dict(action='stored')
+        self.assertEqual('stored', receiver.inspect(self.device, 'unused', call=app))
+
+    def test_sensor_audit_waits_for_the_second_pass_then_transports_all_digests(self):
+        state = self.root / 'state'
+        (self.root/'proc/cmdline').write_text('cmprovision.diagnostics=usb-v1 cmprovision.compare=sha256\n')
+        (self.root/'proc/uptime').write_text('1090.0 0.0')
+        for key, value in [('network-stage', 'diagnostics'), ('sensor-ram', 'passed'),
+                           ('sensor-emmc', 'passed'), ('compare', 'requested')]:
+            (state/key).write_text(value)
+        expected = []
+        for part in ('emmc', 'boot0', 'boot1', 'eeprom'):
+            for stage in ('before', 'after'):
+                digest = hashlib.sha256(f'{part}-{stage}'.encode()).hexdigest()
+                (state/f'{part}-{stage}').write_text(digest+'\n')
+                expected.append(f'{part}_{stage}={digest}')
+
+        def wait(path, message):
+            self.assertEqual('idle', message['status']['context'])
+            return dict(action='skip')
+
+        self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
+        (state/'compare').write_text('complete')
+
+        def collect(path, data):
+            if data['operation'] == 'status':
+                self.assertEqual('sensor', data['status']['context'])
+                return dict(action='collect', event_id=BOOT, context='sensor')
+            lines = base64.b64decode(data['report']).decode().splitlines()
+            for value in ['compare=sha256', *expected]:
+                self.assertIn(value, lines)
+            return dict(action='stored')
+
+        self.assertEqual('stored', receiver.inspect(self.device, 'unused', call=collect))
+
     def test_real_agent_and_receiver_without_ethernet(self):
         calls=[]
         def app(path,data):

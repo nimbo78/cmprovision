@@ -16,8 +16,10 @@ An independently maintained fork of [raspberrypi/cmprovision](https://github.com
 
 ## From image to checked device
 
+- **Check a CM4 before writing.** On the Dashboard, [USB Diag](docs/module-diagnostics.md) runs from RAM. An optional full comparison checks eMMC and boot EEPROM before and after the tests.
 - **Prepare a project.** Choose a compressed OS image, EEPROM firmware, scripts and a label template, then make the project active for the stand. Images can be [fetched from the internet](docs/operations.md#images-from-the-internet) (a GitHub release, Raspberry Pi OS, any link) and checked against the published checksum; the EEPROM firmware list shows what each image changed.
 - **Follow the batch.** See each module's phase, progress, transfer rate, time remaining and errors. Use the Ports page to locate modules on configured SNMP switches, with [physical front panels](docs/switch-front-panels.md) for verified models.
+- **Review production results.** Filter [attempts and repeats](docs/operations.md#production-statistics) by project and date. Operators can confirm and clear hardware faults separately from provisioning errors.
 - **Put the bench on a monitor.** An optional [HDMI terminal display](docs/hdmi-display.md) shows ports, rotating device cards and saved diagnostics; Auto stops its renderer when HDMI is disconnected.
 - **Recover interrupted writes.** Downloads resume after connection loss. Enable image splitting to continue after a restart from the last verified 512 MB piece; enable verification to check the whole image.
 - **Check the installed system.** First-boot checks can install uploaded `.deb` packages, run scripts and report the hostname before labels and notifications are sent.

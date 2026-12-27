@@ -168,6 +168,44 @@ output or EEPROM configuration credentials. Review it before sharing publicly.
 Reports are bounded to 32 KiB. Available sensors depend on the utility OS and
 hardware. The Ethernet collector is server-generated; the USB agent and its drivers are included in utility OS 2026.10.1.
 
+## Separate sensor check (experimental)
+
+**USB diagnostics → Sensor check** shows the result of a dedicated USB boot.
+It preserves the module's last provisioning result. A normal USB Prep or USB → ETH
+session can write to a board, so never use one to test this profile.
+
+1. Disconnect the modules. Finish any writes and stop USB Prep or USB → ETH.
+2. Select **Dashboard → USB prep → USB Diag**. For a before and after comparison,
+   select **Compare eMMC and EEPROM with SHA-256**. Select **Start USB Diag**.
+3. Wait for **Ready for USB**. With the CM4 powered off, set BOOT and OTG for
+   USB device mode. Leave Ethernet unplugged and connect USB. Use a powered
+   hub if a direct connection causes a voltage drop on the station.
+4. Keep USB connected until **Latest report** appears for this board. Follow
+   the link to see the samples and, if requested, both sets of SHA-256 hashes.
+5. Disconnect the board, then select **Stop USB Diag**. This restores the
+   previous USB boot service. Normal USB boot can start a project automatically.
+
+The optional comparison reads the complete eMMC user area, both hardware boot
+partitions and the boot EEPROM twice. It can take tens of minutes. The report
+shows a mismatch if any pair differs and an incomplete check for missing
+digests. A match covers the bytes read during this boot. It excludes RPMB and
+any changes before the first read.
+
+The mode stays selected across station restarts until Stop. It blocks other USB
+modes and station updates. No DHCP, TFTP or station role changes are needed.
+The launcher verifies the bundled 64-bit Utility OS, its `usb-v1` marker and
+the requested probes even if ordinary boots use a managed release. A failed
+check leaves USB Diag selected and stops USB boot. Leave boards disconnected
+until the issue is resolved. For manual preparation, `--diagnostics-only`
+creates a separate boot directory without changing the running service.
+
+The module skips project selection and EEPROM programming. The USB receiver
+collects the snapshot on its next poll once both samples are ready. RAM is checked with two patterns in an
+8 MiB allocation when enough free memory is available. The read-only check samples
+64 KiB each at the start, middle and end of eMMC. A skipped or unavailable check
+cannot establish that a component works. Wi-Fi detection means the kernel exposed
+a radio. It does not test association. Ethernet is optional for this check.
+
 ## Automatic USB fallback
 
 The policy is **Ethernet first, USB only when the expected Ethernet report cannot
