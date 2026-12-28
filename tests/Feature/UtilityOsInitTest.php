@@ -42,7 +42,7 @@ class UtilityOsInitTest extends TestCase
             'for a in "$@"; do printf "%s\n" "$a"; done >> "$T/curl.args"; echo --- >> "$T/curl.args"',
             'out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done',
             'code=$(cat "$T/responses/$n.code" 2>/dev/null || echo 000)',
-            '[ "$code" = 000 ] && { printf 000; exit 7; }',
+            '[ "$code" = 000 ] && { printf 000; exit $(cat "$T/responses/$n.exit" 2>/dev/null || echo 7); }',
             'cat "$T/responses/$n.body" > "$out"; printf "%s" "$code"',
             'exit $(cat "$T/responses/$n.exit" 2>/dev/null || echo 0)',
         ]));
@@ -236,6 +236,52 @@ class UtilityOsInitTest extends TestCase
         $this->assertSame("connect\n", file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
         $this->assertCount(2, $this->curlCalls());
         $this->assertFileExists($this->dir.'/ran');
+    }
+
+    private function stalledUsb(int $attempts): void
+    {
+        $this->linkDown(linkAt: 110);
+        $files = ['proc/net/arp' => "169.254.77.1 0x1 0x0 00:00:00:00:00:00 * usb0\n"];
+        for ($i = 1; $i <= $attempts; $i++) {
+            $files["responses/$i.code"] = '000';
+            $files["responses/$i.exit"] = '28';
+        }
+        $files['responses/'.($attempts + 1).'.code'] = '200';
+        $files['responses/'.($attempts + 1).'.body'] = 'USB1 bootloader';
+        $files['responses/'.($attempts + 2).'.code'] = '200';
+        $files['responses/'.($attempts + 2).'.body'] = file_get_contents($this->dir.'/responses/2.body');
+        foreach ($files as $path => $content) {
+            @mkdir(dirname($this->dir.'/'.$path), 0755, true);
+            file_put_contents($this->dir.'/'.$path, $content);
+        }
+    }
+
+    public function test_one_local_reconnect_only_after_three_unanswered_usb_probes_before_start(): void
+    {
+        $this->stalledUsb(6);
+        $out = $this->boot();
+        $this->assertSame(1, substr_count($out, 'USB peer unresolved'));
+        $this->assertSame("connect\n", file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'));
+        $this->assertStringContainsString('USB fallback active', $out);
+        $this->assertCount(8, $this->curlCalls());
+        $this->assertStringContainsString('usb_fallback=bootloader', $this->startUrl(7));
+        $this->assertFileExists($this->dir.'/ran');
+    }
+
+    public function test_a_slow_listener_or_a_station_refusal_does_not_disconnect_configured_usb(): void
+    {
+        foreach (['short', 'resolved', 'refused', 'other_port', 'missing_arp'] as $case) {
+            $this->stalledUsb($case === 'short' ? 2 : 5);
+            $arp = $this->dir.'/proc/net/arp';
+            if ($case === 'resolved') file_put_contents($arp, "169.254.77.1 0x1 0x2 02:00:00:00:00:01 * usb0\n");
+            if ($case === 'refused') file_put_contents($this->dir.'/responses/1.code', '409');
+            if ($case === 'other_port') file_put_contents($arp, "169.254.77.1 0x1 0x0 00:00:00:00:00:00 * eth0\n");
+            if ($case === 'missing_arp') unlink($arp);
+            $this->assertStringNotContainsString('USB peer unresolved', $this->boot(), $case);
+            $this->assertSame('untouched', file_get_contents($this->dir.'/sys/class/udc/test.usb/soft_connect'), $case);
+            unlink($this->dir.'/ticks');
+            unlink($this->dir.'/curl.count');
+        }
     }
 
     public function test_usb_never_cycles_a_configured_gadget_while_waiting_for_a_carrier(): void

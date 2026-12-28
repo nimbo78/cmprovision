@@ -73,6 +73,8 @@ class UsbScreenTest(unittest.TestCase):
                     self.assertTrue(1 <= y <= rows)
                     self.assertTrue(1 <= x <= cols and x + len(text) - 1 <= cols)
         self.assertIn('Seconds until USB fallback', self.render('waiting_link', 15))
+        self.assertIn('Waiting for USB reply (automatic)', self.render('probing', cols=160))
+        self.assertIn('Reconnecting USB', self.render('reconnect'))
         self.assertIn('ETHERNET', self.render('verify', link='ethernet'))
         self.assertNotIn('secret', self.render('secret', 'secret', 'secret', 'secret'))
 
