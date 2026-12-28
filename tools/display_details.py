@@ -21,12 +21,60 @@ def faceplate_port_label(port, model):
     return str(number) if number is not None else str(interface)
 
 
-def usb_prep_label(data, now=None, *, compact=False):
-    """A project batch runs until Stop, independently of the EEPROM-only timer."""
-    if data.get("usb_prep_batch_active") is True:
-        return "USB->ETH" if compact else "USB → ETH"
+# Highest priority first. The smallest FPMS header has space for eight characters.
+USB_PENDING = {
+    "stalled": ("USB TX!", "TX!", "TX stalled", "USB transmission stalled"),
+    "timeout": ("USB ?", "no reply", "No reply", "No provisioning request"),
+    "repeat": ("USB done", "done", "Already done", "Done in this batch · Flash again"),
+    "retry": ("USB redo", "retry", "Awaiting retry", "Check error · Flash again"),
+    "fallback": ("USB wait", "probe", "USB fallback", "Waiting for USB fallback"),
+    "diagnosing": ("USB test", "test", "Reading", "Waiting for diagnostic report"),
+    "utility": ("USB OS", "OS", "Utility OS", "Utility OS · Waiting for request"),
+    "starting": ("USB init", "init", "Starting OS", "Waiting for Utility OS"),
+    "boot": ("USB boot", "boot", "Boot ROM", "Boot ROM detected"),
+}
+
+
+def usb_mode(data, now=None):
     until = data.get("usb_prep_until")
+    if data.get("usb_prep_batch_active") is True:
+        return "USB → ETH"
+    if data.get("usb_diag_active") is True:
+        return "USB Diag"
     return "USB Prep" if type(until) is int and until > (time.time() if now is None else now) else ""
+
+
+def usb_waiting(data, now=None):
+    """Display-only rows. Never add to modules, touch targets, rotation or run counts."""
+    if not usb_mode(data, now):
+        return []
+    devices = entries(data.get("usb_pending"))
+    result = []
+    for stage, (tiny, short, title, detail) in USB_PENDING.items():
+        for d in devices:
+            if d.get("stage") != stage:
+                continue
+            port, mac = d.get("port"), d.get("mac")
+            port = "USB " + port if isinstance(port, str) and re.fullmatch(r"[0-9.-]{1,28}", port) else "USB"
+            if not isinstance(mac, str) or not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+                mac = ""
+            result.append(dict(port=port, mac=mac, tiny=tiny, short=short, title=title, detail=detail,
+                               identity=port + (" · " + mac if mac else "")))
+    return result
+
+
+def usb_prep_label(data, now=None, *, compact=False, wide=False):
+    """Keep the mode visible on larger screens, even before a provisioning run exists."""
+    mode = usb_mode(data, now)
+    devices = usb_waiting(data, now)
+    if compact:
+        return devices[0]["tiny"] if devices else mode.replace(" → ", "->")
+    if devices:
+        first = devices[0]
+        if wide:
+            return mode + " · " + first["title"] + (" · " + first["mac"][-5:] if first["mac"] else "")
+        return mode + " · " + first["short"]
+    return mode
 
 
 def record(value):

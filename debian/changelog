@@ -1,3 +1,19 @@
+cmprovision4 (2.31.11) trixie; urgency=medium
+
+  * Show connected USB boards and stalled replies before the first
+    provisioning request on the Dashboard, HDMI and front panels.
+  * Bundle Utility OS 2026.12.5 with one local USB reconnect before
+    a script request when the station cannot be reached.
+  * Retry CM4 detection on four-port Genesys Logic hubs with an idle
+    FTDI adapter. Respect both console and speed detection locks.
+  * Keep update and rollback buttons in place during space checks.
+  * Sync individual projects over HTTPS, encrypted files or S3 with
+    local review, optional per-project master and resumable transfers.
+  * Replace the previous S3 publication per project and sender while
+    retaining encrypted parts used by other publications.
+
+ -- cmprovision contributors <cmprovision@localhost>  Mon, 28 Dec 2026 13:09:00 +0000
+
 cmprovision4 (2.31.10) trixie; urgency=medium
 
   * Add read-only CM4 diagnostics to the Dashboard. Optionally compare

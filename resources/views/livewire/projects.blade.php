@@ -3,6 +3,7 @@
         <div class="cmp-title">
             @if ($embedded)<h2 class="font-bold">Provisioning projects</h2>@else<h1>Projects</h1>@endif
             <div class="flex flex-wrap items-center gap-2 ml-auto">
+                @unless($embedded)<a href="{{ route('projects.sync') }}" class="cmp-btn cmp-btn-secondary">Sync projects</a>@endunless
                 <button type="button" wire:click="createWizard" class="cmp-btn">Create with wizard</button>
                 <button wire:click="create()" class="cmp-btn cmp-btn-secondary">Add project</button>
             </div>

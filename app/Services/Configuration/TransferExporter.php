@@ -38,6 +38,10 @@ class TransferExporter
                     if ($object['file']['included']) $total += $object['file']['size'];
                 }
                 unset($object);
+                if (($operation->options['sync'] ?? null) === 'file') {
+                    app(ProjectAuthority::class)->checkPublisher($selection['projects'][0], $operation->options['policy']);
+                    $manifest = app(ProjectAuthority::class)->sign($selection['projects'][0], $manifest);
+                }
                 $json = json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 if (strlen($json) > TransferCatalog::MAX_JSON_BYTES) throw new RuntimeException('Select fewer objects: the manifest exceeds 16 MiB.');
                 $needed = ($total + strlen($json) + 1024 * count($manifest['objects'])) * ($password !== null ? 2 : 1);

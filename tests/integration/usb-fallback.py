@@ -97,7 +97,8 @@ pm.max_children = 1
             if child == 0:
                 try:
                     link.isolate('cmpusb2')
-                    status = link.serve('cmpusb2', conf)
+                    with link.LinkStatus(folder / 'status', '1-1.2', '8') as health:
+                        status = link.serve('cmpusb2', conf, health)
                 except BaseException:
                     import traceback
                     traceback.print_exc()
@@ -111,6 +112,7 @@ pm.max_children = 1
                 assert not sp.check_output(['ip', 'route', 'show', 'default'])
                 assert b'cmpusb2' not in sp.check_output(['ip', '-br', 'link'])
                 assert fetch('/usb-ready', '-f', '--retry', '3', '--retry-connrefused') == b'USB1 bootloader'
+                assert (folder / 'status').read_text() == '1-1.2 8 ok\n'
                 for path in ['/login', '/settings', '/_usb_files/test.img.gz', '/uploads/foreign.img']:
                     assert fetch(path, '-o', '/dev/null', '-w', '%{http_code}') in [b'403', b'404']
                 assert fetch('/uploads/test.img.gz', '-f', '-r', '4194304-') == compressed[4194304:]

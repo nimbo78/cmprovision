@@ -111,6 +111,71 @@ class ConfigurationTransferPagesTest extends TestCase
         $this->assertSame(1, Script::count());
     }
 
+    public function test_first_comparison_keeps_the_browser_polling_while_local_images_are_hashed(): void
+    {
+        $this->confirmed();
+        $page = Livewire::test(ConfigurationTransfer::class)->call('startTextImport', $this->text(), null);
+        $row = ConfigurationTransferOperation::findOrFail($page->get('operationId'));
+        $states = [];
+        ConfigurationTransferOperation::updated(function ($updated) use ($row, &$states) {
+            if ($updated->is($row) && $updated->wasChanged('status')) $states[] = $updated->status;
+        });
+
+        $this->runPreparation($row);
+        $this->assertSame(['preparing', 'reviewing', 'previewed'], $states);
+        $page->call('refreshOperation')->assertSee('Review import')->assertDontSeeHtml('wire:poll.3s="refreshOperation"');
+    }
+
+    public function test_worker_can_resume_first_review_without_the_original_upload(): void
+    {
+        $this->confirmed();
+        $page = Livewire::test(ConfigurationTransfer::class)->call('startTextImport', $this->text(), null);
+        $row = ConfigurationTransferOperation::findOrFail($page->get('operationId'));
+        $path = $this->workspace->path($row, 'source');
+        app(TransferImporter::class)->prepare($row, $path, null, reviewNext: true);
+        $page->call('refreshOperation')->assertSet('status', 'reviewing')->assertSeeHtml('wire:poll.3s="refreshOperation"')
+            ->assertDontSee('Prepare preview again');
+        unlink($path);
+        $this->runPreparation($row);
+        $page->call('refreshOperation')->assertSee('Review import');
+
+        (new PrepareConfigurationTransfer($row->id))->failed(null);
+        $this->assertSame('previewed', $row->fresh()->status);
+    }
+
+    public function test_interrupted_first_review_can_be_retried_from_the_page(): void
+    {
+        $this->confirmed();
+        $page = Livewire::test(ConfigurationTransfer::class)->call('startTextImport', $this->text(), null);
+        $row = ConfigurationTransferOperation::findOrFail($page->get('operationId'));
+        app(TransferImporter::class)->prepare($row, $this->workspace->path($row, 'source'), null, reviewNext: true);
+        (new PrepareConfigurationTransfer($row->id))->failed(null);
+        $page->call('refreshOperation')->assertSet('status', 'prepared')->assertSee('Prepare preview again');
+        $page->call('review')->assertSet('status', 'reviewing')->assertDontSee('Comparison stopped');
+        // A delayed delivery of the original job must not override a manual review.
+        $this->runPreparation($row);
+        $this->assertSame('reviewing', $row->fresh()->status);
+        (new \App\Jobs\ReviewConfigurationTransfer($row->id))->handle(app(TransferImporter::class));
+        $page->call('refreshOperation')->assertSee('Review import');
+    }
+
+    public function test_preview_explains_a_project_match_without_reapplying_the_import(): void
+    {
+        $this->confirmed();
+        $project = \App\Models\Project::create(['name' => 'Portable project', 'device' => 'cm4', 'storage' => '/dev/mmcblk0',
+            'label_moment' => 'never', 'verify' => true, 'os_check' => false, 'split_image' => false,
+            'reprovision' => false, 'mark_boots' => 5]);
+        $project->scripts()->attach($this->script());
+        $manifest = app(\App\Services\Configuration\TransferCatalog::class)->export(['projects' => [$project->id]], false);
+        $component = Livewire::test(ConfigurationTransfer::class)->call('startTextImport', json_encode($manifest), null);
+        $operation = ConfigurationTransferOperation::findOrFail($component->get('operationId'));
+        $this->runPreparation($operation);
+        $component->call('refreshOperation')->assertSet('status', 'previewed')
+            ->assertSee('Projects and dependencies already match.')->assertSet('preview.can_apply', false);
+        $component->set('choices.objects.'.$manifest['roots'][0].'.action', 'copy')
+            ->assertDontSee('Projects and dependencies already match.');
+    }
+
     public function test_file_import_uses_the_same_preparation_queue(): void
     {
         $this->confirmed();

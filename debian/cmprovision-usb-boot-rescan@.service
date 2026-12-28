@@ -4,6 +4,8 @@ After=systemd-udevd.service cmprovision-rpiboot.service
 
 [Service]
 Type=oneshot
+RuntimeDirectory=cmprovision-usb-boot-%i
+RuntimeDirectoryMode=0755
 ExecCondition=/usr/bin/systemctl --quiet is-active cmprovision-rpiboot.service
 ExecStart=/usr/bin/python3 -I -B /usr/lib/cmprovision/usb-boot-rescan.py %i
 TimeoutStartSec=115

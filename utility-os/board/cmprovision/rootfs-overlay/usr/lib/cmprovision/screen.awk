@@ -149,7 +149,7 @@ END {
         detail="Seconds until USB fallback"
     } else if (phase=="probing" || phase=="reconnect") {
         title="Checking USB fallback"
-        detail="Waiting for the station to confirm the connection"
+        detail=(phase=="reconnect" ? "Reconnecting USB" : "Waiting for USB reply (automatic)")
     } else if (phase=="dhcp") {
         text="ETH"; title="Getting a network address"
     } else if (phase=="script_download" || phase=="script_running" || phase=="progress") {

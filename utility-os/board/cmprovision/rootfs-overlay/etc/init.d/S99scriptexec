@@ -185,31 +185,55 @@ export CMP_HDMI CMP_LINK
 # project by MAC or switch transports once any start request has been sent.
 usb_origin=http://169.254.77.1:8080
 usb_scope=
-# A hub can give up enumerating the boot ROM before Linux binds its gadget.
-# Signal a fresh attachment on this CM only. Never cycle a configured USB link.
+usb_unanswered=0
+usb_retry_allowed=1
+# A configured gadget can receive no replies at all. Require actual incomplete
+# neighbour resolution for this cable, never infer a stall from HTTP alone.
+usb_unresolved() {
+    [ -r "$PROC/net/arp" ] && awk '
+        $1=="169.254.77.1" && $6=="usb0" { found=1; if ($3!="0x0" || $4!="00:00:00:00:00:00") resolved=1 }
+        END { exit !(found && !resolved) }
+    ' "$PROC/net/arp"
+}
+# At most one local soft reconnect before requesting a script. No hub reset.
 usb_reconnect() {
-    [ "$(text "$SYS/class/net/usb0/carrier")" = 0 ] || return 0
+    [ "$usb_retry_allowed" = 1 ] && [ -z "$usb_scope" ] || return 0
     controller=$(text "$SYS/kernel/config/usb_gadget/cmprovision/UDC")
     [ -n "$controller" ] || return 0
     udc="$SYS/class/udc/$controller"
     [ -w "$udc/soft_connect" ] || return 0
-    case "$(text "$udc/state")" in
-        'not attached'|attached|powered|default|addressed) ;;
+    case "$(text "$SYS/class/net/usb0/carrier"):$(text "$udc/state")" in
+        '0:not attached'|0:attached|0:powered|0:default|0:addressed)
+            reason="USB not configured" ;;
+        1:configured)
+            [ "$usb_unanswered" -ge 3 ] && usb_unresolved || return 0
+            reason="USB peer unresolved" ;;
         *) return 0 ;;
     esac
-    [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ] || return 0
-    say "USB not configured, retrying device detection"
+    [ "$(text "$SYS/class/net/eth0/carrier")" = 0 ] || return 0
+    usb_retry_allowed=0
+    say "$reason, retrying device detection"
     screen_stage reconnect
     echo disconnect > "$udc/soft_connect" || return 0
     sleep 1
     echo connect > "$udc/soft_connect" || say "USB reconnect failed"
 }
 usb_ready() {
+    usb_timeout=0
     [ -e "$SYS/class/net/usb0" ] || return 1
     ip link set usb0 up && ip addr replace 169.254.77.2/30 dev usb0 || return 1
     [ "$(text "$SYS/class/net/usb0/carrier")" = 1 ] || return 1
     code=$(curl -fsS --noproxy '*' --interface usb0 --connect-timeout 2 --max-time 3 \
-        --max-filesize 64 -o "$TMP/usb-ready" -w '%{http_code}' "$usb_origin/usb-ready" 2>/dev/null) || return 1
+        --max-filesize 64 -o "$TMP/usb-ready" -w '%{http_code}' "$usb_origin/usb-ready" 2>/dev/null)
+    usb_result=$?
+    case "$code" in
+        000)
+            if [ "$usb_retry_allowed" = 1 ] && [ "$usb_result" = 28 ] && usb_unresolved; then
+                usb_timeout=1
+            fi ;;
+        [1-5][0-9][0-9]) usb_retry_allowed=0 ;; # The station answered, even if the mode is off.
+    esac
+    [ "$usb_result" = 0 ] || return 1
     [ "$code" = 200 ] || return 1
     reply=$(cat "$TMP/usb-ready")
     printf '%s\n' "$reply" | grep -Eq '^USB1 (bootloader|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' || return 1
@@ -241,7 +265,14 @@ while [ "$(text "$SYS/class/net/eth0/carrier")" != 1 ]; do
                     CMP_LINK=usb
                     break
                 fi
-                [ "$waited" != "$usb_fallback_after" ] || usb_reconnect
+                if [ "$usb_timeout" = 1 ]; then
+                    usb_unanswered=$((usb_unanswered + 1))
+                else
+                    usb_unanswered=0
+                fi
+                if [ "$waited" = "$usb_fallback_after" ] || [ "$usb_unanswered" = 3 ]; then
+                    usb_reconnect
+                fi
             fi ;;
     esac
     sleep 1

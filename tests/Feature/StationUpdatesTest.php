@@ -213,7 +213,14 @@ class StationUpdatesTest extends TestCase
             ->call('begin', 'rollback', $app)->assertSee('Restore cmprovision 2.30.3')
             ->assertSee('can remove the Utility OS recovery point')
             ->assertSee('Disk space estimate')->assertDontSee($warning)->call('back')
-            ->call('begin', 'apply', $candidate)->assertSee($warning)->call('back');
+            ->call('begin', 'apply', $candidate)->assertSee($warning);
+        // A loading message next to the button becomes another flex item and moves it.
+        $document = new \DOMDocument();
+        $document->loadHTML($panel->html(), LIBXML_NOERROR | LIBXML_NOWARNING);
+        $messages = (new \DOMXPath($document))->query('//button//*[@role="status" and contains(., "Checking disk space")]');
+        $this->assertSame(["begin('apply', '$candidate')", "begin('rollback', '$app')", 'recheckSpace'],
+            array_map(fn ($message) => $message->getAttribute('wire:target'), iterator_to_array($messages)));
+        $panel->call('back');
         $control->state['recoveries'][1]['previous_version'] = '2.31.5';
         $panel->call('begin', 'rollback', $app)->assertSee('Restore cmprovision 2.31.5')
             ->assertDontSee('can remove the Utility OS recovery point')->call('back');
