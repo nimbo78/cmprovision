@@ -101,7 +101,8 @@ class ProjectExchange
 
     private function committed(#[\SensitiveParameter] array $options): bool
     {
-        $raw = $this->transport->request(['check_commit' => true] + $options, 'manifest', TransferCatalog::MAX_JSON_BYTES + 40);
+        $limit = TransferCatalog::MAX_JSON_BYTES + SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES;
+        $raw = $this->transport->request(['check_commit' => true] + $options, 'manifest', $limit);
         return hash_equals($options['receipt']['digest'], hash('sha256', $raw));
     }
 
@@ -141,12 +142,21 @@ class ProjectExchange
                 if ($options['sync'] === 's3') $options['scope'] ??= $this->transport->scope();
                 $op->update(['status' => 'preparing']);
                 $project = $options['project'];
-                $claim = $this->rotation->enter($options, $op->id, true);
-                if (isset($options['receipt']) && $this->committed($options)) {
-                    $this->ready($op, $options, $options['receipt']['result'] + ['rotation_pending' => true]);
-                    return;
+                if (isset($options['receipt'])) {
+                    // A mismatching GET cannot rule out a late PUT. Check before reclaiming a stale guard.
+                    $previous = $options['receipt']['claim'];
+                    if ($this->committed($options)) {
+                        $this->ready($op, $options, $options['receipt']['result'] + ['rotation_pending' => true]);
+                        $claim = $previous;
+                        return;
+                    }
+                    if (isset($this->transport->listing($options, 'project-sync/v2/busy/')[$previous])) {
+                        throw new RuntimeException('S3 has not confirmed the previous manifest. Check outstanding requests and the write guard before retrying.');
+                    }
+                    unset($options['receipt']);
                 }
                 $this->authority->checkPublisher($project, $options['policy']);
+                $claim = $this->rotation->enter($options, $op->id, true);
                 $manifest = $this->catalog->export(['projects' => [$project]], false, true);
                 $sources = $this->catalog->fileSources();
                 $files = $this->files($manifest);
@@ -177,12 +187,20 @@ class ProjectExchange
                 if (isset($options['slot'])) {
                     $record = $this->seal($options, $json);
                     // A worker restart or a lost response must not strand the only valid private code.
-                    $options['receipt'] = ['digest' => hash('sha256', $record), 'result' => $result];
+                    $options['receipt'] = ['digest' => hash('sha256', $record), 'result' => $result, 'claim' => $claim];
                     $op->update(['options' => $options]);
                     try {
                         $this->transport->request($options, 'manifest', 8192, $record);
-                    } catch (Throwable $failure) {
-                        if (!$this->committed($options)) throw $failure;
+                    } catch (UncertainCommit) {
+                        $claim = null;
+                        if (!$this->committed($options)) {
+                            throw new RuntimeException('S3 did not confirm the manifest. Retry this publication to check again. Its write guard remains active.');
+                        }
+                        $claim = $options['receipt']['claim'];
+                    } catch (Throwable $error) {
+                        unset($options['receipt']);
+                        $op->update(['options' => $options]);
+                        throw $error;
                     }
                     $result += $this->rotation->retire($options, $claim, $blobs);
                 } else {

@@ -455,6 +455,39 @@ class ProjectSyncTest extends TestCase
         $this->assertContains('verify', $read->fresh()->options['public_preview']['objects'][0]['differences']);
     }
 
+    public function test_a_late_manifest_put_fences_the_slot_until_reconciled_even_on_retry(): void
+    {
+        $this->app->instance(SyncTransport::class, $store = new MemorySyncTransport());
+        $exchange = app(ProjectExchange::class);
+        $publish = fn () => $exchange->publish($this->user->id, 'sender', $this->source->id, 's3', null)->fresh();
+        $first = $publish();
+        $store->delayCommit = true;
+        try {
+            $publish();
+            $this->fail('The result of the delayed PUT is unknown.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('write guard', $error->getMessage());
+        }
+        $pending = Operation::where('status', 'failed')->sole();
+        $store->delayCommit = false;
+        foreach ([$publish, fn () => $exchange->retry($pending->fresh())] as $attempt) {
+            try {
+                $attempt();
+                $this->fail('Neither a new publication nor a retry may pass the fence.');
+            } catch (RuntimeException $error) {
+                $this->assertStringContainsString('retry', strtolower($error->getMessage()));
+            }
+            $this->assertCount(1, $store->markers);
+            $this->assertCount(2, $store->writes);
+        }
+        $store->records = $store->pending + $store->records;
+        $exchange->retry($pending->fresh());
+        $this->assertSame('ready', $pending->fresh()->status);
+        $this->assertSame('superseded', $first->fresh()->status);
+        $this->assertSame([], $store->markers);
+        $this->assertCount(2, $store->writes);
+    }
+
     public function test_dependency_edits_after_the_catalog_snapshot_cannot_mix_project_revisions(): void
     {
         $script = Script::create(['name' => 'Setup', 'script_type' => 'postinstall',

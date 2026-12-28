@@ -15,6 +15,8 @@ class MemorySyncTransport extends SyncTransport
     public ?string $deferred = null;
     public bool $denyReadRelease = false;
     public bool $loseResponse = false;
+    public bool $delayCommit = false;
+    public array $pending = [];
     public array $reads = [];
     public array $writes = [];
     public string $bucket = 'projects';
@@ -76,10 +78,14 @@ class MemorySyncTransport extends SyncTransport
                 throw new RuntimeException('Interrupted upload.');
             }
             $this->writes[] = $member;
+            if ($member === 'manifest' && $this->delayCommit) {
+                $this->pending[$path] = $upload;
+                throw new \App\Services\Configuration\UncertainCommit();
+            }
             $this->records[$path] = $upload;
             if ($member === 'manifest' && $this->loseResponse) {
                 $this->loseResponse = false;
-                throw new RuntimeException('Response lost after commit.');
+                throw new \App\Services\Configuration\UncertainCommit();
             }
             return hash('sha256', $upload);
         }

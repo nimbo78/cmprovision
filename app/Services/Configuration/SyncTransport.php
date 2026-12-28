@@ -214,6 +214,9 @@ class SyncTransport
         if ($delete && (!$ok || $status === 408 || $status >= 500)) {
             throw new UncertainRemoval('S3 deletion was not confirmed. Check storage before resuming transfers.');
         }
+        if ($upload !== null && str_ends_with($path, '/manifest') && (!$ok || $status === 408 || $status >= 500)) {
+            throw new UncertainCommit('S3 did not confirm the project manifest.');
+        }
         if ($ok && $status === 404 && ($channel['check_commit'] ?? false)) return '';
         if (!$ok || ($status !== 200 && !($delete && $status === 204))) {
             if (!$ok && curl_errno($curl) === 60) {
