@@ -39,6 +39,10 @@ class RouteServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
 
         $this->routes(function () {
+            // Sessionless: one authenticated read for each encrypted part, no web session cookies.
+            Route::get('/project-sync/share/{publication}/{member}', \App\Http\Controllers\ProjectShareController::class)
+                ->whereUuid('publication')->name('projects.share');
+
             Route::prefix('api')
                 ->middleware(['api', 'auth:sanctum', StandToken::class.':legacy'])
                 ->namespace($this->namespace)

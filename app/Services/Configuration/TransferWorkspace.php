@@ -52,6 +52,14 @@ class TransferWorkspace
         return $operation;
     }
 
+    public function recentSync(int $userId, #[\SensitiveParameter] string $sessionId)
+    {
+        return ConfigurationTransferOperation::where('user_id', $userId)
+            ->where('session_hash', $this->sessionHash($sessionId))->where('expires_at', '>', now())
+            ->whereNotNull('project_channel')->latest('expires_at')->limit(8)
+            ->get(['id', 'project_channel', 'status', 'direction', 'created_at']);
+    }
+
     public function path(ConfigurationTransferOperation $operation, string $member): string
     {
         if (!preg_match('/^[a-z0-9][a-z0-9.-]{0,127}$/D', $member)) {

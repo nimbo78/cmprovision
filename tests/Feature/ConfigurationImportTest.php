@@ -248,6 +248,81 @@ class ConfigurationImportTest extends TestCase
         $this->assertLessThan(strpos($body, 'CMSECONDMARK'), strpos($body, 'CMFIRSTMARK'));
     }
 
+    public function test_project_only_transfer_between_stations_then_metadata_only_resync(): void
+    {
+        $this->setKey('base64:'.base64_encode(random_bytes(32)));
+        $image = $this->sourceImage();
+        $project = Project::create(array_replace($this->projectAttributes('Portable project'), ['image_id' => $image->id]));
+        $project->scripts()->attach(Script::create($this->manifest()['objects'][0]['data']));
+        $operator = User::factory()->create();
+        $password = bin2hex(random_bytes(24));
+        $paths = [];
+        foreach (['archive', 'json'] as $format) {
+            $sender = $this->workspace->create($operator->id, 'sender-session', 'export');
+            $selection = ['projects' => [$project->id], 'binaries' => $format === 'archive' ? ['images'] : []];
+            app(TransferExporter::class)->prepare($sender, $selection, $format, false, $password);
+            $sender->refresh();
+            $paths[$format] = $this->workspace->path($sender, $sender->result['member']);
+        }
+
+        $file = $this->directory.'/receiver.sqlite';
+        touch($file);
+        config(['database.connections.transfer_receiver' => array_replace(config('database.connections.sqlite'), ['database' => $file])]);
+        Artisan::call('migrate', ['--database' => 'transfer_receiver', '--force' => true]);
+        DB::setDefaultConnection('transfer_receiver');
+        $this->setKey('base64:'.base64_encode(random_bytes(32)));
+        $active = Project::create($this->projectAttributes('Local only'));
+        Setting::create(['key' => 'active_project', 'value' => $active->id]);
+        $importer = app(TransferImporter::class);
+        $preview = function (string $format) use ($paths, $importer, $password): array {
+            $op = $this->operation();
+            $importer->prepare($op, $paths[$format], $password);
+            return [$op, $importer->preview($op)];
+        };
+
+        [, $missing] = $preview('json');
+        $this->assertFalse($missing['can_apply']);
+        $this->assertFalse($missing['projects_match']);
+        $this->assertNotEmpty($missing['requirements']);
+        $this->assertDatabaseCount('images', 0);
+
+        [$op, $initial] = $preview('archive');
+        $this->assertTrue($initial['can_apply']);
+        $importer->apply($op, $initial['fingerprint']);
+        $local = Project::whereName('Portable project')->sole();
+        $this->assertSame($image->sha256, hash_file('sha256', $local->image->imagepath()));
+        $this->assertSame(1, $local->scripts()->count());
+        $this->assertSame($active->id, Project::getActiveId());
+
+        [, $same] = $preview('json');
+        $this->assertTrue($same['projects_match']);
+        $this->assertFalse($same['can_apply']);
+        $this->assertSame([], $same['requirements']);
+        $this->assertSame(['reuse'], array_values(array_unique(array_column($same['objects'], 'action'))));
+
+        $local->update(['verify' => false]);
+        [$op, $changed] = $preview('json');
+        $this->assertFalse($changed['projects_match']);
+        $actions = array_column($changed['objects'], 'action', 'type');
+        $this->assertSame('copy', $actions['project']);
+        $this->assertSame('reuse', $actions['image']);
+        $this->assertFalse($local->fresh()->verify);
+        $ref = collect($changed['objects'])->firstWhere('type', 'project')['ref'];
+        $manual = $importer->preview($op, ['objects' => [$ref => ['action' => 'reuse', 'target' => $local->id]]]);
+        $this->assertFalse($manual['projects_match'], 'Choosing the existing definition does not make it identical.');
+        $replace = $importer->preview($op, ['objects' => [$ref => ['action' => 'replace', 'target' => $local->id]]]);
+        $this->assertTrue($replace['can_apply']);
+        $result = $importer->apply($op, $replace['fingerprint']);
+        $this->assertSame(1, $result['counts']['replaced']);
+        $this->assertTrue($local->fresh()->verify);
+        $this->assertSame($local->image_id, $local->fresh()->image_id);
+        [, $after] = $preview('json');
+        $this->assertTrue($after['projects_match']);
+        $this->assertSame($active->id, Project::getActiveId());
+        $this->assertDatabaseCount('images', 1);
+        $this->assertDatabaseCount('projects', 2);
+    }
+
     public function test_station_secrets_round_trip_between_independent_databases_and_application_keys(): void
     {
         $this->setKey('base64:'.base64_encode(str_repeat('a', 32)));

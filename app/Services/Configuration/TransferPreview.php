@@ -29,6 +29,25 @@ class TransferPreview
     {
     }
 
+    /** Before fetching network parts, hash local candidates without creating or authorizing a preview. */
+    public function availableFiles(array $manifest): array
+    {
+        $this->fileCache = [];
+        $this->known = array_column($manifest['objects'], null, 'ref');
+        $available = [];
+        foreach ($this->known as $ref => $object) {
+            if (!isset($object['file'])) continue;
+            foreach ($this->candidates($object) as $candidate) {
+                if (empty($candidate['invalid']) && $candidate['file']['size'] === $object['file']['size']
+                    && hash_equals($object['file']['sha256'], $candidate['file']['sha256'])) {
+                    $available[$ref] = true;
+                    break;
+                }
+            }
+        }
+        return $available;
+    }
+
     public function resolve(ConfigurationTransferOperation $operation, array $manifest, #[\SensitiveParameter] array $choices): array
     {
         Validator::make($choices, ['objects' => 'sometimes|array', 'objects.*' => 'array:action,target,selected,name',
@@ -69,6 +88,9 @@ class TransferPreview
         foreach ($manifest['roots'] as $ref) $visit($ref);
         foreach ($choices['objects'] ?? [] as $ref => $choice) if (($choice['selected'] ?? null) === true) $visit($ref);
         $public = $plans = $snapshot = $requirements = [];
+        $sync = $manifest['sync'] ?? null;
+        $receiver = $sync ? ProjectAuthority::receiver($sync) : null;
+        $aliases = ProjectAuthority::aliases($receiver);
         $changes = 0;
         $usedScripts = [];
         foreach ($this->ordered($known) as $object) {
@@ -76,6 +98,10 @@ class TransferPreview
             $type = $object['type'];
             $data = $object['data'];
             $choice = $choices['objects'][$ref] ?? [];
+            if (isset($data['name']) && is_string($data['name']) && isset($aliases[$type][$data['name']])) {
+                $data['name'] = $object['data']['name'] = $aliases[$type][$data['name']];
+            }
+            if ($type === 'project' && $receiver) $choice['target'] ??= (int) $receiver->project_id;
             if (!empty($choice['name']) && in_array($type, ['project', 'script', 'label'], true)) $data['name'] = $choice['name'];
             $isSelected = isset($selected[$ref]);
             $missing = [];
@@ -107,6 +133,10 @@ class TransferPreview
             // Distinct source records represent distinct executions, even if their contents match.
             if ($type === 'script') $matches = array_values(array_filter($matches, fn ($match) => !isset($usedScripts[$match['id']])));
             $action = $choice['action'] ?? ($matches ? 'reuse' : ($conflicts ? 'copy' : 'create'));
+            if ($type === 'project' && $receiver) {
+                $linked = (int) $receiver->project_id;
+                if (!isset($choice['action'])) $action = in_array($linked, array_column($matches, 'id'), true) ? 'reuse' : 'replace';
+            }
             if (!isset($choice['action']) && $conflicts && in_array($type, ['settings', 'switch', 'host'], true)) $action = 'skip';
             if (in_array($type, ['settings', 'switch', 'host'], true) && $action === 'copy') {
                 $errors['action'] = ['This configuration has a fixed identity. Choose reuse, replacement or skip.'];
@@ -121,6 +151,35 @@ class TransferPreview
             $targetRow = null;
             foreach ($candidates as $candidate) if ((string) $candidate['id'] === (string) $target) $targetRow = $candidate;
             if ($targetRow !== null) $target = $targetRow['id'];
+            if ($sync && $type === 'project') {
+                if (!$isSelected || $action === 'skip' || ($receiver && (!in_array($action, ['reuse', 'replace'], true)
+                    || (int) $target !== (int) $receiver->project_id))) {
+                    $requirements[] = $this->requirement($ref, 'target', 'Sync must include the project and keep its existing link.');
+                }
+                if (!$receiver && in_array($action, ['reuse', 'replace'], true) && $target
+                    && \Illuminate\Support\Facades\DB::table('project_sync_links')->where('project_id', $target)->exists()) {
+                    $requirements[] = $this->requirement($ref, 'target', 'This project has a different sync ID. Choose a copy to keep both.');
+                }
+                if ($action === 'reuse' && !in_array($target, array_column($matches, 'id'), true)) {
+                    $requirements[] = $this->requirement($ref, 'target', 'Reuse requires a matching project. Review the differences first.');
+                }
+                if ($action === 'replace' && Project::where('name', $data['name'])->where('id', '!=', $target)->exists()) {
+                    $requirements[] = $this->requirement($ref, 'name', 'Another project has this name. Choose a unique local name.');
+                }
+            }
+            if ($isSelected && $action === 'replace' && ProjectAuthority::protects($type, $target, $sync)) {
+                $errors['action'] = ['This item belongs to a master-controlled project. Use a copy or sync from its master.'];
+            }
+            $diff = [];
+            $compare = $targetRow ?? ($conflicts[0] ?? null);
+            if ($sync && $compare && $normalized && !isset($object['file'])) {
+                foreach ($this->comparison($type, $normalized, $plans) as $field => $value) {
+                    $local = $compare['data'][$field] ?? null;
+                    if (self::canonical($value) !== self::canonical($local)) {
+                        $diff[$field] = [self::displayValue($field, $local), self::displayValue($field, $value)];
+                    }
+                }
+            }
             if ($isSelected && $type === 'script' && in_array($action, ['reuse', 'replace'], true) && $target !== null) {
                 if (isset($usedScripts[$target])) $errors['target'] = ['Distinct source scripts need distinct receiving scripts.'];
                 $usedScripts[$target] = true;
@@ -175,7 +234,8 @@ class TransferPreview
                 'target' => $target, 'data' => $normalized ?? $data, 'file' => $file,
                 'file_source' => $matches[0]['id'] ?? null, 'file_facts' => $matches[0]['file'] ?? null, 'interface' => $interface];
             $public[] = ['ref' => $ref, 'type' => $type, 'name' => (string) ($data['name'] ?? $this->name($object)), 'selected' => $isSelected,
-                'action' => $action, 'target' => $target, 'file_status' => $fileStatus,
+                'action' => $action, 'target' => $target, 'file_status' => $fileStatus, 'differences' => array_keys($diff),
+                'changes' => $diff, 'digest' => $sync ? ($object['file']['sha256'] ?? null) : null,
                 'matches' => array_map(fn ($candidate) => Arr::only($candidate, ['id', 'name']), $matches),
                 'conflicts' => array_map(fn ($candidate) => Arr::only($candidate, ['id', 'name']), $conflicts),
                 'targets' => array_map(fn ($candidate) => Arr::only($candidate, ['id', 'name']), $candidates),
@@ -183,8 +243,41 @@ class TransferPreview
         }
         $revision = TransferState::revision();
         $fingerprint = hash_hmac('sha256', self::canonical([$operation->id, $operation->options['manifest_sha256'], $choices, $plans, $snapshot, $revision]), (string) config('app.key'));
-        return ['public' => ['objects' => $public, 'requirements' => $requirements, 'can_apply' => !$requirements && $changes > 0, 'fingerprint' => $fingerprint],
+        $projectsMatch = !$requirements && $this->projectsMatch($manifest['roots'], $public);
+        $linkOnly = $sync && $projectsMatch && (!$receiver || ($sync['master'] && !$receiver->master));
+        return ['public' => ['objects' => $public, 'requirements' => $requirements, 'projects_match' => $projectsMatch,
+            'sync' => $sync ? Arr::only($sync, ['sender', 'master', 'id']) + ['link_only' => $linkOnly,
+                'linked' => (bool) $receiver, 'published' => $manifest['created_at']] : null,
+            'can_apply' => !$requirements && $changes > 0 && (!$projectsMatch || $linkOnly), 'fingerprint' => $fingerprint],
             'private' => ['choices' => $choices, 'objects' => $plans, 'receiver' => $snapshot, 'revision' => $revision, 'fingerprint' => $fingerprint]];
+    }
+
+    /** The preview is sent to Livewire. Never expose scripts, setup credentials or arbitrary nested settings. */
+    private static function displayValue(string $field, mixed $value): string
+    {
+        if ($value === null || $value === '') return '—';
+        if (is_bool($value)) return $value ? 'On' : 'Off';
+        if (in_array($field, ['station_setup', 'ftp_password', 'ftp_username', 'ftp_hostname'], true)) return 'Configured';
+        if (in_array($field, ['scripts', 'packages'], true) && is_array($value)) {
+            return $value ? implode(', ', $value) : '—';
+        }
+        if (is_scalar($value) && in_array($field, ['name', 'device', 'storage', 'label_moment', 'mark_boots',
+            'image', 'label', 'firmware', 'script_type', 'priority', 'printer_type', 'file_extension'], true)) {
+            return (string) $value;
+        }
+        return 'SHA-256 '.substr(hash('sha256', is_string($value) ? $value : self::canonical($value)), 0, 12);
+    }
+
+    /** A manual reuse decision can point at a different definition. Only exact, complete project graphs qualify. */
+    private function projectsMatch(array $roots, array $objects): bool
+    {
+        if (!$roots || !$objects) return false;
+        foreach ($objects as $item) {
+            if (in_array($item['ref'], $roots, true) && $item['type'] !== 'project') return false;
+            if (!$item['selected'] || $item['action'] !== 'reuse'
+                || !in_array($item['target'], array_column($item['matches'], 'id'), true)) return false;
+        }
+        return true;
     }
 
     private function normalize(string $type, array $data, array $plans): array

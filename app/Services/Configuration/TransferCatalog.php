@@ -60,6 +60,7 @@ class TransferCatalog
     private array $objects = [];
     private array $references = [];
     private array $sources = [];
+    private ?array $partHashes = null;
 
     public function choices(): array
     {
@@ -76,7 +77,7 @@ class TransferCatalog
         return $data;
     }
 
-    public function export(array $selection, bool $includeSecrets): array
+    public function export(array $selection, bool $includeSecrets, bool $indexParts = false): array
     {
         Validator::make($selection, [
             'projects' => 'sometimes|array|max:1000', 'projects.*' => 'integer|distinct|exists:projects,id',
@@ -86,6 +87,7 @@ class TransferCatalog
             'binaries' => 'sometimes|array', 'binaries.*' => [Rule::in(['images', 'packages', 'firmware']), 'distinct'],
         ])->validate();
         $this->objects = $this->references = $this->sources = [];
+        $this->partHashes = $indexParts ? [] : null;
         $roots = [];
         foreach ($selection['projects'] ?? [] as $id) $roots[] = $this->project(Project::findOrFail($id), $includeSecrets);
         foreach ($selection['scripts'] ?? [] as $id) $roots[] = $this->script(Script::findOrFail($id));
@@ -105,6 +107,11 @@ class TransferCatalog
         return $this->sources;
     }
 
+    public function partHashes(string $ref): ?array
+    {
+        return $this->partHashes[$ref] ?? null;
+    }
+
     public function validate(array $manifest): array
     {
         Validator::make($manifest, [
@@ -114,7 +121,7 @@ class TransferCatalog
             'objects' => 'required|array|min:1|max:'.self::MAX_OBJECTS,
         ])->validate();
         if (($manifest['schema'] ?? null) !== self::SCHEMA || !array_is_list($manifest['roots']) || !array_is_list($manifest['objects'])) $this->invalid();
-        $this->onlyKeys($manifest, ['format', 'schema', 'source', 'created_at', 'roots', 'objects']);
+        $this->onlyKeys($manifest, ['format', 'schema', 'source', 'created_at', 'roots', 'objects', 'sync']);
         $objects = [];
         foreach ($manifest['objects'] as $object) {
             if (!is_array($object)) $this->invalid();
@@ -149,6 +156,7 @@ class TransferCatalog
                 if (!isset($objects[$ref]) || $objects[$ref]['type'] !== $type) $this->invalid();
             }
         }
+        if (array_key_exists('sync', $manifest)) ProjectAuthority::verify($manifest);
         if (strlen(json_encode($manifest, JSON_THROW_ON_ERROR)) > self::MAX_JSON_BYTES) {
             throw new RuntimeException('The configuration exceeds the 16 MiB manifest limit. Select fewer objects.');
         }
@@ -259,7 +267,25 @@ class TransferCatalog
         if ($size === false || $size < 1 || $size > self::MAX_ARCHIVE_BYTES) {
             throw new RuntimeException('A required file is empty, unreadable or exceeds the 64 GiB transfer limit.');
         }
-        $sha = hash_file('sha256', $path);
+        if ($this->partHashes === null) {
+            $sha = hash_file('sha256', $path);
+        } else {
+            // Bind each subsequent upload to the same snapshot, including repairs of a shared part.
+            $stream = fopen($path, 'rb');
+            if (!$stream) throw new RuntimeException('Cannot read the project dependency.');
+            $hash = hash_init('sha256');
+            try {
+                for ($offset = 0; $offset < $size; $offset += ProjectBlobs::PART) {
+                    $length = min(ProjectBlobs::PART, $size - $offset);
+                    $part = stream_get_contents($stream, $length);
+                    if (strlen($part) !== $length) throw new RuntimeException('A dependency changed during publication.');
+                    hash_update($hash, $part);
+                    $this->partHashes[$ref][] = hash('sha256', $part, true);
+                }
+                if (fread($stream, 1) !== '') throw new RuntimeException('A dependency changed during publication.');
+                $sha = hash_final($hash);
+            } finally { fclose($stream); }
+        }
         if ($sha === false
             || ($expected !== null && !hash_equals(strtolower($expected), $sha))) {
             throw new RuntimeException('A required file is too large, unreadable or differs from its recorded checksum.');

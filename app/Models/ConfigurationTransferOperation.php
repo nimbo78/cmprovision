@@ -11,7 +11,7 @@ class ConfigurationTransferOperation extends Model
 
     protected $fillable = [
         'id', 'user_id', 'session_hash', 'direction', 'status', 'format', 'options', 'secrets',
-        'result', 'error', 'progress_bytes', 'total_bytes', 'expires_at',
+        'result', 'error', 'progress_bytes', 'total_bytes', 'expires_at', 'project_channel',
     ];
 
     protected $hidden = ['session_hash', 'options', 'secrets'];
