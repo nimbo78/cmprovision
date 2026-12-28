@@ -209,6 +209,135 @@ class UsbPrepPagesTest extends TestCase
         $this->assertNull($prep->batch());
     }
 
+    private function usbPort(string $port, bool $rom = false, int $age = 0): string
+    {
+        config(['cmprovision.usb_diag_sys' => $this->dir.'/sys', 'cmprovision.usb_status_run' => $this->dir.'/run']);
+        $path = $this->dir.'/sys/'.$port;
+        File::ensureDirectoryExists($path);
+        foreach (['idVendor' => $rom ? '0a5c' : '1d6b', 'idProduct' => $rom ? '2711' : '0104',
+            'product' => 'cmprovision diagnostics', 'manufacturer' => 'cmprovision', 'devnum' => '9',
+            'serial' => $rom ? '00000001' : '0000000000000001'] as $name => $value)
+            file_put_contents("$path/$name", $value."\n");
+        touch($path, now()->timestamp - $age);
+        return $path;
+    }
+
+    public function test_discovery_before_the_first_request_never_creates_a_run_or_reuses_an_old_done(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $batch = $this->currentBatch();
+        $old = $this->batchBoard(['id' => (string) \Illuminate\Support\Str::uuid()] + $batch, 1, 'done');
+        $path = $this->usbPort('1-2.3', true);
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('USB 1-2.3')->assertSee('Boot ROM')
+            ->assertDontSee('Waiting for the first USB board')->assertDontSee($old->mac);
+        File::deleteDirectory($path);
+        File::ensureDirectoryExists($this->dir.'/run/cmprovision-usb-boot-1-2.3');
+        $panel->call('$refresh')->assertSee('Waiting for Utility OS');
+        touch($this->dir.'/run/cmprovision-usb-boot-1-2.3', now()->timestamp - 75);
+        $port = $this->dir.'/sys/1-2:1.0/1-2-port3';
+        File::ensureDirectoryExists($port);
+        file_put_contents($port.'/state', 'default');
+        $panel->call('$refresh')->assertSee('Waiting for Utility OS');
+        file_put_contents($port.'/state', 'not attached');
+        $panel->call('$refresh')->assertSee('Waiting for the first USB board');
+        $path = $this->usbPort('1-2.3');
+        $panel->call('$refresh')->assertSee('Utility OS detected')->assertSee($old->mac)
+            ->assertDontSeeText($old->serial)->assertDontSee('Flash again')->assertDontSee('Waiting for Utility OS');
+        touch($path, now()->timestamp - 65);
+        $panel->call('$refresh')->assertSee('Waiting for USB fallback');
+        $dir = $this->dir.'/run/cmprovision-usb-link-7';
+        mkdir($dir);
+        file_put_contents($dir.'/status', '1-2.3 8 stalled');
+        $panel->call('$refresh')->assertDontSee('USB transmission stalled');
+        file_put_contents($dir.'/status', '1-2.3 9 stalled');
+        $panel->call('$refresh')->assertSee('USB transmission stalled')->assertDontSee('Waiting for the first USB board');
+        $snap = app(\App\Support\WallboardSnapshot::class)->current(cacheOnly: true);
+        $this->assertSame([['port' => '1-2.3', 'mac' => $old->mac, 'stage' => 'stalled']], $snap['usb_pending']);
+        $this->assertSame(0, $snap['counts']['running']);
+        $this->assertCount(0, $prep->boards($batch['id']));
+        $this->assertSame('done', $old->fresh()->state);
+        $old->update(['batch_id' => $batch['id'], 'state' => 'running']);
+        $panel->call('$refresh')->assertSee('Writing')->assertDontSee('USB transmission stalled');
+        $old->update(['state' => 'done']);
+        $panel->call('$refresh')->assertSee('Flash again')->assertDontSee('Waiting for USB fallback');
+        file_put_contents($path.'/devnum', '10');
+        touch($path, now()->timestamp + 1);
+        $this->travel(2)->seconds();
+        $panel->call('$refresh')->assertSee('Already done')->assertSee('Flash again');
+    }
+
+    public function test_one_waiting_usb_board_does_not_also_appear_as_an_observation_or_a_previous_done(): void
+    {
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $this->usbPort('1-2.3', age: 130);
+        $serial = '0000000000000001';
+        $mac = '02:00:00:00:00:01';
+        \App\Models\UsbDiagnosticReport::create(['serial' => $serial, 'boot_id' => 'test',
+            'event_id' => 'report', 'mac' => $mac, 'usb_path' => '1-2.3', 'received_at' => now(),
+            'report' => ['source' => 'usb'] + \App\Support\ModuleDiagnostics::parse(
+                "CMPROVISION_DIAGNOSTICS_V1\ncontext=discovery\nserial=$serial\ntarget=/dev/mmcblk0\n"
+                ."block=present\ncontroller=present\nthrottled=0x0\n")]);
+        $snapshot = app(\App\Support\WallboardSnapshot::class);
+        $data = $snapshot->current(cacheOnly: true);
+        $this->assertSame([['port' => '1-2.3', 'mac' => $mac, 'stage' => 'timeout']], $data['usb_pending']);
+        $this->assertSame([], $data['modules']);
+        $this->assertSame(0, $data['counts']['unknown']);
+
+        touch($this->dir.'/sys/1-2.3', now()->timestamp - 2);
+        $cm = Cm::create(['serial' => $serial, 'mac' => $mac, 'phase' => 'done']);
+        $cm->forceFill(['polled_at' => now()->subSeconds(5)])->save();
+        $data = $snapshot->current(cacheOnly: true);
+        $this->assertSame([], $data['modules']);
+        $this->assertSame(0, $data['counts']['done']);
+        $this->assertSame('utility', $data['usb_pending'][0]['stage']);
+        // A parked board may keep polling the LEDs after the new attachment.
+        foreach (['failed', 'done'] as $phase) {
+            $cm->forceFill(['phase' => $phase, 'polled_at' => now()])->save();
+            $data = $snapshot->current(cacheOnly: true);
+            $this->assertSame([], $data['modules']);
+            $this->assertCount(1, $data['usb_pending']);
+        }
+        $cm->forceFill(['phase' => 'write', 'provisioning_started_at' => now()])->save();
+        $this->assertSame(1, $snapshot->current(cacheOnly: true)['counts']['running']);
+    }
+
+    public function test_reattached_failed_board_waits_for_flash_again_unless_storage_was_missing(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $prep = app(UsbPrep::class);
+        $prep->start($prep->reviewProject($this->project()->id));
+        $board = $this->batchBoard($this->currentBatch(), 1, 'failed');
+        $this->travel(150)->seconds();
+        $this->usbPort('1-2.3', age: 130);
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('Awaiting retry')
+            ->assertSee('Flash again')->assertDontSee('No provisioning request');
+        $board->update(['state' => 'blocked']);
+        $this->travel(150)->seconds();
+        touch($this->dir.'/sys/1-2.3', now()->timestamp - 130);
+        $panel->call('$refresh')->assertSee('Awaiting retry')->assertDontSee('No provisioning request');
+        $board->update(['state' => 'failed', 'cid' => '']);
+        $this->travel(150)->seconds();
+        touch($this->dir.'/sys/1-2.3', now()->timestamp - 130);
+        $panel->call('$refresh')->assertDontSee('Awaiting retry')->assertSee('Power cycle to retry');
+    }
+
+    public function test_prep_discovery_ignores_other_usb_devices_and_releases_a_removed_board(): void
+    {
+        $this->actingAs(User::factory()->create());
+        app(UsbPrep::class)->start();
+        $path = $this->usbPort('1-2.4');
+        file_put_contents($path.'/manufacturer', 'unrelated');
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('Waiting for a board')->assertDontSee('USB 1-2.4');
+        $other = $this->usbPort('1-2.3', false, 130);
+        $panel->call('$refresh')->assertSee('USB 1-2.3')->assertSee('No provisioning request')
+            ->assertDontSee('Waiting for a board')->assertDontSee('USB 1-2.4');
+        File::deleteDirectory($other);
+        $panel->call('$refresh')->assertSee('Waiting for a board')->assertDontSee('USB 1-2.3');
+    }
+
     public function test_each_board_shows_its_reported_identity_status_and_own_retry_action(): void
     {
         $this->actingAs(User::factory()->create());

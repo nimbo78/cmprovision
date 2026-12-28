@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""One runtime-resume probe after a CM4 boot ROM disappears on a Terminus hub.
+"""One runtime-resume probe after a CM4 boot ROM disappears on a known hub.
 
 Linux can exhaust enumeration before dwc2 starts. On resume the hub driver
 looks again at connected ports with no child. Never reset a hub, unbind a
@@ -7,6 +7,7 @@ driver, toggle port power or send a command to a board.
 """
 from contextlib import ExitStack
 import fcntl
+import os
 from pathlib import Path
 import re
 import signal
@@ -14,6 +15,9 @@ import sys
 import time
 
 DIAG_IMAGE = Path('/run/cmprovision-usb-diag/boot/boot.img')
+DETECT_LOCKS = Path('/run/cmprovision-console')
+TERMINUS = ('1a40', '0801')
+GENESYS = ('05e3', '0610')
 
 
 def read(path):
@@ -24,10 +28,10 @@ def identity(path):
     return read(path / 'idVendor'), read(path / 'idProduct')
 
 
-def idle_companions(root, hub, port):
-    # One idle btusb adapter. Only the diagnostic boot may additionally
-    # borrow one single-port FTDI under the console server's operator lock.
-    if identity(root / hub) != ('1a40', '0801') or read(root / hub / 'maxchild') != '4':
+def idle_companions(root, hub, port, model):
+    # Terminus has the radio and, in diagnostics only, an optional FTDI.
+    # On a downstream Genesys only the single idle FTDI may be present.
+    if identity(root / hub) != model or read(root / hub / 'maxchild') != '4':
         return None
     if read(root / hub / 'power/control') != 'auto':
         return None
@@ -44,14 +48,14 @@ def idle_companions(root, hub, port):
                 return None
             interface = root / f'{child.name}:1.0'
             kind = identity(child)
-            if kind == ('0489', 'e0e2') and not radio:
+            if model == TERMINUS and kind == ('0489', 'e0e2') and not radio:
                 if (interface / 'driver').resolve(strict=True).name != 'btusb':
                     return None
                 radios = list((interface / 'bluetooth').glob('hci[0-9]*'))
                 if len(radios) != 1 or any(radios[0].glob('hci*:*')):
                     return None
                 radio = radios[0]
-            elif kind == ('0403', '6001') and not guard and DIAG_IMAGE.is_file():
+            elif kind == ('0403', '6001') and not guard and (model == GENESYS or DIAG_IMAGE.is_file()):
                 if (read(child / 'bNumInterfaces') != '1' or read(interface / 'supports_autosuspend') != '1'
                         or (interface / 'driver').resolve(strict=True).name != 'ftdi_sio'):
                     return None
@@ -59,17 +63,37 @@ def idle_companions(root, hub, port):
                 if len(lines) != 1 or not re.fullmatch(r'ttyUSB[0-9]+', lines[0].name):
                     return None
                 guard = lines[0] / 'tty' / lines[0].name / 'dev'
-                if not guard.is_file() or (Path('/run/lock') / ('LCK..' + lines[0].name)).exists():
+                if not guard.is_file() or os.path.lexists(Path('/run/lock') / ('LCK..' + lines[0].name)):
                     return None
             else:
                 return None
             devices.append((child, read(child / 'devnum')))
-    return (devices, guard) if radio else None
+    if (model == TERMINUS and not radio) or (model == GENESYS and not guard):
+        return None
+    return devices, guard
 
 
 def restore(control):
     control.seek(0)
     control.write(b'on\n')
+
+
+def lock_console(stack, guard):
+    """Share the two exclusion points used by serial-console.operator_lock and reserve."""
+    lock = stack.enter_context(guard.open('r'))
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    number = lock.read().strip()
+    if not re.fullmatch(r'[0-9]+:[0-9]+', number):
+        return False
+    # A standalone detector can hold just the reservation. Never create its files.
+    path = DETECT_LOCKS / number.replace(':', '-')
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return True
+    stack.callback(os.close, fd)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return True
 
 
 def recover(name, root=Path('/sys/bus/usb/devices'), sleep=time.sleep):
@@ -78,19 +102,20 @@ def recover(name, root=Path('/sys/bus/usb/devices'), sleep=time.sleep):
         return
     hub, port = match.groups()
     parent = root / hub
-    if identity(parent) != ('1a40', '0801'):
+    model = identity(parent)
+    if model not in (TERMINUS, GENESYS):
         return
     device = read(parent / 'devnum')
     # Both ROM stages reuse the port. Stop early on a normal enumeration.
     sleep(25)
-    companions = idle_companions(root, hub, port)
+    companions = idle_companions(root, hub, port, model)
     if not companions or read(parent / 'devnum') != device:
         return
     # Let the CM finish its 60 s Ethernet wait and restart its unconfigured
     # dwc2 first. An early resume can enumerate ACM/ECM with stalled OUT
     # endpoints. Recheck the entire topology before changing any policy.
     sleep(65)
-    if idle_companions(root, hub, port) != companions or read(parent / 'devnum') != device:
+    if idle_companions(root, hub, port, model) != companions or read(parent / 'devnum') != device:
         return
 
     # Retain descriptors so unplugging cannot redirect a restore to a new device.
@@ -98,14 +123,14 @@ def recover(name, root=Path('/sys/bus/usb/devices'), sleep=time.sleep):
     devices, guard = companions
     with ExitStack() as stack:
         if guard:
-            lock = stack.enter_context(guard.open('r'))
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                if not lock_console(stack, guard):
+                    return
+            except OSError:
                 return
         controls = [stack.enter_context((child / 'power/control').open('r+b', buffering=0))
                     for child, _ in devices]
-        if idle_companions(root, hub, port) != companions or read(parent / 'devnum') != device:
+        if idle_companions(root, hub, port, model) != companions or read(parent / 'devnum') != device:
             return
         print('USB boot port still at default address, requesting one idle resume', flush=True)
         for control in controls:

@@ -8,6 +8,7 @@ use App\Support\ModuleDiagnostics;
 use App\Models\Project;
 use App\Services\UsbPrep;
 use App\Support\ShortCause;
+use App\Support\UsbBoardDiscovery;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
@@ -163,7 +164,8 @@ class UsbPrepPanel extends Component
         $report = $diag ? UsbDiagnosticReport::where('id', '>', $diag['after'])->where('report->context', 'sensor')
             ->where('report->source', 'usb')->latest('id')->first() : null;
         $batch = $prep->batch();
-        $minutes = $batch ? 0 : max(0, (int) ceil((($prep->until() ?? 0) - now()->timestamp) / 60));
+        $until = $prep->until();
+        $minutes = $batch ? 0 : max(0, (int) ceil((($until ?? 0) - now()->timestamp) / 60));
         $active = $batch !== null || $minutes > 0;
         $writes = $prep->runningWrites();
         $batchBoards = $batch ? $prep->boards($batch['id']) : [];
@@ -176,6 +178,7 @@ class UsbPrepPanel extends Component
         }
 
         return view('livewire.usb-prep-panel', [
+            'pending' => app(UsbBoardDiscovery::class)->pending($batch, $until, $diag),
             'diag' => $diag,
             'diagStatus' => $diag ? $boot->diagnosticStatus() : null,
             'diagReport' => $report,

@@ -27,7 +27,7 @@ import textwrap
 import time
 
 from hdmi_output import connected_outputs, hdmi_resolution
-from display_details import failure_summary, transfer_rate
+from display_details import failure_summary, transfer_rate, usb_waiting
 from display_management import setup_url
 from hdmi_rotation import device_cards, unrecognized
 
@@ -308,6 +308,7 @@ def snapshot_stale(data, now):
 
 class Canvas:
     def __init__(self, cols, rows, step=0):
+        self.usb_waiting = []
         self.cols, self.rows = cols, rows
         self.step = step      # which step of the scrolling texts this frame is
         self.scrolls = False  # something did not fit: the screen is redrawn every step
@@ -507,6 +508,7 @@ def network_strip(c, data, y, limit=2):
 def header(c, data, now):
     from display_details import usb_prep_label
 
+    c.usb_waiting = usb_waiting(data, now)
     counts = data.get('counts', {})
     rescue = rescue_banner(data)
     label = usb_prep_label(data, now, compact=True)
@@ -777,7 +779,11 @@ def hardware_lines(module):
 
 def detail(c, x, y, width, module, now, height=15):
     if module is None:
-        c.wrap(x, y, 'Waiting for a connected module. Plug Ethernet into the provisioning switch.', width, 4, 'dim')
+        if c.usb_waiting:
+            usb = c.usb_waiting[0]
+            c.wrap(x, y, usb['identity'] + ' / ' + usb['detail'], width, 4, 'warn')
+        else:
+            c.wrap(x, y, 'Waiting for a connected module. Plug Ethernet into the provisioning switch.', width, 4, 'dim')
         return
     ink = 'warn' if module.get('slow_write') else module_ink(module)
     if module.get('state') in ('recognized', 'unrecognized'):
@@ -864,6 +870,7 @@ def table(c, y, modules, tick, unknown=()):
     (at most about half the screen), the result takes the rest; what still does not fit runs through its column."""
     phase_width = 12
     rows = table_rows(modules, unknown)
+    rows.extend((usb['identity'], 'USB', usb['detail'], 'warn') for usb in c.usb_waiting)
     first = max(33, min(max((len(r[0]) for r in rows), default=0), max(33, min(c.cols - phase_width - 4 - 30, int(c.cols * .45)))))
     x_phase, x_result = first + 2, first + 2 + phase_width + 2
     c.text(0, y, 'PORT / DEVICE', 'dim')
@@ -906,7 +913,11 @@ def flow(c, data, module, now, tick):
             c.text(x + 12, cy + 4, 'CYCLE ' + duration(m.get('cycle')), 'dim', width - 14)
         c.text(x + 2, cy + 6, identity(m), 'dim', width - 4)
     if not modules:
-        c.text(0, y + 3, 'Waiting for connected modules.', 'dim')
+        if c.usb_waiting:
+            usb = c.usb_waiting[0]
+            c.marquee(0, y + 3, usb['identity'] + ' / ' + usb['detail'], c.cols, 'warn')
+        else:
+            c.text(0, y + 3, 'Waiting for connected modules.', 'dim')
 
 
 def diagnostic_result(module):

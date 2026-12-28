@@ -44,7 +44,7 @@ class UsbBootRescanTest(unittest.TestCase):
         self.requests = 0
 
     def state(self, port):
-        return self.root / '2-7:1.0' / ('2-7-port' + port) / 'state'
+        return self.root / f'{self.hub.name}:1.0' / f'{self.hub.name}-port{port}' / 'state'
 
     def tick(self, secs):
         if secs == 25:
@@ -80,14 +80,14 @@ class UsbBootRescanTest(unittest.TestCase):
     def add_console(self):
         self.diag = self.root / 'boot.img'
         self.enterContext(patch.object(rescan, 'DIAG_IMAGE', self.diag))
-        self.uart = self.root / '2-7.2'
+        self.uart = self.root / f'{self.hub.name}.2'
         self.uart_power = self.uart / 'power/control'
         self.uart_power.parent.mkdir(parents=True)
         self.uart_power.write_text('on\n')
         self.state('2').write_text('configured')
         for attr, value in [('idVendor', '0403'), ('idProduct', '6001'), ('devnum', '6'), ('bNumInterfaces', '1')]:
             (self.uart / attr).write_text(value)
-        interface = self.root / '2-7.2:1.0'
+        interface = self.root / f'{self.uart.name}:1.0'
         self.guard = interface / 'ttyUSB7/tty/ttyUSB7/dev'
         self.guard.parent.mkdir(parents=True)
         self.guard.write_text('188:7\n')
@@ -95,7 +95,87 @@ class UsbBootRescanTest(unittest.TestCase):
         (interface / 'driver').symlink_to(self.root / 'ftdi_sio')
         (interface / 'supports_autosuspend').write_text('1')
 
-    def test_only_diagnostics_may_resume_with_idle_single_port_ftdi(self):
+    def genesys(self):
+        # The radio is on the upstream Terminus, not the external hub.
+        self.hub = self.root / '2-7.3'
+        (self.hub / 'power').mkdir(parents=True)
+        for attr, value in [('idVendor', '05e3'), ('idProduct', '0610'), ('devnum', '5'),
+                            ('maxchild', '4'), ('power/control', 'auto'), ('power/runtime_status', 'active')]:
+            (self.hub / attr).write_text(value)
+        self.cm = self.cm.rename(self.root / f'{self.hub.name}.4')
+        for n in '1234':
+            self.state(n).parent.mkdir(parents=True)
+            self.state(n).write_text('default' if n == '4' else 'not attached')
+        self.add_console()
+
+    def test_genesys_retries_once_after_fallback_and_locks_only_its_ftdi(self):
+        self.genesys()
+        waits = []
+
+        def watch(seconds):
+            waits.append(seconds)
+            self.assertEqual('on\n', self.control.read_text())
+            if seconds == 25:
+                self.cm.rename(self.root / 'gone')
+            elif seconds == 0.25:
+                self.assertEqual('auto', self.uart_power.read_text().strip())
+                with self.guard.open() as tty, self.assertRaises(BlockingIOError):
+                    fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                (self.hub / 'power/runtime_status').write_text('suspended')
+            elif seconds == 3:
+                self.assertEqual('on', self.uart_power.read_text().splitlines()[0])
+                self.cm.mkdir()
+                self.state('4').write_text('configured')
+
+        rescan.recover(self.cm.name, self.root, watch)
+        self.assertEqual([25, 65, 0.25, 3], waits)
+        self.assertEqual('auto', (self.hub / 'power/control').read_text())
+
+    def test_genesys_leaves_a_standalone_line_detector_alone(self):
+        self.genesys()
+        locks = self.root / 'detector'
+        locks.mkdir()
+        with patch.object(rescan, 'DETECT_LOCKS', locks), (locks / '188-7').open('w') as active:
+            fcntl.flock(active, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def wait(seconds):
+                if seconds == 25:
+                    self.cm.rename(self.root / 'gone')
+                self.assertIn(seconds, (25, 65))
+                self.assertEqual('on', self.uart_power.read_text().strip())
+
+            rescan.recover(self.cm.name, self.root, wait)
+
+    def test_genesys_skips_busy_console_changed_hardware_and_extra_devices(self):
+        self.genesys()
+
+        def wait(seconds):
+            if seconds == 25:
+                self.cm.rename(self.root / 'gone')
+            self.assertIn(seconds, (25, 65))
+
+        with self.guard.open() as tty:
+            fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rescan.recover(self.cm.name, self.root, wait)
+        for path, value in [(self.state('1'), 'configured'), (self.hub / 'maxchild', '7'),
+                            (self.hub / 'idProduct', '0612'), (self.hub / 'devnum', '8'),
+                            (self.uart / 'devnum', '9'), (self.uart / 'idProduct', '6010'),
+                            (self.uart_power, 'auto'), (self.state('4'), 'not attached')]:
+            with self.subTest(path=path):
+                (self.root / 'gone').rename(self.cm)
+                original = path.read_text()
+
+                def change(seconds):
+                    wait(seconds)
+                    if seconds == 65:
+                        path.write_text(value)
+
+                rescan.recover(self.cm.name, self.root, change)
+                self.assertEqual(value, path.read_text())
+                path.write_text(original)
+        self.assertEqual('on\n', self.uart_power.read_text())
+
+    def test_only_diagnostics_on_terminus_may_resume_with_idle_single_port_ftdi(self):
         self.add_console()
         rescan.recover(self.cm.name, self.root, self.tick)
         self.assertEqual(0, self.requests)

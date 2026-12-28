@@ -74,6 +74,24 @@ class UsbDiagModeTest extends TestCase
         $this->assertSame([['stop', true], ['start', true], ['stop', true], ['start', false]], $this->actions);
     }
 
+    public function test_diag_discovery_waits_for_a_fresh_report_and_never_promises_a_flash(): void
+    {
+        app(UsbPrep::class)->startDiagnostics(true);
+        $path = $this->dir.'/1-1.2';
+        mkdir($path);
+        foreach (['idVendor' => '1d6b', 'idProduct' => '0104', 'devnum' => '3', 'manufacturer' => 'cmprovision',
+            'product' => 'cmprovision diagnostics', 'serial' => '0000000000000003'] as $name => $value)
+            file_put_contents("$path/$name", $value);
+        touch($path, now()->timestamp - 180);
+        $panel = Livewire::test(UsbPrepPanel::class)->assertSee('USB 1-1.2')->assertSee('Waiting for a read-only report')
+            ->assertDontSee('USB fallback')->assertDontSee('No provisioning request');
+        \App\Models\UsbDiagnosticReport::create(['serial' => '0000000000000003', 'boot_id' => 'test',
+            'event_id' => 'report', 'mac' => null, 'usb_path' => '1-1.2', 'received_at' => now(),
+            'report' => ['context' => 'sensor', 'source' => 'usb', 'facts' => []]]);
+        $panel->call('$refresh')->assertSee('Latest report')->assertDontSee('Waiting for a read-only report');
+        $this->assertSame(0, Cm::count());
+    }
+
     public function test_stopped_service_is_borrowed_and_attached_board_prevents_unsafe_stop(): void
     {
         $this->state = 'inactive';

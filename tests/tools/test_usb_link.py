@@ -16,6 +16,31 @@ AGENT = ROOT / 'utility-os/board/cmprovision/rootfs-overlay/usr/sbin/cmprovision
 
 
 class UsbLinkTest(unittest.TestCase):
+    def test_listener_reports_stalled_tx_only_for_this_cable_and_clears_on_progress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'status'
+            dev = Path(tmp) / 'dev'
+            with link.LinkStatus(path, '1-2.3', '9') as state:
+                def sample(tx, errors):
+                    dev.write_text('Inter-| Receive | Transmit\n'
+                                   'cmpusb70: 1 1 0 0 0 0 0 0 1 2 900 0 0 0 0 0\n'
+                                   f'cmpusb7: 512 6 0 0 0 0 0 0 180 {tx} {errors} 8 0 0 0 0\n')
+                    state.sample('cmpusb7', dev)
+                    return path.read_text().strip()
+
+                self.assertEqual('1-2.3 9 ok', sample(2, 0))
+                self.assertEqual('1-2.3 9 stalled', sample(2, 30))
+                self.assertEqual('1-2.3 9 stalled', sample(2, 30))
+                self.assertEqual('1-2.3 9 ok', sample(8, 30))
+                state.sample('cmpusb7', Path(tmp) / 'missing')
+                self.assertEqual('1-2.3 9 ok', sample(9, 31))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+    def test_missing_telemetry_never_stops_the_listener(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with link.LinkStatus(Path(tmp) / 'missing' / 'state', '1-2.3', '9') as state:
+                state.sample('cmpusb7')
+
     def test_never_moves_an_unrelated_network_device(self):
         for name in ['eth0', 'usb0', 'cmpusb42']:
             with mock.patch.object(link.socket, 'if_indextoname', return_value=name), \

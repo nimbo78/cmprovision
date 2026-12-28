@@ -36,10 +36,36 @@
             @if ($active)
                 <p id="usb-prep-stop-note" class="text-fg-muted">Stop ends this mode only. Active writes continue. Normal USB boot may erase new boards if it was already enabled.</p>
             @endif
+            @foreach ($pending as $device)
+                @php
+                    [$badge, $message] = match ($device['stage']) {
+                        'boot' => ['Boot ROM', 'USB boot detected. Preparing to start Utility OS.'],
+                        'starting' => ['USB boot', 'Waiting for Utility OS to reconnect.'],
+                        'utility' => ['Utility OS detected', 'Waiting for the first request. USB fallback starts after 60 s without Ethernet.'],
+                        'fallback' => ['Waiting for USB fallback', 'The station replies automatically. No operator confirmation required.'],
+                        'stalled' => ['USB transmission stalled', 'The station cannot send replies. Check the USB data cable and power supply.'],
+                        'repeat' => ['Already done', 'To write this board again, select Flash again in its row below.'],
+                        'retry' => ['Awaiting retry', 'Check the previous error and select Flash again in the row below.'],
+                        'timeout' => ['No provisioning request', 'Utility OS connected over USB more than 2 min ago. Check Ethernet, USB and power.'],
+                        'diagnosing' => ['USB Diag', 'Utility OS detected. Waiting for a read-only report.'],
+                    };
+                    $warning = in_array($device['stage'], ['stalled', 'timeout'], true);
+                @endphp
+                <div class="my-3 border-t border-line pt-2" wire:key="usb-discovery-{{ $device['port'] }}">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-mono text-fg-muted">USB {{ $device['port'] }}</span>
+                        @if ($device['mac'])<span class="font-mono">{{ $device['mac'] }}</span>@endif
+                        <span class="cmp-chip {{ $warning ? 'cmp-chip-stale' : 'cmp-chip-run' }}"><span class="dot"></span>{{ $badge }}</span>
+                    </div>
+                    <p class="mt-1 text-fg-muted">{{ $message }}</p>
+                </div>
+            @endforeach
             @if ($diag)
                 @if ($diagStatus === 'ready')
-                    <p class="font-bold">Ready for USB · Read-only</p>
-                    <p>Connect a CM4 with BOOT and OTG set for USB device mode. Leave Ethernet unplugged.</p>
+                    @if (!$pending)
+                        <p class="font-bold">Ready for USB · Read-only</p>
+                        <p>Connect a CM4 with BOOT and OTG set for USB device mode. Leave Ethernet unplugged.</p>
+                    @endif
                     @if ($diag['full'])
                         <p class="text-fg-muted">Full SHA-256 check · Two reads of eMMC and EEPROM. Keep USB connected until the report arrives.</p>
                     @endif
@@ -124,7 +150,7 @@
                 <p class="break-all">Image · {{ $batch['image'] }}</p>
                 <p class="text-fg-muted">Keep the cables connected until Done. USB fallback requires a compatible Utility OS.</p>
                 @if ($batchBoards->isEmpty())
-                    <p class="mt-2">Waiting for the first USB board</p>
+                    @if (!$pending)<p class="mt-2">Waiting for the first USB board</p>@endif
                 @else
                     <div class="mt-2">
                         <table class="cmp-table cmp-usb-boards" aria-label="USB batch boards">
@@ -178,10 +204,11 @@
                         </table>
                     </div>
                 @endif
-            @elseif (!$latest && $silentWrites->isEmpty())
+            @elseif (!$latest && !$pending && $silentWrites->isEmpty())
                 <p>Connect a board over USB</p>
                 <p class="text-fg-muted">Waiting for a board · <a href="{{ route('settings', ['tab' => 'usb-prep']) }}#usb-prep" class="text-link hover:underline">Settings</a></p>
             @elseif ($latest)
+                @if ($pending)<p class="mt-2 text-fg-muted">Last bootloader request</p>@endif
                 <p>
                     @if ($latest->phase === 'done')
                         <span class="cmp-chip cmp-chip-ok"><span class="dot"></span>ready</span>

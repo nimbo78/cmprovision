@@ -160,6 +160,7 @@ def icon(name, px):
 class Painter:
     """A 900-unit-high workspace; ultrawide displays gain columns at the same reading distance."""
     def __init__(self, size, palette, now, cache_text=True, *, motion=None, monotonic=None, scene=None, slide=0):
+        self.usb_waiting = []
         self.scale = min(size[0]/1536, size[1]/900)
         self.w, self.h = (value/self.scale for value in size)
         self.light = palette.endswith("-light")
@@ -521,6 +522,7 @@ def snapshot_note(board, m, now):
 
 
 def header(p, board, data, stale):
+    p.usb_waiting = details.usb_waiting(data, p.now)
     margin, right = 42, p.w-42
     p.rect(0, 0, p.w, 65)
     p.line(0, 65, p.w, 65)
@@ -549,9 +551,13 @@ def header(p, board, data, stale):
         counters += (("UNR", count, "warn"),)
     counter_start = right-len(counters)*84
     p.label(margin, 105, "Provisioning stand", 38, weight="bold")
-    if caption := details.usb_prep_label(data, p.now):
+    if caption := details.usb_prep_label(data, p.now, wide=True):
         x = margin + p.measure("Provisioning stand", 38, "bold") + 18
         # The bundled Nunito subset has no arrow glyph. Measure with the same face we draw.
+        if x + p.measure(caption, 17, "mono") + 36 > counter_start:
+            caption = details.usb_prep_label(data, p.now)
+        if x + p.measure(caption, 17, "mono") + 36 > counter_start:
+            caption = details.usb_prep_label(data, p.now, compact=True)
         w = p.measure(caption, 17, "mono") + 24
         p.rect(x, 91, w, 28, "amber", radius=7)
         p.label(x + 12, 105, caption, 17, "warn", "mono")
@@ -963,10 +969,11 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
     p.icon_box(device_icon(m),x+20,y+13)
     p.label(x+71,y+33,"Device card",24,weight="bold")
-    p.label(x+w-20,y+33,"%d / %d" % (index+1 if m else 0, total),15,"muted",align="right")
+    position = "USB" if not m and p.usb_waiting else "%d / %d" % (index+1 if m else 0, total)
+    p.label(x+w-20,y+33,position,15,"muted",align="right")
     p.line(x,y+65,x+w,y+65)
     if not m:
-        p.label(x+w/2,y+h/2+7,"Waiting for a connected module",20,"muted",align="center")
+        usb_or_empty(p, x+w/2, y+h/2+7, w, "Waiting for a connected module")
         return
     ix, inner = x+20, w-40
     card_title(p,board,m,ix,y+91,inner)
@@ -1014,10 +1021,19 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.label(ix,fy+40,note,14,"muted",width=inner,scroll=True)
 
 
+def usb_or_empty(p, x, y, width, empty):
+    if p.usb_waiting:
+        first = p.usb_waiting[0]
+        p.label(x, y-18, first["identity"], 18, "fg", "mono", width-28, align="center")
+        p.label(x, y+18, first["detail"], 20, "warn", width=width-28, align="center")
+    else:
+        p.label(x, y, empty, 20, "muted", align="center")
+
+
 def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
     p.rect(x,y,w,h,"surface","line",14)
     rows = cards + [row for row in details.entries(unknown) if row.get("state") == "quiet"]
-    total = len(rows)
+    total = len(rows) + len(p.usb_waiting)
     p.label(x+20,y+21,"Devices on the stand",21,weight="bold")
     p.rect(x+1,y+44,w-2,27,"raised")
     a,b,c = x+20,x+w*.385,x+w*.57
@@ -1028,9 +1044,12 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
     rotation = tick%(len(cards)+pages)
     page = selected//capacity if rotation<len(cards) else rotation-len(cards)
     page = page%pages
-    count = "%d %s" % (len(cards), "device" if len(cards)==1 else "devices")
-    if total > len(cards):
-        count += " · %d link only" % (total-len(cards))
+    devices = len(cards) + len(p.usb_waiting)
+    count = "%d %s" % (devices, "device" if devices==1 else "devices")
+    if len(rows) > len(cards):
+        count += " · %d link only" % (len(rows)-len(cards))
+    if p.usb_waiting:
+        count += " · %d USB" % len(p.usb_waiting)
     if pages>1:
         count += " · Page %d / %d" % (page+1,pages)
     p.label(x+w-20,y+21,count,16,"muted",align="right")
@@ -1041,6 +1060,12 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         ry = y+71+row*row_h
         cy = ry+row_h/2
         p.line(x+1,ry,x+w-1,ry)
+        if idx >= len(rows):
+            usb = p.usb_waiting[idx-len(rows)]
+            p.label(a,cy,usb["identity"],15,"fg","mono",width=b-a-12,scroll=True)
+            p.chip(b,cy,"USB","warn",14)
+            p.label(c,cy,usb["detail"],17,"warn",width=x+w-c-21,scroll=True)
+            continue
         m = rows[idx]
         location, name = stand.card_port(m), clean(m.get("name") or "Unknown device")
         status, result_text, color = phase(board,m), result(board,m), tone(m)
@@ -1235,7 +1260,7 @@ def flow(p, board, data, stand, cards, selected):
     cw = (w-(columns-1)*15)/columns
     if not cards:
         p.rect(x,gy,w,p.h-80-gy,"surface","line",14)
-        p.label(p.w/2,(gy+p.h-80)/2,"Waiting for connected modules",23,"muted",align="center")
+        usb_or_empty(p, p.w/2, (gy+p.h-80)/2, w, "Waiting for connected modules")
     for i, m in enumerate(cards[page*capacity:(page+1)*capacity]):
         cx,cy = x+(i%columns)*(cw+15), gy+(i//columns)*(ch+15)
         p.rect(cx,cy,cw,ch,"surface","accent" if i+page*capacity==selected else "line",14)
@@ -1266,7 +1291,7 @@ def engineer(p, board, stand, m):
     x,y,w,bottom = 42,237,p.w-84,p.h-80
     if not m:
         p.rect(x,y,w,bottom-y,"surface","line",14)
-        p.label(p.w/2,(y+bottom)/2,"Waiting for a connected module",23,"muted",align="center")
+        usb_or_empty(p, p.w/2, (y+bottom)/2, w, "Waiting for a connected module")
         return
     name = clean(m.get("name") or m.get("mac") or "Unknown device")
     observed = m.get("state") in ("recognized", "unrecognized", "quiet", "port")
@@ -1449,7 +1474,8 @@ def footer(p, board, data, stand, cards, selected, tick, actual, paused, stale, 
     elif actual in ("desk", "map") and not show_device_card:
         current, keys = state+"   ·   Switch map", []
     else:
-        current = "%s   ·   Card %d / %d   ·   %s" % (state, selected+1 if cards else 0, len(cards), VIEWS[actual])
+        position = "USB" if not cards and p.usb_waiting else "Card %d / %d" % (selected+1 if cards else 0, len(cards))
+        current = "%s   ·   %s   ·   %s" % (state, position, VIEWS[actual])
         keys = [("← →","Card")]
     if actual in ("desk", "map"):
         switch_pages = switch_only or actual == "map"

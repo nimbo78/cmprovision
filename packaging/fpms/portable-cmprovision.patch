@@ -10721,10 +10721,10 @@ index 0000000..d14647a
 +                COLORS.update(old)
 diff --git a/fpms/integrations/cmprovision_classic.py b/fpms/integrations/cmprovision_classic.py
 new file mode 100644
-index 0000000..a0b240c
+index 0000000..fd3fc88
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_classic.py
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,401 @@
 +"""The classic look of the cmprovision panel (Settings → Provisioning → FPMS display: Classic): the first look of
 +the panel, kept as it was with its defects fixed, for whom it suits and for a bigger screen later."""
 +
@@ -10926,7 +10926,7 @@ index 0000000..a0b240c
 +        draw.rounded_rectangle((3, 3, 21, 19), radius=3, fill=COLORS["accent"])
 +        # the tile is 3..21 by 3..19 and the lettering is 13 px wide (x 6..18) and 5 px high (y 9..13): the same margin on both sides
 +        draw.text((6, 5), "cm", font=panel.small, fill=contrast_ink(COLORS["accent"]))
-+        from .display_details import usb_prep_label
++        from .display_details import usb_prep_label, usb_waiting
 +
 +        prep = usb_prep_label(panel.data, compact=True)
 +        label(
@@ -11016,7 +11016,9 @@ index 0000000..a0b240c
 +                    )
 +        elif panel.page == 0:
 +            count = len(panel.unrecognized())
-+            label(4, 40, panel.data.get("project") or "No active project", "accent", panel.small, 72 if count else 120)
++            pending = usb_waiting(panel.data)
++            caption = pending[0]["title"] if pending else panel.data.get("project") or "No active project"
++            label(4, 40, caption, "accent", panel.small, 72 if count else 120)
 +            if count:
 +                label(80, 40, f"UNR {count}", "warn", panel.small, 46)
 +            counts = (
@@ -11041,10 +11043,11 @@ index 0000000..a0b240c
 +        elif panel.page in (2, 3):
 +            rows = panel.rows()
 +            panel.selected()
-+            if not rows:
-+                label(
-+                    5, 56, "No errors" if panel.page == 3 else "No devices", "muted"
-+                )
++            if not rows and panel.page == 2 and (pending := usb_waiting(panel.data)):
++                for i, caption in enumerate(("port", "mac", "title")):
++                    label(4, 43 + i * 18, pending[0][caption], "warn" if i == 2 else "text", panel.small, 120)
++            elif not rows:
++                label(5, 56, "No errors" if panel.page == 3 else "No devices", "muted")
 +            # A cause needs two lines below the name. Keep the four-row view for healthy lists.
 +            count, height = (3, 25) if any(failure_summary(row) for row in rows) else (4, 19)
 +            start = panel.index // count * count
@@ -11502,10 +11505,10 @@ index 0000000..ba50d9d
 +            return True
 diff --git a/fpms/integrations/cmprovision_new.py b/fpms/integrations/cmprovision_new.py
 new file mode 100644
-index 0000000..c165eb9
+index 0000000..f147cf1
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_new.py
-@@ -0,0 +1,1128 @@
+@@ -0,0 +1,1135 @@
 +"""The new look of the cmprovision panel (Settings → Provisioning → FPMS display: New).
 +
 +Drawn for a 1.44" 128x128 screen whose backlight washes out the dark: bitmap fonts one to one (cmprovision_fonts),
@@ -11693,7 +11696,7 @@ index 0000000..c165eb9
 +
 +
 +def overview(img, d, panel):
-+    from .display_details import usb_prep_label
++    from .display_details import usb_prep_label, usb_waiting
 +    body, big = header(img, d, panel, "Overview"), fonts.font("big")
 +    band = cap(body) + 5
 +    age = panel.age_label()
@@ -11703,6 +11706,8 @@ index 0000000..c165eb9
 +    else:
 +        # the project in orange, the batch in grey after it: the colour parts them, a dot would cost the ETA its room
 +        project, parts = batch_line(panel)
++        if pending := usb_waiting(panel.data):
++            project, parts = pending[0]["title"], []
 +        y = mid_y(body, 17, band)
 +        width = LINE_W
 +        if usb_prep_label(panel.data, compact=True) and (count := len(panel.unrecognized())):
@@ -12153,12 +12158,17 @@ index 0000000..c165eb9
 +
 +def devices(img, d, panel):
 +    from .cmprovision import remaining, slow, text
-+    from .display_details import emmc_badge
++    from .display_details import emmc_badge, usb_waiting
 +
 +    body, code = header(img, d, panel, "Devices"), fonts.font("code")
 +    rows = panel.rows()
 +    panel.selected()
 +    if not rows:
++        if pending := usb_waiting(panel.data):
++            for y, key in [(27, "port"), (48, "mac"), (73, "title")]:
++                value = fonts.fit(code, pending[0][key], 124)
++                code.draw(img, (128 - code.width(value)) // 2, y, value, P["warn" if key == "title" else "fg"])
++            return
 +        body.draw(img, (128 - body.width("No devices")) // 2, 56, "No devices", P["muted"])
 +        return
 +    row_h = body.h + max(body.h, code.h) + 6
@@ -18250,10 +18260,10 @@ index 0000000..922834a
 +    /bin/sh "$0" --inside "$mode" "$root" "$source"
 diff --git a/fpms/integrations/cmprovision_touch.py b/fpms/integrations/cmprovision_touch.py
 new file mode 100644
-index 0000000..abf0daa
+index 0000000..047801f
 --- /dev/null
 +++ b/fpms/integrations/cmprovision_touch.py
-@@ -0,0 +1,1101 @@
+@@ -0,0 +1,1121 @@
 +"""Native landscape station menu for the rectangular HyperPixel 4.0 Touch."""
 +
 +import ipaddress
@@ -18667,6 +18677,8 @@ index 0000000..abf0daa
 +        self.targets.append((box, action))
 +
 +    def overview(self):
++        from .display_details import usb_waiting
++
 +        p = self.panel
 +        self.label(19, 76, "Overview", 30, width=172, weight="bold")
 +        if count := len(p.unrecognized()):
@@ -18695,21 +18707,29 @@ index 0000000..abf0daa
 +            )
 +
 +        rows = sorted(p.devices(), key=port_order)
-+        self.card((363, 67, 781, 123 + 46 * max(1, min(6, len(rows)))))
++        waiting = usb_waiting(p.data)
++        total = len(rows) + len(waiting)
++        self.card((363, 67, 781, 123 + 46 * max(1, min(6, total))))
 +        self.draw.rounded_rectangle((364, 68, 780, 123), radius=10, fill=self.c["raised"])
 +        self.label(377, 78, "Devices on the stand", 19, width=285, weight="bold")
-+        self.header_pager(len(rows), 6, 774, 73)
++        self.header_pager(total, 6, 774, 73)
 +        description = (
-+            f"{self.offset+1}–{min(self.offset+6,len(rows))} of {len(rows)}"
-+            if len(rows) > 6
-+            else f"{len(rows)} device" + ("" if len(rows) == 1 else "s")
++            f"{self.offset+1}–{min(self.offset+6,total)} of {total}"
++            if total > 6
++            else f"{total} device" + ("" if total == 1 else "s")
 +        )
 +        self.label(377, 102, description, 14, "muted", 245)
-+        if not rows:
++        if not total:
 +            self.label(377, 141, "No devices on the stand", 17, "muted", 372)
-+        for i, row in enumerate(rows[self.offset : self.offset + 6]):
++        for i, index in enumerate(range(self.offset, min(self.offset + 6, total))):
 +            y = 124 + i * 46
 +            self.draw.line((364, y, 780, y), fill=self.c["line"])
++            if index >= len(rows):
++                usb = waiting[index - len(rows)]
++                self.label(377, y + 5, usb["identity"], 15, "fg", 382, "mono")
++                self.label(377, y + 25, usb["detail"], 14, "warn", 382)
++                continue
++            row = rows[index]
 +            eta = elapsed(row.get("eta")) if row.get("state") == "run" else None
 +            self.label(373, y + (6 if eta else 16), compact.short_port(row), 13, "muted", 67, "mono")
 +            if eta:
@@ -18751,6 +18771,8 @@ index 0000000..abf0daa
 +            self.targets.append(((364, y, 780, y + 45), ("device", identity(row))))
 +
 +    def rows(self):
++        from .display_details import usb_waiting
++
 +        p = self.panel
 +        rows = p.rows()
 +        title = PAGES[p.page]
@@ -18759,19 +18781,27 @@ index 0000000..abf0daa
 +                         "Unrecognized") + " devices"
 +            rows = [r for r in rows if r.get("state") == self.filter_state]
 +        self.label(20, 75, title, 30, width=440, weight="bold")
-+        self.header_pager(len(rows), 4, 780, 70)
-+        self.label(21, 110, f"{len(rows)} device" + ("" if len(rows) == 1 else "s"), 15, "muted", 300)
-+        if not rows:
++        waiting = usb_waiting(p.data) if p.page == 2 and not self.filter_state else []
++        total = len(rows) + len(waiting)
++        self.header_pager(total, 4, 780, 70)
++        self.label(21, 110, f"{total} device" + ("" if total == 1 else "s"), 15, "muted", 300)
++        if not total:
 +            message = (
 +                "No " + title.lower()
 +                if self.filter_state
 +                else ("No devices connected" if p.page == 2 else "No device errors")
 +            )
 +            self.label(25, 169, message, 22, "muted", 740)
-+        for i, row in enumerate(rows[self.offset : self.offset + 4]):
++        for i, index in enumerate(range(self.offset, min(self.offset + 4, total))):
 +            y = 140 + i * 62
 +            self.card((18, y, 781, y + 57))
-+            self.device_line((25, y + 1, 769, y + 56), row, ("row", identity(row)))
++            if index >= len(rows):
++                usb = waiting[index - len(rows)]
++                self.label(34, y + 17, usb["identity"], 17, "fg", 335, "mono")
++                self.label(380, y + 17, usb["detail"], 17, "warn", 381)
++            else:
++                row = rows[index]
++                self.device_line((25, y + 1, 769, y + 56), row, ("row", identity(row)))
 +
 +    def connected_ports(self, rows):
 +        return [row for row in rows if "pin" in row and port_connected(row, port_power(row)[2])]
@@ -19636,10 +19666,10 @@ index 0000000..a29b239
 +            self.buffers.clear()
 diff --git a/tests/test_hyperpixel.py b/tests/test_hyperpixel.py
 new file mode 100755
-index 0000000..46ed91a
+index 0000000..d9d45ce
 --- /dev/null
 +++ b/tests/test_hyperpixel.py
-@@ -0,0 +1,1186 @@
+@@ -0,0 +1,1210 @@
 +from types import SimpleNamespace
 +import pytest
 +from PIL import Image, ImageDraw
@@ -20115,6 +20145,30 @@ index 0000000..46ed91a
 +                for (x0, y0, x1, y1), _ in menu.targets:
 +                    assert 0 <= x0 < x1 < 800 and 0 <= y0 < y1 < 480
 +                    assert min(x1 - x0 + 1, y1 - y0 + 1) >= 44
++
++
++def test_usb_discovery_has_no_fake_device_action_or_empty_message(tmp_path, monkeypatch):
++    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
++    panel.enabled, panel.age = True, 1
++    panel.data = {"usb_prep_batch_active": True, "usb_pending": [
++        {"stage": "stalled", "mac": "02:00:00:00:00:01", "port": "1-2.3"}]}
++    menu = TouchMenu(panel)
++    seen = []
++    original = menu.label
++
++    def label(x, y, caption, *args, **kwargs):
++        seen.append(caption)
++        return original(x, y, caption, *args, **kwargs)
++
++    monkeypatch.setattr(menu, "label", label)
++    for page in [0, 2]:
++        panel.page = page
++        seen.clear()
++        menu.frame()
++        assert "USB transmission stalled" in seen
++        assert "USB 1-2.3 · 02:00:00:00:00:01" in seen
++        assert not any(action[0] in ("device", "row") for _, action in menu.targets)
++        assert not panel.devices()
 +
 +
 +def test_usb_batch_and_bootloader_labels_are_distinct_on_all_tabs(tmp_path, monkeypatch):

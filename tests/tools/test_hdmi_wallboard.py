@@ -73,6 +73,16 @@ class DiagnosticResultTest(unittest.TestCase):
 
 
 class UsbPrepHeaderTest(unittest.TestCase):
+    def test_a_waiting_usb_board_does_not_prompt_the_operator_to_plug_in_ethernet(self):
+        data = dict(generated_at=100, usb_prep_batch_active=True,
+                    usb_pending=[dict(port='1-2.3', stage='stalled')])
+        for width in (80, 160):
+            output = w.frame(data, width, 35, now=101, view='desk').plain()
+            self.assertIn('USB 1-2.3', output)
+            self.assertIn('USB transmission stalled', output)
+            self.assertNotIn('No modules currently', output)
+            self.assertNotIn('Plug Ethernet', output)
+
     def test_batch_and_timer_have_distinct_badges_on_both_console_widths(self):
         for width in (80, 160):
             with self.subTest(width=width):

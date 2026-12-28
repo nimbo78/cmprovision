@@ -11,6 +11,7 @@ use App\Services\OuiVendors;
 use App\Services\SensorLabelPrinter;
 use App\Services\Switch\Stand;
 use App\Services\UsbPrep;
+use App\Services\UsbPrepBootService;
 use App\Services\Wallboard;
 
 /* Local display only. No HTTP route, credentials, raw logs or commands to modules. The Ports page and this
@@ -91,13 +92,28 @@ class WallboardSnapshot
         // A station without an RTC can start behind its last boot until the clock synchronizes.
         $now = now()->toImmutable();
         $since = $now->subSeconds(Cm::ON_BENCH_SECONDS);
+        $usb = app(UsbPrep::class);
+        $until = $usb->until();
+        $usbBatch = $usb->batch();
+        try {
+            $diag = app(UsbPrepBootService::class)->diagnostics();
+        } catch (\RuntimeException) {
+            // A broken mode marker must not take the entire display offline.
+            $diag = null;
+        }
+        $pendingSerials = [];
+        $pending = app(UsbBoardDiscovery::class)->pending($usbBatch, $until, $diag, $pendingSerials);
+
         // No map: no switch configured, or none has answered yet. The modules that are on the bench still count.
         if (!$map)
             foreach (Cm::where('polled_at', '>', $since)->where('polled_at', '<=', $now)
                 ->orWhere(fn ($q) => $q->whereIn('phase', Cm::ACTIVE_PHASES)
                     ->where('provisioning_started_at', '>', $now->subHours(Cm::ACTIVE_HOURS))->where('provisioning_started_at', '<=', $now))
-                ->orderBy('serial')->limit(96)->get() as $cm)
+                ->orderBy('serial')->limit(96)->get() as $cm) {
+                // Parked boards keep polling LEDs. A previous result must not duplicate a waiting cable.
+                if (isset($pendingSerials[$cm->serial]) && in_array($cm->phase, ['done', 'failed'], true)) continue;
                 $modules[$cm->serial] = $this->module($cm, 'Port unknown', $batch?->slow[$cm->id] ?? null);
+            }
         else
             // Keep the result visible through the next poll after the OS report.
             foreach (Stand::unmappedChecks($stand, self::WALLBOARD_SECONDS) as $cm)
@@ -106,7 +122,7 @@ class WallboardSnapshot
         // USB observations are separate from provisioning runs and never increase batch success/failure counts.
         foreach (UsbDiagnosticReport::where('received_at', '>', $since)->where('received_at', '<=', $now)
             ->orderByDesc('received_at')->limit(48)->get()->unique('serial') as $row)
-            if (!isset($modules[$row->serial]) && !Cm::where('serial', $row->serial)->exists())
+            if (!isset($pendingSerials[$row->serial]) && !isset($modules[$row->serial]) && !Cm::where('serial', $row->serial)->exists())
                 $modules[$row->serial] = ['serial' => $row->serial, 'mac' => $row->mac, 'hostname' => null,
                     'name' => $row->mac ?: 'Unregistered module', 'port' => 'USB / port unknown',
                     'phase' => 'unregistered', 'state' => 'unknown', 'detail' => 'USB observation; no provisioning run',
@@ -142,8 +158,10 @@ class WallboardSnapshot
             'hdmi_auto_mode' => Setting::find('hdmi_color_mode')?->value === 'auto',
             'hdmi_slide_timings' => Wallboard::slideTimings(),
             'hdmi_auto_slide_types' => Wallboard::autoSlideTypes(),
-            'usb_prep_until' => app(UsbPrep::class)->until(),
-            'usb_prep_batch_active' => app(UsbPrep::class)->batch() !== null,
+            'usb_prep_until' => $until,
+            'usb_prep_batch_active' => $usbBatch !== null,
+            'usb_diag_active' => $diag !== null,
+            'usb_pending' => $pending,
             // Independent of FPMS enablement: HDMI and either panel layout consume the same secret-free status.
             'rescue_wifi' => app(\App\Services\RescueWifi::class)->status(),
             // Both displays share the bounded, secret-free 30-second network snapshot, independently of FPMS enablement.

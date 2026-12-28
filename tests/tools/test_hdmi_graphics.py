@@ -185,6 +185,36 @@ class GraphicsTest(unittest.TestCase):
         self.assertNotIn("USB → ETH", [label for label, _ in stopped])
         self.assertNotIn("USB Prep", [label for label, _ in stopped])
 
+    def test_usb_pending_is_visible_before_the_first_run_and_prioritizes_stalls(self):
+        from display_details import usb_prep_label
+
+        data = dict(example(), usb_prep_batch_active=True, usb_pending=[dict(stage='boot')])
+        self.assertEqual('USB boot', usb_prep_label(data, compact=True))
+        data['usb_pending'].append(dict(stage='stalled', mac='02:00:00:00:12:34'))
+        self.assertEqual('USB TX!', usb_prep_label(data, compact=True))
+        self.assertEqual('USB → ETH · TX!', usb_prep_label(data))
+        _, items = self.draw(data, view="desk", size=(1920, 1080))
+        self.assertIn('USB → ETH · TX stalled · 12:34', [label for label, _ in items])
+        for stage in ['starting', 'utility', 'fallback', 'timeout', 'diagnosing']:
+            data['usb_pending'] = [dict(stage=stage)]
+            self.assertLessEqual(len(usb_prep_label(data, compact=True)), 8)
+            self.assertNotEqual(usb_prep_label(data), 'USB → ETH')
+        data.update(usb_prep_batch_active=False, usb_prep_until=50)
+        self.assertEqual('', usb_prep_label(data, 51))
+
+    def test_waiting_cable_replaces_the_empty_stand_without_making_a_module(self):
+        data = dict(generated_at=100, usb_prep_batch_active=True, modules=[], switches=[], counts={},
+                    usb_pending=[dict(stage='stalled', port='1-2.3', mac='02:00:00:00:00:01')])
+        for view in ('desk', 'engineer', 'flow'):
+            with self.subTest(view=view):
+                _, items = self.draw(data, view=view)
+                labels = [label for label, _ in items]
+                self.assertIn('USB transmission stalled', labels)
+                self.assertIn('USB 1-2.3 · 02:00:00:00:00:01', labels)
+                self.assertNotIn('No devices currently on the stand.', labels)
+        self.assertEqual([], data['modules'])
+        self.assertEqual({}, data['counts'])
+
     def test_map_only_uses_the_full_width_and_keeps_port_labels_without_a_device_card(self):
         _, items = self.draw(view="tour", tick=2, show_device_card=False)
         labels = [label for label, _ in items]
