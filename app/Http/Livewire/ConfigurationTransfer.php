@@ -3,6 +3,7 @@
 namespace App\Http\Livewire;
 
 use App\Models\ConfigurationTransferOperation;
+use App\Services\Configuration\ProjectExchange;
 use App\Services\Configuration\TransferAssets;
 use App\Services\Configuration\TransferCatalog;
 use App\Services\Configuration\TransferImporter;
@@ -124,7 +125,7 @@ class ConfigurationTransfer extends Component
                 foreach ($this->choices['interfaces'] ?? [] as $ref => $values) {
                     if ($values !== ($this->choiceBaseline['interfaces'][$ref] ?? null)) $changes['interfaces'][$ref] = $values;
                 }
-                $row->update(['status' => 'reviewing', 'options' => array_replace($row->options,
+                $row->update(['status' => 'reviewing', 'error' => null, 'options' => array_replace($row->options,
                     ['review_choices' => array_replace($changes, ['secrets' => $secrets])])]);
                 \App\Jobs\ReviewConfigurationTransfer::dispatch($row->id);
             });
@@ -155,8 +156,29 @@ class ConfigurationTransfer extends Component
     {
         $this->ensurePasswordIsConfirmed();
         $row = $this->owned();
-        abort_unless($row->direction === 'export' && $row->status === 'ready' && $row->format === 'json', 409);
+        abort_unless($row->direction === 'export' && $row->status === 'ready' && $row->format === 'json' && isset($row->result['member']), 409);
         $this->copyText = file_get_contents(app(TransferWorkspace::class)->path($row, $row->result['member']));
+    }
+
+    public function revealCode(): void
+    {
+        $this->ensurePasswordIsConfirmed();
+        abort_unless(request()->isSecure(), 403);
+        $this->attempt(function () {
+            $code = app(ProjectExchange::class)->invitation($this->owned());
+            // Return it only to this browser action. Never persist a sharing key in the component snapshot.
+            $this->dispatch('publication-opened', code: $code);
+        });
+    }
+
+    public function retryProjectSync(): void
+    {
+        $this->ensurePasswordIsConfirmed();
+        abort_unless(request()->isSecure(), 403);
+        $this->attempt(function () {
+            app(ProjectExchange::class)->retry($this->owned());
+            $this->refreshOperation();
+        });
     }
 
     public function cancelTransfer(): void
@@ -170,6 +192,7 @@ class ConfigurationTransfer extends Component
         $this->reset('operationId', 'status', 'preview', 'report', 'copyText', 'choices');
         $this->dispatch('transfer-opened', id: null);
         app(TransferWorkspace::class)->prune();
+        if ($row->project_channel) $this->redirectRoute('projects.sync');
     }
 
     public function openNetworkDraft(string $ref)

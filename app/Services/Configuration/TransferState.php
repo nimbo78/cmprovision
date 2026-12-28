@@ -14,7 +14,7 @@ class TransferState
     {
         $hash = hash_init('sha256');
         foreach (['projects', 'scripts', 'labels', 'images', 'packages', 'project_script', 'package_project',
-            'settings', 'ethernet_switches', 'hosts', 'notification_channels'] as $table) {
+            'settings', 'ethernet_switches', 'hosts', 'notification_channels', 'project_sync_links'] as $table) {
             $rows = DB::table($table)->get()->map(fn ($row) => TransferPreview::canonical((array) $row))->all();
             sort($rows, SORT_STRING);
             hash_update($hash, $table.TransferPreview::canonical($rows));

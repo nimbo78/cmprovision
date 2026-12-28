@@ -2,6 +2,9 @@
 
 return [
 
+    // Optional administrator-managed CA bundle for station HTTPS and the project store.
+    'project_sync_ca' => '/etc/cmprovision/project-sync-ca.pem',
+
     /*
     |--------------------------------------------------------------------------
     | EEPROM firmware store

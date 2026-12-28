@@ -20,6 +20,9 @@ class TransferReader
 
     public function read(ConfigurationTransferOperation $operation, string $source, #[\SensitiveParameter] ?string $password): array
     {
+        if (in_array($operation->options['sync'] ?? null, ['https', 's3'], true)) {
+            return app(ProjectExchange::class)->fetch($operation, $this);
+        }
         $input = $this->workspace->path($operation, 'source');
         if (!is_file($source) || is_link($source)) throw new RuntimeException('Choose a regular configuration file.');
         $size = filesize($source);
@@ -158,29 +161,36 @@ class TransferReader
                     fclose($stream);
                 }
                 if (!hash_equals($file['sha256'], $sha)) throw new RuntimeException('An archived file has the wrong SHA-256.');
-                $verified = ['member' => $member, 'size' => $file['size'], 'sha256' => $sha];
-                if ($object['type'] === 'image') {
-                    $limit = $object['data']['uncompressed_size'] ?? ImageVerification::MAX_BYTES;
-                    if (!is_int($limit) || $limit < 1 || $limit > ImageVerification::MAX_BYTES) throw new RuntimeException('The declared unpacked image size is unsupported.');
-                    $image = $this->images->uncompressed($target, $extension, $limit);
-                    if (!empty($object['data']['uncompressed_sha256']) && !hash_equals($object['data']['uncompressed_sha256'], $image['sha256'])
-                        || isset($object['data']['uncompressed_size']) && $object['data']['uncompressed_size'] !== $image['size']) {
-                        throw new RuntimeException('The unpacked image does not match its declared hash or size.');
-                    }
-                    $verified += ['uncompressed_sha256' => $image['sha256'], 'uncompressed_size' => $image['size']];
-                } elseif ($object['type'] === 'package') {
-                    $fields = $this->packages->fields($target);
-                    if ($fields === null) throw new RuntimeException('The archived package is not a readable Debian package.');
-                    foreach (['deb_package' => 'package', 'deb_version' => 'version', 'deb_architecture' => 'architecture'] as $dataKey => $key) {
-                        if (($object['data'][$dataKey] ?? null) !== $fields[$key]) throw new RuntimeException('The package metadata differs from its manifest.');
-                    }
-                }
-                $files[$object['ref']] = $verified;
+                $files[$object['ref']] = $this->verified($object, $member, $target);
             }
             return [$manifest, $files];
         } finally {
             $zip->close();
         }
+    }
+
+    public function verified(array $object, string $member, string $target): array
+    {
+        $file = $object['file'];
+        $extension = $this->extension($object);
+        $verified = ['member' => $member, 'size' => $file['size'], 'sha256' => $file['sha256']];
+        if ($object['type'] === 'image') {
+            $limit = $object['data']['uncompressed_size'] ?? ImageVerification::MAX_BYTES;
+            if (!is_int($limit) || $limit < 1 || $limit > ImageVerification::MAX_BYTES) throw new RuntimeException('The declared unpacked image size is unsupported.');
+            $image = $this->images->uncompressed($target, $extension, $limit);
+            if (!empty($object['data']['uncompressed_sha256']) && !hash_equals($object['data']['uncompressed_sha256'], $image['sha256'])
+                || isset($object['data']['uncompressed_size']) && $object['data']['uncompressed_size'] !== $image['size']) {
+                throw new RuntimeException('The unpacked image does not match its declared hash or size.');
+            }
+            $verified += ['uncompressed_sha256' => $image['sha256'], 'uncompressed_size' => $image['size']];
+        } elseif ($object['type'] === 'package') {
+            $fields = $this->packages->fields($target);
+            if ($fields === null) throw new RuntimeException('The archived package is not a readable Debian package.');
+            foreach (['deb_package' => 'package', 'deb_version' => 'version', 'deb_architecture' => 'architecture'] as $dataKey => $key) {
+                if (($object['data'][$dataKey] ?? null) !== $fields[$key]) throw new RuntimeException('The package metadata differs from its manifest.');
+            }
+        }
+        return $verified;
     }
 
     private function extension(array $object): string

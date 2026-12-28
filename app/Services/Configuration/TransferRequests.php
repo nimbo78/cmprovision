@@ -51,7 +51,8 @@ class TransferRequests
         return $this->queueImport($operation, $password);
     }
 
-    public function file(int $user, string $session, string $path, #[\SensitiveParameter] ?string $password): ConfigurationTransferOperation
+    public function file(int $user, string $session, string $path, #[\SensitiveParameter] ?string $password,
+        bool $projectOnly = false): ConfigurationTransferOperation
     {
         if (is_link($path) || !is_file($path) || filesize($path) < 1 || filesize($path) > TransferCatalog::MAX_ARCHIVE_BYTES + 2 * 1024 * 1024) {
             throw new RuntimeException('Choose a configuration JSON, ZIP or protected CMP file within the transfer limit.');
@@ -64,6 +65,10 @@ class TransferRequests
         try {
             if (!copy($path, $target) || !chmod($target, 0600)) throw new RuntimeException('The private import could not be saved.');
         } finally { umask($mask); }
+        if ($projectOnly) {
+            $operation->options = ['sync' => 'file'];
+            $operation->project_channel = 'file';
+        }
         return $this->queueImport($operation, $password);
     }
 
@@ -75,7 +80,7 @@ class TransferRequests
         return $operation;
     }
 
-    private function create(int $user, string $session, string $direction): ConfigurationTransferOperation
+    public function create(int $user, string $session, string $direction): ConfigurationTransferOperation
     {
         $operation = $this->workspace->create($user, $session, $direction);
         PruneConfigurationTransfers::dispatch()->delay($operation->expires_at->copy()->addMinute());

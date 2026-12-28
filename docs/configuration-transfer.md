@@ -2,6 +2,8 @@
 
 # Move configuration between stations
 
+For ongoing changes to one shared project, use [Project sync](project-sync.md). It keeps a stable link between stations and supports a designated publisher.
+
 [Operations](operations.md) · [Backup and restore](upgrading.md) · [Station image setup](station-project-setup.md)
 
 Open **Settings → Backups & transfer → Selective import / export**. This is the shared entry point; choose projects, scripts and labels on the transfer page.
@@ -9,6 +11,12 @@ Open **Settings → Backups & transfer → Selective import / export**. This is 
 Configuration transfer copies selected definitions into an installed cmprovision station. A full backup and `cmprovision-restore --data-only` remain the recovery tools for a station's database and application key.
 
 For a new project, label or script, use the [creation wizards](creation-wizards.md), then select the saved result in Backup's selective export.
+
+### Compare projects without shared storage
+
+Select only the projects on the source station. Leave settings and secrets out. Review scripts for embedded local values and protect the export with a master password. For the first transfer, use an archive with the missing images and packages. Preview it on the receiving station and check the proposed changes before applying.
+
+On subsequent transfers, start with JSON. It describes the files by size and SHA-256, so matching files stay on the receiver. **Projects and dependencies already match** means the complete selection is identical and the import is disabled. A missing file requires a verified local copy or a new archive containing it. A name conflict defaults to a separate copy. Review local edits before choosing a replacement. This is a manual comparison of the exported version, with no background connection between stations.
 
 > [!NOTE]
 > Feature preview available from `2.25.0~dev1`: both stations need a build containing this feature. Screenshots use demo data.
