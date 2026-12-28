@@ -819,6 +819,7 @@ body { background: var(--page); color: var(--text); }
     .cmp-updates-next-action { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
     .cmp-updates-next-action p { color: var(--muted); font-size: calc(var(--fs) - 1px); }
     .cmp-updates-next-action .cmp-btn { flex-shrink: 0; }
+    .cmp-updates .cmp-btn:disabled:has([role="status"]:not(.invisible)) { opacity: 1; cursor: progress; }
     .cmp-updates-history { padding: 0 0 0 5px; margin: 0; list-style: none; }
     .cmp-updates-event { position: relative; border-left: 1px solid var(--panel-line); padding: 0 0 22px 22px; }
     .cmp-updates-event:last-child { padding-bottom: 0; border-left-color: transparent; }

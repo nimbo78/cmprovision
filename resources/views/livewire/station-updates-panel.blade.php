@@ -120,10 +120,9 @@
                             <div class="cmp-updates-next-action">
                                 <p>{{ $ready ? 'Review the changes before installation. The station must be idle to apply.' : 'Download and verify first. This does not install the update.' }}</p>
                                 @if ($ready)
-                                    <button type="button" class="cmp-btn" wire:click="begin('apply', '{{ $ready['id'] }}')" :disabled="blocked()" wire:loading.attr="disabled">Review and apply</button>
-                                    @if ($part === 'application')
-                                        <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="begin('apply', '{{ $ready['id'] }}')">Checking disk space…</span>
-                                    @endif
+                                    <button type="button" class="cmp-btn" wire:click="begin('apply', '{{ $ready['id'] }}')" :disabled="blocked()" wire:loading.attr="disabled">
+                                        <x-update-space-label :enabled="$part === 'application'" target="begin('apply', '{{ $ready['id'] }}')">Review and apply</x-update-space-label>
+                                    </button>
                                 @else
                                     <button type="button" class="cmp-btn" wire:click="download(@js($part), @js($candidate['tag']))" :disabled="blocked()" wire:loading.attr="disabled">Download and verify</button>
                                 @endif
@@ -171,10 +170,11 @@
                                     <p class="text-xs text-fg-muted">Expires {{ \Carbon\Carbon::createFromTimestamp($previous['recovery_expires_at'])->local()->format('Y-m-d H:i T') }}</p>
                                 @endif
                             </div>
-                            <x-confirms-password wire:then="begin('rollback', '{{ $previous['id'] }}')"><button class="cmp-btn cmp-btn-secondary" type="button" :disabled="blocked() || !@js($available)">Review rollback</button></x-confirms-password>
-                            @if ($previous['component'] === 'application')
-                                <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="begin('rollback', '{{ $previous['id'] }}')">Checking disk space…</span>
-                            @endif
+                            <x-confirms-password wire:then="begin('rollback', '{{ $previous['id'] }}')">
+                                <button class="cmp-btn cmp-btn-secondary" type="button" :disabled="blocked() || !@js($available)" wire:loading.attr="disabled">
+                                    <x-update-space-label :enabled="$previous['component'] === 'application'" target="begin('rollback', '{{ $previous['id'] }}')">Review rollback</x-update-space-label>
+                                </button>
+                            </x-confirms-password>
                         </div>
                     @empty
                         <p class="text-sm text-fg-muted mt-3">No retained recovery point.</p>
@@ -202,8 +202,9 @@
                             <h3 class="font-semibold text-fg">Disk space estimate</h3>
                             @include('livewire.partials.snapshot-space')
                             <p class="text-xs text-fg-muted">Stop USB Prep or USB → ETH before installing or rolling back the application.</p>
-                            <button type="button" wire:click="recheckSpace" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">Recheck space</button>
-                            <span class="text-xs text-fg-muted" role="status" wire:loading.delay wire:target="recheckSpace">Checking disk space…</span>
+                            <button type="button" wire:click="recheckSpace" wire:loading.attr="disabled" class="cmp-btn cmp-btn-secondary cmp-btn-small">
+                                <x-update-space-label target="recheckSpace">Recheck space</x-update-space-label>
+                            </button>
                         </section>
                         @if ($confirmation['action'] === 'apply' && collect($status['recoveries'] ?? [])->contains('component', 'application'))
                             <p class="text-sm text-fg-muted">The updater removes the previous cmprovision recovery point before the final space check. If the new snapshot fails, the old one is lost. The Utility OS recovery point is unaffected.</p>
