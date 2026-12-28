@@ -11,6 +11,10 @@ class MemorySyncTransport extends SyncTransport
     public array $records = [];
     public array $markers = [];
     public bool $failDelete = false;
+    public bool $delayDelete = false;
+    public ?string $deferred = null;
+    public bool $denyReadRelease = false;
+    public bool $loseResponse = false;
     public array $reads = [];
     public array $writes = [];
     public string $bucket = 'projects';
@@ -51,8 +55,13 @@ class MemorySyncTransport extends SyncTransport
 
     public function marker(array $channel, string $path, bool $remove = false): void
     {
+        if ($remove && $this->denyReadRelease && str_contains($path, '/busy/read/')) throw new RuntimeException('Denied.');
         if (!$remove) $this->markers[$path] = true;
         elseif ($record = $this->paths()[$path] ?? null) {
+            if ($this->delayDelete) {
+                $this->deferred = $record;
+                throw new \App\Services\Configuration\UncertainRemoval('Timeout.');
+            }
             if ($this->failDelete) throw new RuntimeException('Delete unavailable.');
             unset($this->records[$record]);
         } else unset($this->markers[$path]);
@@ -68,6 +77,10 @@ class MemorySyncTransport extends SyncTransport
             }
             $this->writes[] = $member;
             $this->records[$path] = $upload;
+            if ($member === 'manifest' && $this->loseResponse) {
+                $this->loseResponse = false;
+                throw new RuntimeException('Response lost after commit.');
+            }
             return hash('sha256', $upload);
         }
         $this->reads[] = $member;
@@ -75,6 +88,6 @@ class MemorySyncTransport extends SyncTransport
             $this->interrupt = null;
             throw new RuntimeException('Simulated interruption.');
         }
-        return $this->records[$path] ?? throw new RuntimeException('Missing part.');
+        return $this->records[$path] ?? (($channel['check_commit'] ?? false) ? '' : throw new RuntimeException('Missing part.'));
     }
 }

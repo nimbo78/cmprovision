@@ -109,7 +109,7 @@ class SyncTransport
 
     public function marker(#[\SensitiveParameter] array $channel, string $path, bool $remove = false): void
     {
-        $marker = preg_match('~\Aproject-sync/v2/(?:refs/[a-f0-9]{64}/[a-f0-9]{64}|busy/(?:read|[a-f0-9]{64})/[a-f0-9]{32}|sweep/[a-f0-9]{32})\z~', $path);
+        $marker = preg_match('~\Aproject-sync/v2/(?:refs/[a-f0-9]{64}/[a-f0-9]{64}|busy/(?:read|[a-f0-9]{64})/[a-f0-9]{64}|sweep/[a-f0-9]{32})\z~', $path);
         $part = $remove && preg_match('~\Aproject-sync/blobs/v2/[a-f0-9]{64}/(?:0|[1-9][0-9]{0,5})\z~', $path);
         if ($channel['sync'] !== 's3' || !isset($channel['slot'], $channel['scope']) || (!$marker && !$part)) {
             throw new RuntimeException('Invalid project storage marker.');
@@ -211,6 +211,10 @@ class SyncTransport
         ])) throw new RuntimeException('Cannot initialize secure project transfer.');
         $ok = curl_exec($curl);
         $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        if ($delete && (!$ok || $status === 408 || $status >= 500)) {
+            throw new UncertainRemoval('S3 deletion was not confirmed. Check storage before resuming transfers.');
+        }
+        if ($ok && $status === 404 && ($channel['check_commit'] ?? false)) return '';
         if (!$ok || ($status !== 200 && !($delete && $status === 204))) {
             if (!$ok && curl_errno($curl) === 60) {
                 throw new RuntimeException('HTTPS verification failed. Check the station name and trusted CA.');

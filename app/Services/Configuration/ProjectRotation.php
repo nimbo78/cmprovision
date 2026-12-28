@@ -32,18 +32,20 @@ final class ProjectRotation
         $prefix = self::BUSY.($write ? $channel['slot'] : 'read').'/';
         // The workspace lock serializes retries of this operation. Reclaim its own interrupted
         // transfer marker without ever releasing a different operation's guard.
-        $claim = $prefix.str_replace('-', '', $operation);
+        $owner = $prefix.str_replace('-', '', $operation);
+        $claim = $owner.bin2hex(random_bytes(16));
         try {
             $this->store->marker($channel, $claim);
             $busy = $this->store->listing($channel, self::BUSY);
             if (!isset($busy[$claim]) || $this->store->listing($channel, self::SWEEP)) {
-                throw new RuntimeException('Project storage is being cleaned. Retry shortly.');
+                throw new RuntimeException('Project storage is being cleaned. Retry shortly. If this persists, check for abandoned S3 guards.');
             }
-            if ($write) {
-                foreach ($busy as $key => $_) {
-                    if ($key !== $claim && str_starts_with($key, $prefix)) {
-                        throw new RuntimeException('This project already has a publication in progress. Retry later.');
-                    }
+            foreach ($busy as $key => $_) {
+                if ($key === $claim) continue;
+                if (str_starts_with($key, $owner)) {
+                    $this->store->marker($channel, $key, true);
+                } elseif ($write && str_starts_with($key, $prefix)) {
+                    throw new RuntimeException('This project already has a publication in progress. Retry later.');
                 }
             }
             return $claim;
@@ -107,10 +109,14 @@ final class ProjectRotation
                 $this->store->marker($channel, $path, true);
             }
             $result['rotation_pending'] = false;
+        } catch (UncertainRemoval) {
+            // A late DELETE could destroy a part or pin reused by the next publisher.
+            $barrier = null;
+            $result['storage_blocked'] = true;
         } catch (Throwable) {
             // The new share is already valid. Its next publication will retry leftover pins.
         } finally {
-            if (!$this->leave($channel, $barrier)) $result['rotation_pending'] = true;
+            if (!$this->leave($channel, $barrier)) $result['storage_blocked'] = $result['rotation_pending'] = true;
         }
         return $result;
     }

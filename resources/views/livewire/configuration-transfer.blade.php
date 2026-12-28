@@ -27,6 +27,8 @@
                 <button type="button" class="cmp-btn" wire:click="review">Prepare preview again</button>
             @elseif ($status === 'failed' && in_array($operation->options['sync'] ?? '', ['https', 's3'], true))
                 <x-confirms-password wire:then="retryProjectSync"><button type="button" class="cmp-btn mt-2" wire:loading.attr="disabled">{{ $operation->direction === 'import' ? 'Resume download' : 'Retry publication' }}</button></x-confirms-password>
+            @elseif ($status === 'superseded')
+                <p class="text-sm text-fg-muted">This code was replaced. Open the latest publication for this project.</p>
             @elseif ($status === 'ready' && isset($operation->result['channel']))
                 <div class="space-y-2" x-data="{ code: '', copied: false }" x-on:publication-opened.window="code = $event.detail.code">
                     <p class="font-bold">Ready to share · {{ strtoupper($operation->result['channel']) }}</p>
@@ -44,7 +46,9 @@
                         @endif
                         @if (isset($operation->result['rotation_pending']))
                             <p class="text-sm text-fg-muted">Only the latest S3 publication of this project from this station is kept. Share the new code after each publication. Expiry and cancellation only remove the local transfer.</p>
-                            @if ($operation->result['rotation_pending'])
+                            @if (!empty($operation->result['storage_blocked']))
+                                <p class="text-sm text-warn">Published. A storage guard may still be active. Check outstanding requests and S3 guards before resuming transfers.</p>
+                            @elseif ($operation->result['rotation_pending'])
                                 <p class="text-sm text-warn">Published. Cleanup is pending. Check S3 access and running transfers before publishing again.</p>
                             @elseif ($operation->result['removed_parts'])
                                 <p class="text-sm text-fg-muted">Unused parts removed · {{ $operation->result['removed_parts'] }}</p>

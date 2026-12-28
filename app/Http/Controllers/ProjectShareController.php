@@ -20,6 +20,10 @@ class ProjectShareController extends Controller
         $options = $op->options;
         abort_unless(($options['sync'] ?? null) === 'https' && ($op->result['channel'] ?? null) === 'https'
             && hash_equals(hash('sha256', $options['key']), $request->bearerToken()), 404);
+        if ($member !== 'manifest') {
+            [$file, $index] = explode('-', $member);
+            abort_unless((int) $index < ($options['parts'][$file] ?? 0), 404);
+        }
         try {
             $authority->checkPublisher($options['project'], $options['policy']);
             $path = $work->path($op, $member);

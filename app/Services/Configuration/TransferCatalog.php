@@ -89,7 +89,7 @@ class TransferCatalog
         $this->objects = $this->references = $this->sources = [];
         $this->partHashes = $indexParts ? [] : null;
         $roots = [];
-        foreach ($selection['projects'] ?? [] as $id) $roots[] = $this->project(Project::findOrFail($id), $includeSecrets);
+        foreach ($selection['projects'] ?? [] as $id) $roots[] = $this->project($id, $includeSecrets);
         foreach ($selection['scripts'] ?? [] as $id) $roots[] = $this->script(Script::findOrFail($id));
         foreach ($selection['labels'] ?? [] as $id) $roots[] = $this->label(Label::findOrFail($id), $includeSecrets);
         foreach ($selection['groups'] ?? [] as $group) {
@@ -197,17 +197,23 @@ class TransferCatalog
         return [];
     }
 
-    private function project(Project $project, bool $secrets): string
+    private function project(int $id, bool $secrets): string
     {
-        $ref = $this->reference('project', $project->id);
+        $ref = $this->reference('project', $id);
         if (isset($this->objects[$ref])) return $ref;
+        // Snapshot the graph in one short transaction. File hashing runs after the lock is released.
+        [$project, $image, $label, $scripts, $packages] = \Illuminate\Support\Facades\DB::transaction(function () use ($id) {
+            $p = Project::findOrFail($id);
+            return [$p, $p->image_id ? $p->image()->firstOrFail() : null, $p->label_id ? $p->label()->firstOrFail() : null,
+                $p->orderedScripts()->get(), $p->packages()->orderBy('packages.id')->get()];
+        });
         $data = $this->fields($project, array_slice(self::FIELDS['project'], 0, 10));
-        $data += ['image' => $project->image_id ? $this->image($project->image()->firstOrFail()) : null,
-            'label' => $project->label_id ? $this->label($project->label()->firstOrFail(), $secrets) : null,
+        $data += ['image' => $image ? $this->image($image) : null,
+            'label' => $label ? $this->label($label, $secrets) : null,
             'scripts' => [], 'packages' => [], 'firmware' => $project->eeprom_firmware ? $this->firmware($project->eeprom_firmware) : null,
             'station_setup' => $project->station_setup];
-        foreach ($project->orderedScripts()->get() as $script) $data['scripts'][] = $this->script($script);
-        foreach ($project->packages()->orderBy('packages.id')->get() as $package) $data['packages'][] = $this->package($package);
+        foreach ($scripts as $script) $data['scripts'][] = $this->script($script);
+        foreach ($packages as $package) $data['packages'][] = $this->package($package);
         if (is_array($data['station_setup'])) {
             $data['station_setup'] = Arr::only($data['station_setup'], ['schema', 'hostname', 'username', 'password_hash', 'keys', 'ssh', 'wifi',
                 'profile', 'source_username', 'sudo_passwordless']);

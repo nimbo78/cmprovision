@@ -56,4 +56,6 @@ A successful publication replaces the encrypted manifest under `project-sync/v2/
 
 Opaque references in `project-sync/v2/refs/` protect shared parts under `project-sync/blobs/v2/`. If a transfer is active, a listing is incomplete or deletion fails, cleanup can wait until the next publication of that project by the same sender. A pending cleanup notice does not invalidate the new code.
 
-Retry a failed operation from its transfer page first. If a station stopped abruptly, a guard under `project-sync/v2/busy/` or `project-sync/v2/sweep/` may remain. Pause transfers on **all** stations using the bucket and confirm their workers have finished before a storage administrator removes a confirmed abandoned guard. Never delete the reference index or shared parts by hand.
+Retry a failed operation from its transfer page first. If the manifest response was lost, the station checks the stored ciphertext against its receipt before sending again. A timeout during deletion deliberately keeps the cleanup guard in place because a delayed delete can still arrive.
+
+After an unexpected shutdown, a guard under `project-sync/v2/busy/` or `project-sync/v2/sweep/` may remain. Pause transfers on **all** stations using this bucket. Confirm their workers have stopped and the store and proxy have finished outstanding requests. A storage administrator can then remove a confirmed abandoned guard. Never delete the reference index or shared parts by hand.

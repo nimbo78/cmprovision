@@ -110,7 +110,7 @@
         </div>
         <details class="cmp-card p-4" @if ($channel === 's3' && !$profile) open @endif>
             <summary class="cursor-pointer font-bold">S3 project storage <span class="text-sm font-normal text-fg-muted break-all">· {{ $profile ? $profile['bucket'] : 'Not configured' }}</span></summary>
-            <p class="text-sm text-fg-muted my-3">Use a dedicated bucket. Receivers need read access, publishers need write access. Backup and image catalog settings are separate.</p>
+            <p class="text-sm text-fg-muted my-3">Use a dedicated bucket. Both stations need read, write, list and delete access under project-sync/ to protect files during transfers. Backup and image catalog settings are separate.</p>
             <form x-data class="space-y-3" x-on:submit.prevent="$wire.saveStore(Object.fromEntries(new FormData($el))).then(() => { $refs.access.value = ''; $refs.secret.value = '' })">
                 <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     <label class="text-sm">Endpoint

@@ -72,16 +72,24 @@ class ProjectExchange
         if ($op->direction !== 'export' || $op->status !== 'ready' || !$op->expires_at->isFuture()
             || !in_array($options['sync'] ?? null, ['https', 's3'], true)) throw new RuntimeException('No active publication.');
         $this->authority->checkPublisher($options['project'], $options['policy']);
-        if (isset($options['slot'])) return 's3://project-sync/v2/'.$options['slot'].'#'.$options['key'];
+        if (isset($options['slot'])) {
+            if ($op->fresh()?->status !== 'ready') throw new RuntimeException('This code has been replaced. Open the latest publication.');
+            return 's3://project-sync/v2/'.$options['slot'].'#'.$options['key'];
+        }
         $base = $options['sync'] === 's3' ? 's3://project-sync' : secure_url('project-sync/share');
         return $base.'/'.$op->id.'#'.$options['key'];
     }
 
     /** Encrypt each independent part so a store can serve it without receiving the decryption key. */
-    private function put(Operation $op, #[\SensitiveParameter] array $options, string $member, #[\SensitiveParameter] string $bytes): string
+    private function seal(#[\SensitiveParameter] array $options, #[\SensitiveParameter] string $bytes): string
     {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-        $record = $nonce.sodium_crypto_secretbox($bytes, $nonce, hex2bin($options['key']));
+        return $nonce.sodium_crypto_secretbox($bytes, $nonce, hex2bin($options['key']));
+    }
+
+    private function put(Operation $op, #[\SensitiveParameter] array $options, string $member, #[\SensitiveParameter] string $bytes): string
+    {
+        $record = $this->seal($options, $bytes);
         if ($options['sync'] === 's3') {
             return $this->transport->request($options, $member, 8192, $record);
         } else {
@@ -89,6 +97,26 @@ class ProjectExchange
             if (file_put_contents($file, $record, LOCK_EX) !== strlen($record)) throw new RuntimeException('Cannot write the publication.');
             return '';
         }
+    }
+
+    private function committed(#[\SensitiveParameter] array $options): bool
+    {
+        $raw = $this->transport->request(['check_commit' => true] + $options, 'manifest', TransferCatalog::MAX_JSON_BYTES + 40);
+        return hash_equals($options['receipt']['digest'], hash('sha256', $raw));
+    }
+
+    private function ready(Operation $op, #[\SensitiveParameter] array $options, array $result): void
+    {
+        unset($options['receipt']);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($op, $options, $result) {
+            if (isset($options['slot'])) {
+                $result['storage_slot'] = hash('sha256', $options['scope'].'/'.$options['slot']);
+                Operation::where('direction', 'export')->where('project_channel', 's3')->where('status', 'ready')
+                    ->where('result->storage_slot', $result['storage_slot'])->whereKeyNot($op->id)
+                    ->update(['status' => 'superseded', 'options' => null]);
+            }
+            $op->update(['status' => 'ready', 'options' => $options, 'progress_bytes' => $result['bytes'], 'result' => $result]);
+        });
     }
 
     private function get(#[\SensitiveParameter] array $options, string $member, int $limit): string
@@ -113,8 +141,12 @@ class ProjectExchange
                 if ($options['sync'] === 's3') $options['scope'] ??= $this->transport->scope();
                 $op->update(['status' => 'preparing']);
                 $project = $options['project'];
-                $this->authority->checkPublisher($project, $options['policy']);
                 $claim = $this->rotation->enter($options, $op->id, true);
+                if (isset($options['receipt']) && $this->committed($options)) {
+                    $this->ready($op, $options, $options['receipt']['result'] + ['rotation_pending' => true]);
+                    return;
+                }
+                $this->authority->checkPublisher($project, $options['policy']);
                 $manifest = $this->catalog->export(['projects' => [$project]], false, true);
                 $sources = $this->catalog->fileSources();
                 $files = $this->files($manifest);
@@ -140,20 +172,33 @@ class ProjectExchange
                 if (strlen($json) > TransferCatalog::MAX_JSON_BYTES) throw new RuntimeException('The manifest exceeds 16 MiB.');
                 $this->checkSlot($options, $manifest);
                 // Publish the manifest last. Readers can never discover an incomplete set of parts.
-                $this->put($op, $options, 'manifest', $json);
-                $result = $this->rotation->retire($options, $claim, $blobs);
-                if (!$this->rotation->leave($options, $claim)) $result['rotation_pending'] = true;
-                $claim = null;
-                $op->update(['status' => 'ready', 'progress_bytes' => $total, 'result' => ['channel' => $options['sync'],
-                    'bytes' => $total, 'objects' => count($manifest['objects']),
-                    'uploaded_bytes' => $uploaded, 'reused_bytes' => $total - $uploaded] + $result]);
+                $result = ['channel' => $options['sync'], 'bytes' => $total, 'objects' => count($manifest['objects']),
+                    'uploaded_bytes' => $uploaded, 'reused_bytes' => $total - $uploaded];
+                if (isset($options['slot'])) {
+                    $record = $this->seal($options, $json);
+                    // A worker restart or a lost response must not strand the only valid private code.
+                    $options['receipt'] = ['digest' => hash('sha256', $record), 'result' => $result];
+                    $op->update(['options' => $options]);
+                    try {
+                        $this->transport->request($options, 'manifest', 8192, $record);
+                    } catch (Throwable $failure) {
+                        if (!$this->committed($options)) throw $failure;
+                    }
+                    $result += $this->rotation->retire($options, $claim, $blobs);
+                } else {
+                    foreach ($files as $file) $options['parts'][$file['sha256']] = intdiv($file['size'] - 1, self::PART) + 1;
+                    $this->put($op, $options, 'manifest', $json);
+                }
+                $this->ready($op, $options, $result);
             } catch (Throwable $error) {
                 $message = get_class($error) === RuntimeException::class ? $error->getMessage() : 'Publication failed. Check project files and available storage.';
                 $op->update(['status' => 'failed', 'error' => $message]);
                 throw new RuntimeException($message);
             } finally {
-                $this->rotation->leave($options, $claim);
                 umask($mask);
+                if (!$this->rotation->leave($options, $claim) && $op->status === 'ready') {
+                    $op->update(['result' => ['rotation_pending' => true, 'storage_blocked' => true] + $op->result]);
+                }
             }
         });
     }
@@ -236,10 +281,12 @@ class ProjectExchange
         if ($options['sync'] === 's3') $options['scope'] ??= $this->transport->scope();
         $claim = $this->rotation->enter($options, $op->id, false);
         try {
-            return $this->download($op, $reader, $options);
+            $prepared = $this->download($op, $reader, $options);
         } finally {
-            $this->rotation->leave($options, $claim);
+            $released = $this->rotation->leave($options, $claim);
         }
+        if (!$released) throw new RuntimeException('Cannot release the S3 read guard. Check delete access and resume this download.');
+        return $prepared;
     }
 
     private function checkSlot(#[\SensitiveParameter] array $options, array $manifest): void

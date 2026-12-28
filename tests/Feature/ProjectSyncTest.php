@@ -127,6 +127,9 @@ class ProjectSyncTest extends TestCase
         $this->get($base.'/manifest', ['Authorization' => 'Bearer '.$secret])->assertNotFound();
         $this->get($base.'/operation.lock', $headers)->assertNotFound();
         $this->get($base.'/manifest', $headers)->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+        $stale = str_repeat('b', 64).'-0';
+        file_put_contents($this->work->path($op, $stale), 'previous attempt');
+        $this->get($base.'/'.$stale, $headers)->assertNotFound();
         $this->assertStringNotContainsString('Lab sensor', file_get_contents($this->work->path($op, 'manifest')));
         app(ProjectAuthority::class)->setMaster($this->source->id, bin2hex(random_bytes(32)));
         $this->get($base.'/manifest', $headers)->assertNotFound();
@@ -346,7 +349,6 @@ class ProjectSyncTest extends TestCase
             $peer = $publish($other);
             $this->assertNotSame($second->options['slot'], $peer->options['slot']);
             $this->assertSame($size, $peer->result['reused_bytes']);
-            $peerCode = $exchange->invitation($peer);
             $other->update(['image_id' => null]);
             $this->assertSame(0, $publish($other)->result['removed_parts']);
             $this->assertCount(5, $store->records);
@@ -369,6 +371,21 @@ class ProjectSyncTest extends TestCase
             $this->assertCount(3, $store->records);
             $this->assertSame([], $store->markers);
             $this->assertArrayHasKey($peer->options['slot'].'/manifest', $store->records);
+            $other->update(['image_id' => $image->id]);
+            $publish($other);
+            $other->update(['image_id' => null]);
+            $store->delayDelete = true;
+            $this->assertTrue($publish($other)->result['storage_blocked']);
+            $this->assertNotNull($store->deferred);
+            $this->source->update(['image_id' => $image->id]);
+            try {
+                $publish($this->source);
+                $this->fail('A pending deletion cannot race a new reference.');
+            } catch (RuntimeException $error) {
+                $this->assertStringContainsString('S3 guards', $error->getMessage());
+            }
+            unset($store->records[$store->deferred]);
+            $this->assertCount(1, $store->listing([], 'project-sync/v2/sweep/'));
         } finally {
             if (is_file($path)) unlink($path);
         }
@@ -399,6 +416,87 @@ class ProjectSyncTest extends TestCase
         $store->records[$wrong.'/manifest'] = $store->records[$slot.'/manifest'];
         $this->expectExceptionMessage('does not match the S3 publication');
         $exchange->receive($this->user->id, 'r', str_replace($slot, $wrong, $exchange->invitation($op)));
+    }
+
+    public function test_lost_commit_and_read_guard_responses_can_be_recovered_by_the_original_operation(): void
+    {
+        $this->app->instance(SyncTransport::class, $store = new MemorySyncTransport());
+        $exchange = app(ProjectExchange::class);
+        $publish = fn () => $exchange->publish($this->user->id, 'sender', $this->source->id, 's3', null)->fresh();
+        $store->loseResponse = true;
+        $first = $publish();
+        $this->assertSame('ready', $first->status);
+        $store->loseResponse = true;
+        $store->interrupt = 'manifest';
+        try {
+            $publish();
+            $this->fail('Confirmation failed.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('interruption', $error->getMessage());
+        }
+        $failed = Operation::where('status', 'failed')->sole();
+        $this->source->update(['verify' => false]);
+        $exchange->retry($failed);
+        $this->assertSame(['manifest', 'manifest'], $store->writes);
+        $this->assertSame('superseded', $first->fresh()->status);
+        $this->assertNull($first->fresh()->options);
+        $code = $exchange->invitation($failed->fresh());
+        $store->denyReadRelease = true;
+        try {
+            $exchange->receive($this->user->id, 'r', $code);
+            $this->fail('Cannot silently leave a read guard.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('delete access', $error->getMessage());
+        }
+        $read = Operation::where('status', 'failed')->sole();
+        $store->denyReadRelease = false;
+        $exchange->retry($read);
+        $this->assertSame([], $store->markers);
+        $this->assertContains('verify', $read->fresh()->options['public_preview']['objects'][0]['differences']);
+    }
+
+    public function test_dependency_edits_after_the_catalog_snapshot_cannot_mix_project_revisions(): void
+    {
+        $script = Script::create(['name' => 'Setup', 'script_type' => 'postinstall',
+            'priority' => 100, 'bg' => false, 'script' => "#!/bin/sh\ntrue\n"]);
+        $this->source->scripts()->attach($script);
+        $edited = false;
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionCommitted::class,
+            function () use (&$edited) {
+                if ($edited) return;
+                $edited = true;
+                $this->source->update(['verify' => false]);
+                $this->source->scripts()->detach();
+            });
+        $snapshot = app(TransferCatalog::class)->export(['projects' => [$this->source->id]], false, true);
+        $this->assertTrue($edited);
+        $this->assertFalse($this->source->fresh()->verify);
+        $this->assertSame(0, $this->source->scripts()->count());
+        $project = collect($snapshot['objects'])->firstWhere('type', 'project');
+        $this->assertTrue($project['data']['verify']);
+        $this->assertCount(1, $project['data']['scripts']);
+    }
+
+    public function test_changing_replace_to_copy_updates_the_linked_project_to_point_to_the_new_script(): void
+    {
+        $this->app->instance(SyncTransport::class, new MemorySyncTransport());
+        $script = Script::create(['name' => 'Setup', 'script_type' => 'postinstall',
+            'priority' => 100, 'bg' => false, 'script' => "#!/bin/sh\ntrue\n"]);
+        $this->source->scripts()->attach($script);
+        $exchange = app(ProjectExchange::class);
+        $op = $exchange->publish($this->user->id, 'sender', $this->source->id, 's3', null)->fresh();
+        $script->update(['script' => "#!/bin/sh\nfalse\n"]);
+        $read = $exchange->receive($this->user->id, 'r', $exchange->invitation($op))->fresh();
+        $importer = app(TransferImporter::class);
+        $ref = $read->options['public_preview']['objects'][0]['ref'];
+        $importer->preview($read, ['objects' => [$ref => ['action' => 'replace', 'target' => $script->id]]]);
+        $review = $importer->preview($read, ['objects' => [$ref => ['action' => 'copy']]]);
+        $this->assertSame(['copy', 'replace'], array_column($review['objects'], 'action'));
+        $this->assertTrue($review['can_apply']);
+        $importer->apply($read, $review['fingerprint']);
+        $this->assertNotSame($script->id, $this->source->scripts()->sole()->id);
+        $this->assertSame("#!/bin/sh\ntrue\n", $this->source->scripts()->sole()->script);
+        $this->assertSame("#!/bin/sh\nfalse\n", $script->fresh()->script);
     }
 
     public function test_a_reviewed_local_match_can_reuse_a_remote_file_but_never_upload_under_an_unverified_key(): void

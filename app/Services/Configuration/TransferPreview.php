@@ -148,6 +148,7 @@ class TransferPreview
             if ($type === 'firmware' && $action === 'replace') $errors['action'] = ['Firmware files are immutable. Choose a separate copy or reuse identical bytes.'];
             if (!in_array($action, ['create', 'reuse', 'copy', 'skip', 'replace'], true)) throw new RuntimeException('Choose an available import action.');
             $target = $choice['target'] ?? ($action === 'reuse' && $matches ? $matches[0]['id'] : null);
+            if (in_array($action, ['create', 'copy'], true)) $target = null;
             $targetRow = null;
             foreach ($candidates as $candidate) if ((string) $candidate['id'] === (string) $target) $targetRow = $candidate;
             if ($targetRow !== null) $target = $targetRow['id'];
