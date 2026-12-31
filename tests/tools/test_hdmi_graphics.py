@@ -667,6 +667,10 @@ class GraphicsTest(unittest.TestCase):
         self.assertEqual("warn", self.graphics.tone(row))
         self.assertIn("SLOW WRITE", board.frame(data, 160, 40, view="engineer", now=102).plain())
         self.assertIn("life used 80-90%", " ".join(board.hardware_lines(row)))
+        row["hardware"].update(wear="70-80%", wear_level="high")
+        self.assertIn("eMMC Critical", " ".join(board.hardware_lines(row)))
+        row["hardware"]["reserve"] = "Urgent"
+        self.assertNotIn("eMMC Critical", " ".join(board.hardware_lines(row)))
 
     def test_emmc_badge_uses_the_worse_reading_and_does_not_replace_the_phase(self):
         data = example()

@@ -209,6 +209,9 @@ class ModuleDiagnostics
         $facts = $report['facts'];
         $kernel = $report['sections']['kernel'];
         $missing = $facts['block'] === 'missing';
+        $sensor = self::sensorCheck($report);
+        $liteWithoutMedia = $sensor && $missing && $facts['target'] === '/dev/mmcblk0'
+            && ModuleHardware::fromFacts($facts)['emmc'] === ModuleHardware::EMMC_NOT_FITTED;
         $issues = [];
         $add = function ($code, $severity, $title, $advice, $evidence = '', $group = 'storage') use (&$issues) {
             $issues[] = compact('code', 'severity', 'title', 'advice', 'evidence', 'group');
@@ -218,7 +221,7 @@ class ModuleDiagnostics
             $add('mmc_busy', $missing ? 'error' : 'warning', $missing ? 'MMC storage did not initialize' : 'MMC initialization errors were reported',
                 'The MMC controller reports that the card stays busy. Fully power off the module, check its seating and power supply, '
                 .'then compare with a known working module or card. This alone does not prove that the eMMC is faulty.', $busy);
-        elseif ($missing)
+        elseif ($missing && !$liteWithoutMedia)
             $add('storage_missing', 'error', 'Configured storage was not detected',
                 'Check the storage path in the project. A CM4 Lite needs a microSD card; a CM4 with eMMC uses its on-module storage. '
                 .'Fully power off before checking the card or module seating, then test with a stable power supply.', $facts['target']);
@@ -267,7 +270,6 @@ class ModuleDiagnostics
         if (preg_match('/^.*(?:Out of memory: Killed process|oom-kill:|invoked oom-killer).*$/mi', $kernel, $match))
             $add('oom', 'warning', 'The kernel reported an out-of-memory event',
                 'A process exhausted available memory during this boot. Inspect the workload; this message does not prove a defective RAM chip.', trim($match[0]), 'memory');
-        $sensor = self::sensorCheck($report);
         $comparison = self::comparison($report);
         if ($comparison === 'mismatch')
             $add('storage_changed', 'error', 'Storage SHA-256 mismatch', 'Compare both reads in the USB report before using the board.');
@@ -322,7 +324,7 @@ class ModuleDiagnostics
                 default => 2,
             })->values()->all();
         $summary = ['title' => $issues[0]['title'] ?? ($onlyGroup === 'storage' ? ($facts['block'] === 'present' ? 'Storage detected' : 'Storage status not reported') : 'No recognized warnings'),
-            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues, $sensor, $comparison, $health)];
+            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues, $sensor, $comparison, $health, $liteWithoutMedia)];
         if ($sensor && $onlyGroup === null) {
             $counts = array_count_values(array_column($summary['checks'], 'status'));
             $summary['status'] = match (true) {
@@ -364,7 +366,7 @@ class ModuleDiagnostics
             '00000004' => 'USB mass storage', '00000006' => 'NVMe'][$value ?? ''] ?? 'not reported';
     }
 
-    protected static function checks(array $facts, array $issues, bool $sensor, ?string $comparison, array $health): array
+    protected static function checks(array $facts, array $issues, bool $sensor, ?string $comparison, array $health, bool $liteWithoutMedia): array
     {
         $temperature = self::reading($facts, 'temperature_mc');
         $total = self::reading($facts, 'mem_total_kb');
@@ -388,9 +390,11 @@ class ModuleDiagnostics
             'boot' => ['Boot & system', self::bootMode($facts['boot_mode'] ?? null).' · kernel '.($facts['kernel'] ?? 'not reported')],
         ];
         if ($sensor) {
+            if ($liteWithoutMedia)
+                $values['storage'][1] = 'CM4 Lite · no onboard eMMC or card detected';
             // A quiet log alone cannot prove that a test ran.
             $tested = [
-                'storage' => ($facts['emmc_sample'] ?? '') === 'passed',
+                'storage' => !$liteWithoutMedia && ($facts['emmc_sample'] ?? '') === 'passed',
                 'memory' => ($facts['ram_sample'] ?? '') === 'passed',
                 'power' => ($facts['throttled'] ?? 'unknown') !== 'unknown' && $temperature !== null,
                 'network' => ($facts['ethernet'] ?? '') === 'present' && ($facts['eth_carrier'] ?? '') === '1',
@@ -409,6 +413,11 @@ class ModuleDiagnostics
             if ($health)
                 $values['storage'][1] .= ' · eMMC life used '.($health['wear'] ?? 'unknown').' · spare blocks '.($health['reserve'] ?? 'unknown');
             if (($facts['sensor_profile'] ?? '') === 'extended') {
+                if (EmmcHealth::status($health) === 'not_tested') {
+                    if ($tested['storage'] && !$health)
+                        $values['storage'][1] .= ' · eMMC life used unknown';
+                    $tested['storage'] = false;
+                }
                 $tested += SensorChecks::details($facts, $values);
             } else {
                 $values['memory'][1] .= ' · '.match ($facts['ram_sample'] ?? '') {

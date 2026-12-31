@@ -179,6 +179,19 @@ class UtilityOsInitTest extends TestCase
         $this->assertSame("ip link set dev eth0 up\n", file_get_contents($this->dir.'/calls'));
     }
 
+    public function test_diagnostics_bring_up_late_ethernet_for_carrier_only(): void
+    {
+        $this->world(['proc/cmdline' => "cmprovision.diagnostics=usb-v1\n",
+            'proc/device-tree/chosen/bootloader/boot-mode' => "\0\0\0\3", 'sys/class/block/mmcblk0/device/type' => "MMC\n"]);
+        rename($this->dir.'/sys/class/net/eth0', $this->dir.'/delayed');
+        $this->stub('cmprovision-sensor-check', '
+            if [ "$1" = ram ]; then mv "$T/delayed" "$T/sys/class/net/eth0"; echo passed 128; else echo passed passed 800000; fi');
+        $this->boot();
+        $this->assertSame("ip link set dev eth0 up\n", file_get_contents($this->dir.'/calls'));
+        $this->assertSame([], $this->curlCalls());
+        $this->assertFileExists($this->dir.'/tmp/cmprovision-diagnostics/sensor-ready');
+    }
+
     public function test_diagnostic_audit_brackets_the_checks_and_never_requests_a_project(): void
     {
         $this->stub('cmprovision-sensor-check', 'echo "$1" >> "$T/steps"; [ "$1" = ram ] && echo passed 128 || echo passed passed 800000');

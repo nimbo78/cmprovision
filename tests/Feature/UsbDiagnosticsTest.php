@@ -153,6 +153,7 @@ class UsbDiagnosticsTest extends TestCase
     public function test_only_completed_sensor_checks_pass_and_downloads_use_the_same_results(): void
     {
         $id = $this->extendedReport("ram_sample=passed\nram_mib=64\nemmc_sample=passed\nread_status=passed\nread_us=800000\n"
+            ."life_time=0x01 0x00\npre_eol_info=0x01\n"
             ."pcie_count=1\npcie_1=8086:2723 028000 5.0 x1\neth_carrier=1\neth_speed_mbps=1000\neth_duplex=full\n"
             ."eth_rx_errors=0\neth_tx_errors=0\nthrottled_before=0x0\ntemperature_mc=42000");
         $row = UsbDiagnosticReport::findOrFail($id);
@@ -168,6 +169,42 @@ class UsbDiagnosticsTest extends TestCase
         $this->get('/diagnostics/'.$id.'/report/json')->assertOk()
             ->assertJsonPath('diagnostics.0.status', 'pass')->assertJsonPath('diagnostics.0.checks.0.status', 'pass');
         $this->assertStringContainsString('[Pass] Memory', ModuleDiagnostics::format($row->report, self::SERIAL, null));
+    }
+
+    public function test_an_extended_storage_pass_requires_known_wear_even_when_reads_succeed(): void
+    {
+        $id = $this->extendedReport("emmc_sample=passed\nread_status=passed\nread_us=800000\npre_eol_info=0x01");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        foreach ([null, '0x00 0x00'] as $wear) {
+            $report['facts']['life_time'] = $wear;
+            $result = ModuleDiagnostics::summary($report);
+            $checks = array_column($result['checks'], null, 'group');
+            $this->assertSame('not_tested', $checks['storage']['status']);
+            $this->assertStringContainsString('3 × 64 KiB read', $checks['storage']['value']);
+            $this->assertSame('pass', $checks['read']['status']);
+        }
+        unset($report['facts']['sensor_profile']);
+        $this->assertSame('pass', array_column(ModuleDiagnostics::summary($report)['checks'], 'status', 'group')['storage']);
+    }
+
+    public function test_only_confirmed_lite_without_media_can_skip_missing_storage_in_usb_diagnostics(): void
+    {
+        $id = $this->extendedReport("revision_code=d03140\nboard_revision_ext=80000000\nemmc=not_detected\nemmc_sample=skipped");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        unset($report['facts']['card_type']);
+        $report['facts']['block'] = 'missing';
+        $result = ModuleDiagnostics::summary($report);
+        $this->assertSame('not_tested', array_column($result['checks'], 'status', 'group')['storage']);
+        $this->assertSame('partial', $result['status']);
+        $this->assertNotContains('storage_missing', array_column($result['issues'], 'code'));
+        $report['facts']['emmc_sample'] = 'failed';
+        $this->assertSame('fail', ModuleDiagnostics::summary($report)['status']);
+        $report['facts']['emmc_sample'] = 'skipped';
+        $report['facts']['board_revision_ext'] = '00000000';
+        $this->assertSame('fail', ModuleDiagnostics::summary($report)['status']);
+        $report['facts']['board_revision_ext'] = '80000000';
+        $report['context'] = 'discovery';
+        $this->assertContains('storage_missing', array_column(ModuleDiagnostics::summary($report)['issues'], 'code'));
     }
 
     public function test_usb_wear_limits_apply_even_to_a_successful_read_and_keep_the_worst_result(): void
@@ -209,6 +246,7 @@ class UsbDiagnosticsTest extends TestCase
     public function test_disconnected_or_unavailable_checks_are_neutral_and_never_appear_as_passed(): void
     {
         $id = $this->extendedReport("eth_carrier=0\nram_sample=skipped\nemmc_sample=passed\nread_status=unavailable\n"
+            ."life_time=0x01 0x00\npre_eol_info=0x01\n"
             ."pcie_count=1\npcie_1=abcd:1234 028000 Unknown x0\nthrottled=unknown");
         $result = ModuleDiagnostics::summary(UsbDiagnosticReport::findOrFail($id)->report);
         $this->assertSame('partial', $result['status']);
