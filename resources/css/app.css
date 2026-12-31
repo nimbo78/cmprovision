@@ -52,6 +52,7 @@
     --info-bg: #e8effc; --info-text: #1f4fa8; --info-bar: #3b74e0;
     --verify-bg: #d9f4f3; --verify-text: #006b74; --verify-bar: #008990;
     --warn-bg: #fff1d6; --warn-text: #8a5a00; --warn-bar: #e0a21a;
+    --critical-bg: #ffddbf; --critical-text: #983600;
     --track: #ece5dd;
     --log: #1f1b17; --log-text: #e9e1d8; --log-muted: #a89d91; --log-line: #2c2620; --log-err: #ff7b70;
     --mark-a: #ffd37a; --mark-b: #e2681c; --mark-ink: #2a1a0c; --mark-name: #2a1a0c;
@@ -69,6 +70,7 @@
     --info-bg: #14213a; --info-text: #9fbcf5; --info-bar: #5b8df0;
     --verify-bg: #15393d; --verify-text: #63dce2; --verify-bar: #2dbfc7;
     --warn-bg: #35270f; --warn-text: #ffcf7a; --warn-bar: #e0a21a;
+    --critical-bg: #582700; --critical-text: #ffad63;
     --track: #2a2a2e;
     --log: #0d0c0b; --log-text: #d8d2ca; --log-muted: #8a8178; --log-line: #1c1a18; --log-err: #ff7b70;
     --mark-a: #ffe3b8; --mark-b: #e9a661; --mark-ink: #2a1a0c; --mark-name: rgba(255, 255, 255, 0.9);
@@ -86,6 +88,7 @@
     --info-bg: #eff6ff; --info-text: #1d4ed8; --info-bar: #3b82f6;
     --verify-bg: #cffafe; --verify-text: #0e6678; --verify-bar: #07859a;
     --warn-bg: #fffbeb; --warn-text: #b45309; --warn-bar: #f59e0b;
+    --critical-bg: #ffddbf; --critical-text: #983600;
     --track: #e5e7eb;
     --log: #ffffff; --log-text: #111827; --log-muted: #5f6672; --log-line: #f0f1f3; --log-err: #b91c1c;
     --mark-a: #ffd37a; --mark-b: #e2681c; --mark-ink: #2a1a0c; --mark-name: #2a1a0c;
@@ -103,6 +106,7 @@
     --info-bg: #0c1f3d; --info-text: #93c5fd; --info-bar: #60a5fa;
     --verify-bg: #083742; --verify-text: #67e8f9; --verify-bar: #22c5db;
     --warn-bg: #3a2606; --warn-text: #fcd34d; --warn-bar: #f59e0b;
+    --critical-bg: #582700; --critical-text: #ffad63;
     --track: #1f2937;
     --log: #0b1120; --log-text: #d1d5db; --log-muted: #9ca3af; --log-line: #182132; --log-err: #fca5a5;
     --mark-a: #ffe3b8; --mark-b: #e9a661; --mark-ink: #2a1a0c; --mark-name: #e5e7eb;
@@ -412,6 +416,8 @@ body { background: var(--page); color: var(--text); }
     .cmp-chip-ok { background: var(--pos-bg); color: var(--pos-text); }
     .cmp-chip-fail { background: var(--neg-bg); color: var(--neg-text); }
     .cmp-chip-stale { background: var(--warn-bg); color: var(--warn-text); }
+    .cmp-chip-critical { background: var(--critical-bg); color: var(--critical-text); }
+    .cmp-text-critical { color: var(--critical-text); }
     .cmp-chip-idle { background: var(--seg); color: var(--seg-text); }
     /* background-color, not background: the shorthand would clear the arrow the forms plugin draws in a select */
     .cmp-field { background-color: var(--field); color: var(--text); border: 1px solid var(--field-line); border-radius: 6px; padding: 4px 8px; font-size: var(--fs); }

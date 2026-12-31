@@ -87,8 +87,11 @@ paths:
                           model: {type: string}
                           emmc: {type: [string, 'null']}
                           wear: {type: string, description: Estimated lifetime used}
-                          wear_level: {type: string}
-                          wear_warning: {type: boolean}
+                          wear_level:
+                            type: string
+                            enum: [unknown, normal, warning, high, critical]
+                            description: Estimated life used. Warning starts at 50%, high at 70% (orange), critical at 80% (red).
+                          wear_warning: {type: boolean, description: True from 50% used or if spare blocks are low}
                           wear_saved: {type: boolean}
                       issues:
                         type: array

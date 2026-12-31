@@ -173,19 +173,24 @@ class UtilityOsInitTest extends TestCase
         $this->assertSame("diagnostics\n", file_get_contents($state.'network-stage'));
         $this->assertSame("passed\n", file_get_contents($state.'sensor-ram'));
         $this->assertSame("unavailable\n", file_get_contents($state.'sensor-emmc'));
+        $this->assertSame("ready\n", file_get_contents($state.'sensor-ready'));
         $this->assertSame([], $this->curlCalls());
         $this->assertFileDoesNotExist($this->dir.'/ran');
-        $this->assertFileDoesNotExist($this->dir.'/calls');
+        $this->assertSame("ip link set dev eth0 up\n", file_get_contents($this->dir.'/calls'));
     }
 
     public function test_diagnostic_audit_brackets_the_checks_and_never_requests_a_project(): void
     {
-        $this->stub('cmprovision-sensor-check', 'echo "$1" >> "$T/steps"; echo passed');
+        $this->stub('cmprovision-sensor-check', 'echo "$1" >> "$T/steps"; [ "$1" = ram ] && echo passed 128 || echo passed passed 800000');
         $this->stub('cmprovision-compare-storage', 'echo "compare-$1" >> "$T/steps"');
         $this->world(['proc/cmdline' => "cmprovision.diagnostics=usb-v1 cmprovision.compare=sha256\n",
             'proc/device-tree/chosen/bootloader/boot-mode' => "\0\0\0\3", 'sys/class/block/mmcblk0/device/type' => "MMC\n"]);
         $this->boot();
         $this->assertSame("compare-before\nram\nemmc\ncompare-after\n", file_get_contents($this->dir.'/steps'));
+        $state = $this->dir.'/tmp/cmprovision-diagnostics/';
+        $this->assertSame("128\n", file_get_contents($state.'ram-mib'));
+        $this->assertSame("800000\n", file_get_contents($state.'read-us'));
+        $this->assertSame("passed\n", file_get_contents($state.'read-status'));
         $this->assertSame([], $this->curlCalls());
         $this->assertFileDoesNotExist($this->dir.'/ran');
     }

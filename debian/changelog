@@ -1,3 +1,14 @@
+cmprovision4 (2.31.12) trixie; urgency=medium
+
+  * Bundle Utility OS 2026.12.6 for read-only USB Diag. Sample RAM,
+    measure eMMC read speed and report power, PCIe, Wi-Fi and Ethernet.
+  * Show per-check and overall results on the station and in downloaded
+    reports. Keep unavailable checks distinct from a pass.
+  * Align eMMC wear badges and USB Diag thresholds at 50%, 70% and 80%.
+    Keep the more severe spare-block alert and regrade saved readings.
+
+ -- cmprovision contributors <cmprovision@localhost>  Thu, 31 Dec 2026 13:15:00 +0000
+
 cmprovision4 (2.31.11) trixie; urgency=medium
 
   * Show connected USB boards and stalled replies before the first

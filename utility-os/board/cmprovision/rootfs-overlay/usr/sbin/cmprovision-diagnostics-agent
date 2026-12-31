@@ -12,11 +12,12 @@ serial_ok "$DIAG_SERIAL" && uuid_ok "$DIAG_BOOT_ID" || exit 1
 status() {
     current_token=-; bound_target=/dev/mmcblk0
     # The sensor profile has no provisioning run or network delivery deadline.
-    # S99 publishes the last sample only after both checks have finished.
+    # Never publish partially collected checks or a pending comparison.
     if grep -Eq '(^|[[:space:]])cmprovision\.(diagnostics|compare)(=|[[:space:]]|$)' "$DIAG_PROC/cmdline" 2>/dev/null; then
         event=-; context=idle; collected=0; age=0; event_token=-
         if [ "$(cmp_diag_text "$DIAG_STATE/network-stage")" = diagnostics ] &&
            [ "$(cmp_diag_text "$DIAG_STATE/compare")" != requested ] &&
+           [ "$(cmp_diag_text "$DIAG_STATE/sensor-ready")" = ready ] &&
            [ -s "$DIAG_STATE/sensor-ram" ] && [ -s "$DIAG_STATE/sensor-emmc" ]; then
             context=sensor; event=$DIAG_BOOT_ID
         fi

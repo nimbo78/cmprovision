@@ -16,7 +16,7 @@ class ModuleHardware
         $facts['ram_gib'] = $cm->memory_in_gb;
         $hardware = self::fromFacts($facts);
         if (isset($report['prior_emmc']))
-            $hardware = ['wear_saved' => true] + $report['prior_emmc'] + $hardware;
+            $hardware = ['wear_saved' => true] + EmmcHealth::grade($report['prior_emmc']) + $hardware;
         return $hardware;
     }
 

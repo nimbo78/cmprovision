@@ -1003,7 +1003,7 @@ def device_card(p, board, m, stand, index, total, x, y, w, h):
     p.line(ix,fy,ix+inner,fy)
     hardware = board.hardware_lines(m)
     if hardware:
-        ink = details.emmc_badge(m)
+        ink = details.emmc_badge(m, orange="local")
         if ink:
             offset = p.chip(ix,fy+18,"eMMC",ink,14) + 8
         else:
@@ -1076,7 +1076,7 @@ def device_table(p, board, stand, cards, unknown, selected, tick, x, y, w, h):
         location_w = min(p.measure(location,14,"mono")+12,(b-a)*.56)
         stand.draw_location(p,m,a,cy,location_w-6,14)
         name_width = b-a-location_w-15
-        ink = details.emmc_badge(m)
+        ink = details.emmc_badge(m, orange="local")
         if ink:
             badge_w = p.measure("eMMC",14,"bold")+18
             p.chip(b-15-badge_w,cy,"eMMC",ink,14)
@@ -1347,7 +1347,7 @@ def engineer(p, board, stand, m):
         for i,(key,label) in enumerate((("model","Model"),("revision","Revision"),("ram","RAM"),("emmc","eMMC"),
                                         ("wifi","Wi-Fi"),("sku","SKU"))):
             row_y = cy+85+i*31
-            ink = details.emmc_badge(m) if key == "emmc" else None
+            ink = details.emmc_badge(m, orange="local") if key == "emmc" else None
             if ink:
                 p.chip(x+25,row_y,label,ink,16)
             else:

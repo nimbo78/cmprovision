@@ -7,7 +7,9 @@
     <div class="grid">
         <section><h2>Hardware</h2><dl>
             @foreach (array_merge(['serial'=>$report['identity']['serial']], $report['hardware']) as $key => $value)
-                @if (is_scalar($value) || $value === null)
+                @if ($key === 'wear_level')
+                    <div><dt>eMMC wear &amp; spares</dt><dd><x-diagnostic-badge :status="\App\Support\EmmcHealth::status($report['hardware'])" /></dd></div>
+                @elseif ($key !== 'wear_warning' && (is_scalar($value) || $value === null))
                     <div><dt>{{ ['wear'=>'eMMC lifetime used', 'wear_saved'=>'Reading from earlier in this boot', 'emmc_chip'=>'eMMC chip', 'flash'=>'NAND type', 'reserve'=>'Spare blocks'][$key] ?? ucfirst(str_replace('_', ' ', $key)) }}</dt>
                         <dd>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : ($value ?? 'Unknown') }}</dd></div>
                 @endif
@@ -38,6 +40,15 @@
     @endif
     @forelse ($report['diagnostics'] as $observation)
         <section><h2>Diagnostics · {{ $observation['channel'] }}</h2><p class="muted">Received {{ $observation['received_at'] ?? 'time unknown' }} · {{ $observation['context'] }} · may describe another boot</p>
+            @isset($observation['status'])
+                <p><strong>USB Diag</strong> <x-diagnostic-badge :status="$observation['status']" /></p>
+                <dl>
+                    @foreach ($observation['checks'] as $check)
+                        <div><dt>{{ $check['label'] }} <x-diagnostic-badge :status="$check['status']" /></dt><dd>{{ $check['value'] }}</dd></div>
+                    @endforeach
+                </dl>
+                <h3>Recorded readings</h3>
+            @endisset
             <dl>@foreach ($observation['facts'] as $key => $value)<div><dt>{{ str_replace('_', ' ', $key) }}</dt><dd class="mono">{{ $value }}</dd></div>@endforeach</dl>
         </section>
     @empty<section><h2>Diagnostics</h2><p>No diagnostic snapshot was recorded.</p></section>@endforelse

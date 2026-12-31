@@ -1,11 +1,11 @@
 @if (array_key_exists('reserve', $hw))
     @php
-        // One badge covers two independent estimates. A low wear reading must not hide a depleted reserve.
-        $wear = $hw['wear_level'] ?? 'unknown';
-        $chip = match (true) {
-            $wear === 'critical' || $hw['reserve'] === 'Urgent' => 'cmp-chip-fail',
-            $wear === 'warning' || $hw['reserve'] === 'Warning' => 'cmp-chip-stale',
-            $wear === 'normal' => 'cmp-chip-ok',
+        $status = \App\Support\EmmcHealth::status($hw);
+        $chip = match ($status) {
+            'fail' => 'cmp-chip-fail',
+            'critical' => 'cmp-chip-critical',
+            'warning' => 'cmp-chip-stale',
+            'pass' => 'cmp-chip-ok',
             default => 'cmp-chip-idle',
         };
     @endphp
@@ -19,10 +19,13 @@
                 @click="open = $event.pointerType === 'touch' ? !open : true">eMMC</button>
         <span role="tooltip" :id="$id('emmc-tip')" x-cloak x-show="open" x-anchor.fixed.top="open && $refs.badge"
               class="cmp-pop right-auto max-w-[calc(100vw-1rem)] whitespace-normal text-left text-xs font-normal text-fg">
-            <strong class="block text-sm">{{ !empty($hw['wear_saved']) ? 'Last eMMC life used' : 'eMMC life used' }} {{ $hw['wear'] ?? 'unknown' }}</strong>
+            <span class="flex flex-wrap items-center gap-2">
+                <strong class="text-sm">{{ !empty($hw['wear_saved']) ? 'Last eMMC life used' : 'eMMC life used' }} {{ $hw['wear'] ?? 'unknown' }}</strong>
+                <x-diagnostic-badge :status="$status" />
+            </span>
             <span @class(['block', 'font-bold text-neg' => $hw['reserve'] === 'Urgent', 'font-bold text-warn' => $hw['reserve'] === 'Warning'])>Spare blocks · {{ $hw['reserve'] ?? 'Unknown' }}</span>
             <span class="block">{{ $hw['emmc_chip'] ?? 'NAND' }} · {{ $hw['flash'] ?? 'Type unknown' }}</span>
-            <span class="block mt-2 text-fg-muted">Estimated wear. Yellow from 80%, red from 90%. Low spare blocks can also trigger an alert.</span>
+            <span class="block mt-2 text-fg-muted">Estimated wear · Warning from 50%, Critical from 70%, Fail from 80%. Low spare blocks can raise the alert level.</span>
         </span>
     </span>
 @endif

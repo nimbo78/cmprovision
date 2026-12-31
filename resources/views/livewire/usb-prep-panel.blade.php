@@ -64,7 +64,7 @@
                 @if ($diagStatus === 'ready')
                     @if (!$pending)
                         <p class="font-bold">Ready for USB · Read-only</p>
-                        <p>Connect a CM4 with BOOT and OTG set for USB device mode. Leave Ethernet unplugged.</p>
+                        <p>Connect a CM4 with BOOT and OTG set for USB device mode. For an Ethernet link check, use a switch port with PoE off.</p>
                     @endif
                     @if ($diag['full'])
                         <p class="text-fg-muted">Full SHA-256 check · Two reads of eMMC and EEPROM. Keep USB connected until the report arrives.</p>
@@ -75,7 +75,11 @@
                     <p class="text-neg">USB Diag unavailable. Keep modules disconnected. Check the Utility OS and USB services.</p>
                 @endif
                 @if ($diagReport)
-                    <p class="mt-2">Latest report · <a class="text-link hover:underline" href="{{ route('diagnostics', $diagReport->id) }}">{{ ($diagReport->report['facts']['mac'] ?? '') ?: 'View sensor check' }}</a></p>
+                    <p class="mt-2 flex flex-wrap items-center gap-2">
+                        Latest report
+                        <a class="text-link hover:underline" href="{{ route('diagnostics', $diagReport->id) }}">{{ ($diagReport->report['facts']['mac'] ?? '') ?: 'View sensor check' }}</a>
+                        @if ($status = $diagReport->sensorStatus())<x-diagnostic-badge :status="$status" />@endif
+                    </p>
                     @if ($comparison === 'matched')
                         <p class="text-pos">eMMC and EEPROM SHA-256 matched</p>
                     @elseif ($comparison === 'mismatch')
@@ -86,7 +90,7 @@
                 @endif
                 <p id="usb-diag-stop-note" class="mt-2 text-fg-muted">Disconnect the module before Stop. This restores the previous USB boot service.</p>
             @elseif (!$active && $diagnosing)
-                <p><strong>Read-only CM4 check.</strong> Boot into RAM over USB. Sample RAM and eMMC without installing a project or updating EEPROM.</p>
+                <p><strong>Read-only CM4 check.</strong> Test RAM and eMMC read speed. Inspect PCIe, Wi-Fi, Ethernet and power without installing a project or updating EEPROM.</p>
                 <label class="mt-2 flex items-center gap-2">
                     <x-checkbox wire:model="compareStorage" />
                     <span>Compare eMMC and EEPROM with SHA-256 before and after the check (two full reads)</span>

@@ -20,8 +20,10 @@ class CardDetailsTest(unittest.TestCase):
         self.assertEqual("Not fitted (Lite)", details.emmc_label({"emmc":"Not fitted (Lite)"}))
 
     def test_life_colours_and_reserve_warnings(self):
-        for level, ink in (("normal", "good"), ("warning", "warn"), ("critical", "bad"), ("unknown", "muted")):
+        for level, ink in (("normal", "good"), ("warning", "warn"), ("high", "accent"), ("critical", "bad"), ("unknown", "muted")):
             self.assertEqual(ink, details.emmc_ink({"wear_level":level}))
+        self.assertEqual("accent", details.emmc_ink({"wear_level":"high", "reserve":"Warning", "wear_warning":True}))
+        self.assertEqual("bad", details.emmc_ink({"wear_level":"high", "reserve":"Urgent"}))
         self.assertEqual("bad", details.emmc_ink({"wear_level":"normal", "reserve":"Urgent"}))
         self.assertEqual("bad", details.emmc_ink({"wear_level":"critical", "reserve":"Warning"}))
         self.assertEqual("fg", details.emmc_ink({"emmc":"Not fitted (Lite)"}))

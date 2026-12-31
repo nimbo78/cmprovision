@@ -207,7 +207,7 @@ class UsbDiagModeTest extends TestCase
             ->call('startDiagnostics')->assertDontSee('SHA-256 matched')->assertDontSee('Latest report');
         $id = $store('10000000-0000-4000-8000-000000000002');
         $page->call('$refresh')->assertSee('eMMC and EEPROM SHA-256 matched')->assertSee('06:00:00:00:00:02')
-            ->assertSee(route('diagnostics', $id));
+            ->assertSee(route('diagnostics', $id))->assertSee('Partial');
         $this->get(route('diagnostics', $id))->assertOk()->assertSee('Before and after')->assertSee(hash('sha256', 'eeprom'));
         $this->assertSame(0, Cm::count());
     }

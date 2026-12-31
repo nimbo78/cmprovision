@@ -37,6 +37,38 @@ cmp_diag_power() (
     head -c 160 "$diag_power_file"
     rm -f "$diag_power_file"
 )
+# Identify endpoints without loading drivers or associating with a network.
+# An empty, readable PCI bus differs from a kernel without PCI support.
+cmp_diag_buses() (
+    pci=$DIAG_SYS/bus/pci/devices
+    if [ -d "$pci" ]; then
+        count=0
+        for dev in "$pci"/*; do
+            [ -d "$dev" ] || continue
+            class=$(cmp_diag_text "$dev/class")
+            case "$class" in 0x06*|'') continue ;; esac
+            vendor=$(cmp_diag_text "$dev/vendor")
+            device=$(cmp_diag_text "$dev/device")
+            speed=$(cmp_diag_text "$dev/current_link_speed" 2>/dev/null)
+            width=$(cmp_diag_text "$dev/current_link_width" 2>/dev/null)
+            count=$((count+1))
+            echo "pcie_$count=${vendor#0x}:${device#0x} ${class#0x} ${speed%% *} x$width"
+            [ "$count" -lt 8 ] || break
+        done
+        echo "pcie_count=$count"
+    fi
+    for dev in "$DIAG_SYS"/bus/sdio/devices/*; do
+        [ -d "$dev" ] || continue
+        vendor=$(cmp_diag_text "$dev/vendor")
+        device=$(cmp_diag_text "$dev/device")
+        # Some Broadcom functions report the vendor-specific SDIO class.
+        case "$(cmp_diag_text "$dev/class"):$vendor:$device" in
+            0x07:*|*:0x02d0:0xa9bf|*:0x02d0:0x4345|*:0x02d0:0xa9a6)
+                echo "wifi_sdio=${vendor#0x}:${device#0x}"
+                break ;;
+        esac
+    done
+)
 cmp_diag_collect() (
     umask 077
     diag_event=${DIAG_EVENT:-$(cmp_diag_uuid)}
@@ -61,6 +93,15 @@ cmp_diag_collect() (
         if [ "$1" = sensor ] && [ "$diag_stage" = diagnostics ]; then
             echo "ram_sample=$(cmp_diag_text "$DIAG_STATE/sensor-ram")"
             echo "emmc_sample=$(cmp_diag_text "$DIAG_STATE/sensor-emmc")"
+            if [ "$(cmp_diag_text "$DIAG_STATE/sensor-profile")" = extended ]; then
+                echo sensor_profile=extended
+                echo "ram_mib=$(cmp_diag_text "$DIAG_STATE/ram-mib")"
+                echo "read_status=$(cmp_diag_text "$DIAG_STATE/read-status")"
+                echo "read_us=$(cmp_diag_text "$DIAG_STATE/read-us")"
+                diag_initial=$(cmp_diag_text "$DIAG_STATE/power-before")
+                echo "throttled_before=${diag_initial#throttled=}"
+                cmp_diag_buses
+            fi
             if [ "$(cmp_diag_text "$DIAG_STATE/compare")" = complete ]; then
                 echo "compare=sha256"
                 for part in emmc eeprom boot0 boot1; do
