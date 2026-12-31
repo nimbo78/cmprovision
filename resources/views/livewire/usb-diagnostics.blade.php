@@ -22,7 +22,11 @@
                         <td><button wire:click="select({{ $item->id }})" class="font-mono text-link hover:underline">{{ $item->mac ?: 'not reported' }}</button></td>
                         <td class="font-mono text-fg-muted">{{ $item->serial }}</td>
                         <td>{{ $item->received_at->local()->format('d.m.Y H:i:s') }}</td>
-                        <td>{{ \App\Support\ModuleDiagnostics::sensorCheck($item->report) ? 'Sensor check' : $item->report['context'] }}</td>
+                        @if ($status = $item->sensorStatus())
+                            <td>Sensor check <x-diagnostic-badge :status="$status" /></td>
+                        @else
+                            <td>{{ $item->report['context'] }}</td>
+                        @endif
                     </tr>
                 @empty
                     <tr><td colspan="4" class="text-fg-muted">No USB fallback reports received yet.</td></tr>
@@ -35,7 +39,7 @@
         <section class="cmp-card p-4" aria-label="USB diagnostic snapshot">
             @if (\App\Support\ModuleDiagnostics::sensorCheck($row->report))
                 <p class="text-sm font-bold mb-2">Sensor check · read-only USB boot</p>
-                <p class="text-sm text-fg-muted mb-2">The samples cover part of RAM and the beginning, middle and end of eMMC. Ethernet is optional. This check is separate from the last provisioning result.</p>
+                <p class="text-sm text-fg-muted mb-2">This check is separate from provisioning. Ethernet is optional. Detecting a Wi-Fi adapter does not test its radio or network access.</p>
                 @if ($comparison = \App\Support\ModuleDiagnostics::comparison($row->report))
                     <details class="text-sm mb-2">
                         <summary class="cursor-pointer">SHA-256 · {{ $comparison }} · Before and after</summary>

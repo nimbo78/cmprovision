@@ -54,16 +54,19 @@ class EmmcHealthTest extends TestCase
     {
         foreach ([
             ['0x00 0xff', 'unknown', 'cmp-chip-idle', 'unknown'],
-            ['0x06 0x06', 'normal', 'cmp-chip-ok', '50-60%'],
-            ['0x08 0x03', 'normal', 'cmp-chip-ok', '70-80%'],
-            ['0x01 0x09', 'warning', 'cmp-chip-stale', '80-90%'],
+            ['0x05 0x04', 'normal', 'cmp-chip-ok', '40-50%'],
+            ['0x06 0x06', 'warning', 'cmp-chip-stale', '50-60%'],
+            ['0x01 0x07', 'warning', 'cmp-chip-stale', '60-70%'],
+            ['0x08 0x03', 'high', 'cmp-chip-critical', '70-80%'],
+            ['0x01 0x09', 'critical', 'cmp-chip-fail', '80-90%'],
             ['0x0a 0x02', 'critical', 'cmp-chip-fail', '90-100%'],
             ['0x00 0x0b', 'critical', 'cmp-chip-fail', '>100%'],
         ] as [$raw, $level, $chip, $used]) {
             $hw = ModuleHardware::fromFacts($this->report(['life_time'=>$raw])['facts']);
             $this->assertSame($level, $hw['wear_level']);
+            $this->assertSame(!in_array($level, ['unknown', 'normal'], true), $hw['wear_warning']);
             $view = $this->view('livewire.partials.emmc-health', compact('hw'));
-            $view->assertSee($chip)->assertSee('aria-describedby', false)
+            $view->assertSeeHtml('class="cmp-chip '.$chip.' relative')->assertSee('aria-describedby', false)
                 ->assertSeeInOrder(['>eMMC</button>', 'role="tooltip"', 'eMMC life used '.e($used), 'Spare blocks', 'Normal'], false);
             $this->assertSame('eMMC', trim(strip_tags(strstr((string) $view, '</button>', true))));
         }
@@ -72,7 +75,9 @@ class EmmcHealthTest extends TestCase
     public function test_compact_chip_keeps_the_more_severe_spare_block_or_wear_warning(): void
     {
         foreach ([
-            ['0x06 0x06', '0x02', 'Warning', 'cmp-chip-stale'],
+            ['0x01 0x02', '0x02', 'Warning', 'cmp-chip-stale'],
+            ['0x08 0x02', '0x02', 'Warning', 'cmp-chip-critical'],
+            ['0x08 0x02', '0x03', 'Urgent', 'cmp-chip-fail'],
             ['0x06 0x06', '0x03', 'Urgent', 'cmp-chip-fail'],
             ['0x00 0x00', '0x03', 'Urgent', 'cmp-chip-fail'],
             ['0x0a 0x02', '0x02', 'Warning', 'cmp-chip-fail'],
@@ -110,7 +115,10 @@ class EmmcHealthTest extends TestCase
         $this->assertSame('80-90%', $hw['wear']);
         $this->assertTrue($hw['wear_saved']);
         $this->view('livewire.partials.emmc-health', compact('hw'))->assertSee('Last eMMC life used 80-90%');
-        $this->assertSame('warning', $hw['wear_level']);
+        $this->assertSame('critical', $hw['wear_level']);
+        $legacy = $saved;
+        $legacy['prior_emmc']['wear_level'] = 'warning';
+        $this->assertSame($hw, ModuleHardware::forModule(new Cm(['storage_diagnostics'=>$legacy])));
         $this->assertSame('Fitted; not detected', $hw['emmc']);
         $this->assertSame($saved, EmmcHealth::retain($failure, $saved));
         foreach (['boot_id'=>'', 'target'=>'/dev/mmcblk1', 'serial'=>'1000000000aaaaaa',
@@ -153,6 +161,7 @@ class EmmcHealthTest extends TestCase
         $row = app(WallboardSnapshot::class)->current()['modules'][0];
         $this->assertTrue($row['slow_write']);
         $this->assertSame('80-90%', $row['hardware']['wear']);
+        $this->assertSame('critical', $row['hardware']['wear_level']);
         $this->assertSame($row['hardware'], app(ModuleReport::class)->forModule($cm)['hardware']);
         Livewire::test(CmCard::class, ['serial'=>$cm->serial])->assertSee('80-90%')->assertSee('MLC (inferred)')->assertSee('Slow write');
         Livewire::test(Cms::class)->assertSee('80-90%')->assertSee('MLC (inferred)')->assertSee('Slow write');
@@ -162,7 +171,8 @@ class EmmcHealthTest extends TestCase
         Livewire::test(ProvisioningStatus::class)->assertSeeInOrder(['lab-module', '>eMMC</button>'], false);
         Livewire::test(Cms::class)->assertSeeInOrder(['lab-module', '>eMMC</button>', $cm->serial], false);
         $this->get('/cms/'.$cm->mac.'/report/html')->assertOk()->assertSee('eMMC lifetime used')
-            ->assertSee('80-90%')->assertSee('MLC (inferred)');
+            ->assertSee('80-90%')->assertSee('MLC (inferred)')->assertSee('eMMC wear & spares')
+            ->assertSeeHtml('<span class="cmp-chip cmp-chip-fail">Fail</span>')->assertDontSee('Wear warning');
     }
 
     public function test_storage_write_errors_take_priority_over_broken_pipe_and_curl(): void

@@ -33,9 +33,29 @@ class ModuleReport
         foreach (ModuleDiagnostics::FACTS as $key) {
             if (($value = $this->text($report['facts'][$key] ?? null)) !== null) $facts[$key] = $value;
         }
-        return ['channel'=>$channel, 'received_at'=>$received?->toIso8601String(),
+        $observation = ['channel'=>$channel, 'received_at'=>$received?->toIso8601String(),
             'context'=>in_array($report['context'] ?? null, ModuleDiagnostics::CONTEXTS, true) ? $report['context'] : 'unknown',
             'facts'=>$facts];
+        if (ModuleDiagnostics::sensorCheck($report)) {
+            $summary = ModuleDiagnostics::summary($report);
+            $observation['status'] = $summary['status'];
+            if ($comparison = ModuleDiagnostics::comparison($report)) {
+                $observation['comparison'] = $comparison;
+                foreach (array_keys(ModuleDiagnostics::STORAGE_PARTS) as $part) {
+                    foreach (['before', 'after'] as $stage) {
+                        $key = $part.'_'.$stage;
+                        $digest = $report['facts'][$key] ?? null;
+                        if (is_string($digest) && preg_match('/^[0-9a-f]{64}$/D', $digest))
+                            $observation['facts'][$key] = $digest;
+                    }
+                }
+            }
+            // Keep the downloadable report free of raw log lines and issue evidence.
+            foreach ($summary['checks'] as $check)
+                $observation['checks'][] = ['group'=>$check['group'], 'label'=>$check['label'],
+                    'status'=>$check['status'], 'value'=>$this->text($check['value'], 512)];
+        }
+        return $observation;
     }
 
     public function forModule(Cm $cm): array

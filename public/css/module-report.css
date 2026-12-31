@@ -16,6 +16,12 @@ dt { color: var(--muted); }
 dd { margin: 0; text-align: right; overflow-wrap: anywhere; max-width: 70%; }
 .mono { font-family: ui-monospace, monospace; }
 .badge { display: inline-block; border-radius: 20px; padding: 3px 12px; background: var(--accent-soft); color: var(--accent-text); }
+.cmp-chip { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: bold; line-height: 20px; white-space: nowrap; }
+.cmp-chip-ok { background: var(--pos-bg); color: var(--pos-text); }
+.cmp-chip-stale { background: var(--warn-bg); color: var(--warn-text); }
+.cmp-chip-critical { background: var(--critical-bg); color: var(--critical-text); }
+.cmp-chip-fail { background: var(--neg-bg); color: var(--neg-text); }
+.cmp-chip-idle { background: var(--seg); color: var(--seg-text); }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 th { background: var(--head); }

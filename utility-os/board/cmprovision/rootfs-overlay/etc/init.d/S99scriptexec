@@ -93,10 +93,25 @@ if [ -n "$sensor_mode$compare" ]; then
             done
         ) &
     fi
+    # Give the PHY time to negotiate without requesting an address or a project.
+    # The report still travels exclusively over the USB serial channel.
+    diag_eth_up=0
+    diag_link_up() {
+        [ "$diag_eth_up" = 0 ] && [ -d "$SYS/class/net/eth0" ] || return 0
+        if ip link set dev eth0 up; then
+            diag_eth_up=1
+        fi
+    }
+    diag_link_up
+    diag_lib=${CMP_DIAG_LIB:-/usr/lib/cmprovision/module-diagnostics.sh}
+    if [ -r "$diag_lib" ]; then
+        ( . "$diag_lib"; cmp_diag_power ) > "$diag_state/power-before" 2>/dev/null
+    fi
     if [ -n "$compare" ]; then
         echo requested > "$diag_state/compare"
         cmprovision-compare-storage before "$diag_state" || say "Baseline incomplete."
     fi
+    echo extended > "$diag_state/sensor-profile"
     for probe in ram emmc; do
         if [ "$probe" = emmc ]; then
             # Device discovery may finish after userspace has started.
@@ -111,15 +126,39 @@ if [ -n "$sensor_mode$compare" ]; then
                 continue
             fi
         fi
-        result=$(cmprovision-sensor-check "$probe" 2>/dev/null) || result=unavailable
+        sample=$(cmprovision-sensor-check "$probe" 2>/dev/null) || sample=unavailable
+        read -r result detail elapsed <<EOF
+$sample
+EOF
         case "$result" in passed|failed|skipped) ;; *) result=unavailable ;; esac
+        if [ "$probe" = ram ]; then
+            echo "$detail" > "$diag_state/ram-mib"
+            say "RAM sample: $result ($detail MiB, four patterns)"
+        else
+            echo "$detail" > "$diag_state/read-status"
+            echo "$elapsed" > "$diag_state/read-us"
+            say "eMMC sample: $result. Direct read: $detail"
+            if [ "$detail" = passed ]; then
+                awk -v us="$elapsed" 'BEGIN { if (us > 0) printf "cmprovision: 64 MiB at %.1f MiB/s\n", 64000000/us }'
+            fi
+        fi
         echo "$result" > "$diag_state/sensor-$probe"
-        say "$probe sample: $result"
     done
     if [ -n "$compare" ]; then
         cmprovision-compare-storage after "$diag_state" || say "Final comparison incomplete."
         echo complete > "$diag_state/compare"
     fi
+    # eth0 may appear during the probes. Allow brief negotiation, even on a quick check.
+    tries=0
+    while :; do
+        diag_link_up
+        [ "$diag_eth_up" = 1 ] && [ "$(text "$SYS/class/net/eth0/carrier" 2>/dev/null)" = 1 ] && break
+        [ "$tries" -lt 3 ] || break
+        sleep 1
+        tries=$((tries+1))
+    done
+    [ "$diag_eth_up" = 1 ] || say "Ethernet link check unavailable."
+    echo ready > "$diag_state/sensor-ready"
     say "Check the USB diagnostics report on the station."
     exit 0
 fi

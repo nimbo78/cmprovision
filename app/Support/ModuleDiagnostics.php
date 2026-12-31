@@ -19,7 +19,7 @@ class ModuleDiagnostics
         'architecture', 'utility_os', 'boot_mode', 'bootloader_version', 'temperature_mc', 'thermal_sensor', 'thermal_trip_mc',
         'mem_total_kb', 'mem_available_kb', 'uptime_seconds', 'ethernet', 'eth_carrier', 'eth_operstate', 'eth_speed_mbps',
         'eth_duplex', 'eth_rx_errors', 'eth_tx_errors', 'eth_rx_dropped', 'eth_tx_dropped',
-        'ram_sample', 'emmc_sample', 'wifi_phy', 'compare'];
+        'ram_sample', 'emmc_sample', 'wifi_phy', 'compare', 'emmc_read_mib_s', ...SensorChecks::FIELDS];
     const STORAGE_PARTS = ['emmc' => 'eMMC', 'boot0' => 'boot0', 'boot1' => 'boot1', 'eeprom' => 'EEPROM'];
     const CONTEXTS = ['discovery', 'startup', 'failure', 'complete', 'manual', 'sensor'];
 
@@ -85,6 +85,7 @@ class ModuleDiagnostics
         } else {
             unset($facts['ram_sample'], $facts['emmc_sample'], $facts['wifi_phy']);
         }
+        SensorChecks::normalize($facts, $context === 'sensor');
         if ($context !== 'sensor' || ($facts['compare'] ?? '') !== 'sha256') unset($facts['compare']);
         foreach (self::STORAGE_PARTS as $part => $label) {
             foreach (['before', 'after'] as $stage) {
@@ -208,6 +209,9 @@ class ModuleDiagnostics
         $facts = $report['facts'];
         $kernel = $report['sections']['kernel'];
         $missing = $facts['block'] === 'missing';
+        $sensor = self::sensorCheck($report);
+        $liteWithoutMedia = $sensor && $missing && $facts['target'] === '/dev/mmcblk0'
+            && ModuleHardware::fromFacts($facts)['emmc'] === ModuleHardware::EMMC_NOT_FITTED;
         $issues = [];
         $add = function ($code, $severity, $title, $advice, $evidence = '', $group = 'storage') use (&$issues) {
             $issues[] = compact('code', 'severity', 'title', 'advice', 'evidence', 'group');
@@ -217,7 +221,7 @@ class ModuleDiagnostics
             $add('mmc_busy', $missing ? 'error' : 'warning', $missing ? 'MMC storage did not initialize' : 'MMC initialization errors were reported',
                 'The MMC controller reports that the card stays busy. Fully power off the module, check its seating and power supply, '
                 .'then compare with a known working module or card. This alone does not prove that the eMMC is faulty.', $busy);
-        elseif ($missing)
+        elseif ($missing && !$liteWithoutMedia)
             $add('storage_missing', 'error', 'Configured storage was not detected',
                 'Check the storage path in the project. A CM4 Lite needs a microSD card; a CM4 with eMMC uses its on-module storage. '
                 .'Fully power off before checking the card or module seating, then test with a stable power supply.', $facts['target']);
@@ -236,9 +240,11 @@ class ModuleDiagnostics
         if (($facts['readonly'] ?? '') === '1')
             $add('read_only', 'error', 'Storage reports read-only',
                 'The kernel reports this block device as read-only. Check card write protection and the device state before retrying a write.');
-        if ($facts['throttled'] !== 'unknown')
+        $initialFlags = self::sensorCheck($report) ? hexdec($facts['throttled_before'] ?? '0') : 0;
+        if ($facts['throttled'] !== 'unknown' || $initialFlags)
         {
-            $flags = hexdec($facts['throttled']);
+            $flags = $facts['throttled'] === 'unknown' ? 0 : hexdec($facts['throttled']);
+            $flags |= ($initialFlags & 0xf0000) | (($initialFlags & 0xf) << 16);
             if ($flags & 0x10001)
                 $add('undervoltage', 'warning', ($flags & 1) ? 'Undervoltage is reported now' : 'Undervoltage was reported since boot',
                     'Check the power supply, cable and powered USB hub. These firmware flags do not measure the eMMC supply directly.', $facts['throttled'], 'power');
@@ -264,7 +270,6 @@ class ModuleDiagnostics
         if (preg_match('/^.*(?:Out of memory: Killed process|oom-kill:|invoked oom-killer).*$/mi', $kernel, $match))
             $add('oom', 'warning', 'The kernel reported an out-of-memory event',
                 'A process exhausted available memory during this boot. Inspect the workload; this message does not prove a defective RAM chip.', trim($match[0]), 'memory');
-        $sensor = self::sensorCheck($report);
         $comparison = self::comparison($report);
         if ($comparison === 'mismatch')
             $add('storage_changed', 'error', 'Storage SHA-256 mismatch', 'Compare both reads in the USB report before using the board.');
@@ -273,6 +278,12 @@ class ModuleDiagnostics
         if ($sensor && ($facts['emmc_sample'] ?? '') === 'failed')
             $add('emmc_sample', 'error', 'eMMC sample read failed',
                 'Check power and repeat the read with the module seated securely. A failed read does not identify the faulty component.');
+        if ($sensor && ($facts['read_status'] ?? '') === 'failed')
+            $add('emmc_read', 'error', 'eMMC direct read failed',
+                'The sequential read did not complete. Check power and the kernel log before repeating the test.', '', 'read');
+        if ($sensor && (self::reading($facts, 'eth_rx_errors') > 0 || self::reading($facts, 'eth_tx_errors') > 0))
+            $add('ethernet_errors', 'warning', 'Ethernet errors reported',
+                'Check the cable and switch port. Counters cover the current boot.', '', 'network');
         if ($sensor && ($facts['ram_sample'] ?? '') === 'failed')
             $add('ram_sample', 'error', 'RAM sample mismatch',
                 'Repeat the memory check with stable power before setting the module aside.', '', 'memory');
@@ -291,15 +302,47 @@ class ModuleDiagnostics
             $add('network_boot_wait', 'warning', $facts['network_stage'] === 'dhcp' ? 'DHCP has not completed' : 'The provisioning script has not been obtained',
                 'Check DHCP/TFTP and HTTP service logs on the provisioner. This is the last boot stage recorded by the utility OS, not a hardware-failure verdict.',
                 'stage='.$facts['network_stage'].'; HTTP='.($facts['last_http_code'] ?? 'not reported').'; curl='.($facts['last_curl_exit'] ?? 'not reported'), 'network');
-        if (EmmcHealth::inventory($facts)['wear_warning'] ?? false)
-            $add('emmc_wear', 'warning', 'eMMC reports a wear warning',
-                'The eMMC lifetime or reserved-block estimate is near its limit. Plan a replacement and retain the diagnostic report.',
+        $health = EmmcHealth::inventory($facts);
+        $wearStatus = EmmcHealth::status($health);
+        if ($health['wear_warning'] ?? false) {
+            $add('emmc_wear', $wearStatus === 'fail' ? 'error' : 'warning',
+                'eMMC life used '.($health['wear'] ?? 'unknown').' · spare blocks '.($health['reserve'] ?? 'unknown'),
+                match ($wearStatus) {
+                    'fail' => 'Check the module before reuse. Estimated wear reached 80% or the spare-block reserve is urgent.',
+                    'critical' => 'Estimated wear reached 70%. Plan a replacement before the 80% limit.',
+                    default => 'Monitor wear and spare blocks. The warning starts at 50% used or a low spare-block reserve.',
+                },
                 'life_time='.($facts['life_time'] ?? 'not reported').'; pre_eol_info='.($facts['pre_eol_info'] ?? 'not reported'));
+        }
         if ($onlyGroup !== null)
             $issues = array_values(array_filter($issues, fn ($issue) => $issue['group'] === $onlyGroup));
         $severity = collect($issues)->contains('severity', 'error') ? 'error' : ($issues ? 'warning' : 'info');
-        return ['title' => $issues[0]['title'] ?? ($onlyGroup === 'storage' ? ($facts['block'] === 'present' ? 'Storage detected' : 'Storage status not reported') : 'No recognized warnings'),
-            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues, $sensor, $comparison)];
+        if ($sensor)
+            $issues = collect($issues)->sortBy(fn ($issue) => match (true) {
+                $issue['severity'] === 'error' => 0,
+                $issue['code'] === 'emmc_wear' && $wearStatus === 'critical' => 1,
+                default => 2,
+            })->values()->all();
+        $summary = ['title' => $issues[0]['title'] ?? ($onlyGroup === 'storage' ? ($facts['block'] === 'present' ? 'Storage detected' : 'Storage status not reported') : 'No recognized warnings'),
+            'severity' => $severity, 'issues' => $issues, 'checks' => self::checks($facts, $issues, $sensor, $comparison, $health, $liteWithoutMedia)];
+        if ($sensor && $onlyGroup === null) {
+            $counts = array_count_values(array_column($summary['checks'], 'status'));
+            $summary['status'] = match (true) {
+                isset($counts['fail']) => 'fail',
+                isset($counts['critical']) => 'critical',
+                isset($counts['warning']) => 'warning',
+                isset($counts['not_tested']) => 'partial',
+                default => 'pass',
+            };
+            $parts = [];
+            foreach (['pass' => 'passed', 'warning' => 'warning', 'critical' => 'critical', 'fail' => 'failed', 'not_tested' => 'not tested'] as $status => $label) {
+                if (!isset($counts[$status])) continue;
+                if ($status === 'warning' && $counts[$status] > 1) $label .= 's';
+                $parts[] = $counts[$status].' '.$label;
+            }
+            $summary['breakdown'] = implode(' · ', $parts);
+        }
+        return $summary;
     }
 
     protected static function reading(array $facts, string $key): ?float
@@ -323,7 +366,7 @@ class ModuleDiagnostics
             '00000004' => 'USB mass storage', '00000006' => 'NVMe'][$value ?? ''] ?? 'not reported';
     }
 
-    protected static function checks(array $facts, array $issues, bool $sensor, ?string $comparison): array
+    protected static function checks(array $facts, array $issues, bool $sensor, ?string $comparison, array $health, bool $liteWithoutMedia): array
     {
         $temperature = self::reading($facts, 'temperature_mc');
         $total = self::reading($facts, 'mem_total_kb');
@@ -347,25 +390,60 @@ class ModuleDiagnostics
             'boot' => ['Boot & system', self::bootMode($facts['boot_mode'] ?? null).' · kernel '.($facts['kernel'] ?? 'not reported')],
         ];
         if ($sensor) {
-            if ($comparison === 'matched')
-                $values['storage'][1] .= ' · eMMC and EEPROM SHA-256 matched';
+            if ($liteWithoutMedia)
+                $values['storage'][1] = 'CM4 Lite · no onboard eMMC or card detected';
+            // A quiet log alone cannot prove that a test ran.
+            $tested = [
+                'storage' => !$liteWithoutMedia && ($facts['emmc_sample'] ?? '') === 'passed',
+                'memory' => ($facts['ram_sample'] ?? '') === 'passed',
+                'power' => ($facts['throttled'] ?? 'unknown') !== 'unknown' && $temperature !== null,
+                'network' => ($facts['ethernet'] ?? '') === 'present' && ($facts['eth_carrier'] ?? '') === '1',
+                'read' => ($facts['read_status'] ?? '') === 'passed' && isset($facts['emmc_read_mib_s']),
+            ];
+            $values['storage'][1] .= match ($comparison) {
+                'matched' => ' · eMMC and EEPROM SHA-256 matched',
+                'mismatch' => ' · Storage SHA-256 mismatch',
+                'incomplete' => ' · Incomplete storage comparison',
+                default => '',
+            };
             $values['storage'][1] .= ' · '.match ($facts['emmc_sample'] ?? '') {
                 'passed' => '3 × 64 KiB read', 'failed' => 'Read failed', 'skipped' => 'eMMC check skipped',
                 default => 'eMMC check unavailable',
             };
-            $values['memory'][1] .= ' · '.match ($facts['ram_sample'] ?? '') {
-                'passed' => '8 MiB passed', 'failed' => '8 MiB mismatch', 'skipped' => 'RAM check skipped',
-                default => 'RAM check unavailable',
-            };
-            $values['wifi'] = ['Wi-Fi', ($facts['wifi_phy'] ?? '') === 'detected'
-                ? 'Wi-Fi radio detected · scan not tested' : 'Radio detection unavailable'];
+            if ($health)
+                $values['storage'][1] .= ' · eMMC life used '.($health['wear'] ?? 'unknown').' · spare blocks '.($health['reserve'] ?? 'unknown');
+            if (($facts['sensor_profile'] ?? '') === 'extended') {
+                if (EmmcHealth::status($health) === 'not_tested') {
+                    if ($tested['storage'] && !$health)
+                        $values['storage'][1] .= ' · eMMC life used unknown';
+                    $tested['storage'] = false;
+                }
+                $tested += SensorChecks::details($facts, $values);
+            } else {
+                $values['memory'][1] .= ' · '.match ($facts['ram_sample'] ?? '') {
+                    'passed' => '8 MiB passed', 'failed' => '8 MiB mismatch', 'skipped' => 'RAM check skipped',
+                    default => 'RAM check unavailable',
+                };
+                $tested['wifi'] = ($facts['wifi_phy'] ?? '') === 'detected';
+                $values['wifi'] = ['Wi-Fi detection', $tested['wifi']
+                    ? 'Wi-Fi radio detected · scan not tested' : 'Radio detection unavailable'];
+            }
         }
         $checks = [];
         foreach ($values as $group => [$label, $value])
         {
             $warnings = array_values(array_filter($issues, fn ($issue) => $issue['group'] === $group));
             $severity = collect($warnings)->contains('severity', 'error') ? 'error' : ($warnings ? 'warning' : 'info');
-            $checks[] = compact('group', 'label', 'value', 'severity');
+            $check = compact('group', 'label', 'value', 'severity');
+            if ($sensor) {
+                $check['status'] = match (true) {
+                    $severity === 'error' => 'fail',
+                    $group === 'storage' && EmmcHealth::status($health) === 'critical' => 'critical',
+                    $severity === 'warning' => 'warning',
+                    default => $group === 'boot' ? 'info' : (!empty($tested[$group]) ? 'pass' : 'not_tested'),
+                };
+            }
+            $checks[] = $check;
         }
         return $checks;
     }
@@ -381,6 +459,12 @@ class ModuleDiagnostics
         $text = "cmprovision module diagnostics\nSerial: ".$serial."\nReceived: ".$received."\n";
         $text .= 'Source: '.($report['source'] ?? 'ethernet')."\nContext: ".$report['context']."\n";
         if (isset($report['collected_at'])) $text .= 'Collected (approx.): '.$report['collected_at']."\n";
+        if (self::sensorCheck($report)) {
+            $summary = self::summary($report);
+            $text .= 'USB Diag: '.ucfirst($summary['status'])."\n";
+            foreach ($summary['checks'] as $check)
+                $text .= '['.ucfirst(str_replace('_', ' ', $check['status'])).'] '.$check['label'].' · '.$check['value']."\n";
+        }
         $text .= 'EEPROM before: '.($before ?? 'not reported')."\nEEPROM after: ".($after ?? 'not reported')."\n";
         foreach ($report['facts'] as $key => $value)
             $text .= $key.'='.$value."\n";

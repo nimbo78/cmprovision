@@ -6,7 +6,7 @@ From 2.31.0 the station serves a 64-bit Utility OS over both Ethernet (TFTP) and
 
 The package includes `scriptexecute64/`, built from `utility-os/` with Buildroot. The same link, `/var/lib/cmprovision/etc/boot`, selects the network files and the USB ramdisk in `usb/`. See **Settings → Provisioning → Utility OS** for the selected version. To change it on an idle station, use **Settings → Updates → Utility OS**.
 
-[USB Diag](module-diagnostics.md) in cmprovision 2.31.11 builds a temporary boot profile from the bundled Utility OS 2026.12.5. The profile runs the CM4 sensor check in RAM and optionally compares the eMMC and EEPROM digests. It leaves the normal boot selection in place.
+[USB Diag](module-diagnostics.md) in cmprovision 2.31.12 builds a temporary boot profile from the bundled Utility OS 2026.12.6. It runs the CM4 checks in RAM, measures eMMC read speed and reports PCIe, Wi-Fi, Ethernet and power observations. The optional full audit compares eMMC and EEPROM digests. The normal boot selection stays in place.
 
 For ordinary [USB fallback](usb-prep.md#usb-fallback), check the selected version in Settings. From 2026.12.5 a CM4 can reconnect its own USB interface once if the station remains unreachable after USB configuration. This requires a new boot of the module.
 

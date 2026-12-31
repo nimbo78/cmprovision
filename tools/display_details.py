@@ -145,14 +145,18 @@ def emmc_ink(hw):
     hw = record(hw)
     if hw.get("wear_level") == "critical" or hw.get("reserve") == "Urgent":
         return "bad"
+    if hw.get("wear_level") == "high":
+        return "accent"
     if hw.get("wear_warning") or hw.get("wear_level") == "warning" or hw.get("reserve") == "Warning":
         return "warn"
     return {"normal": "good", "unknown": "muted"}.get(hw.get("wear_level"), "fg")
 
 
-def emmc_badge(device):
+def emmc_badge(device, *, orange="accent"):
     """Omit the badge for snapshots without health data, even if capacity is known."""
     ink = emmc_ink(record(device).get("hardware"))
+    if ink == "accent":
+        return orange
     return None if ink == "fg" else ink
 
 

@@ -77,6 +77,245 @@ class UsbDiagnosticsTest extends TestCase
         $receiver->status($m);
     }
 
+    private function extendedReport(string $details): int
+    {
+        $m = $this->metadata(['context' => 'sensor', 'event_id' => self::BOOT]);
+        $bytes = str_replace("network_stage=waiting_link\nethernet=present\neth_carrier=0",
+            "network_stage=diagnostics\nsensor_profile=extended\ncard_type=MMC\nethernet=present\n".$details, $this->bytes($m));
+        return app(UsbDiagnostics::class)->accept($this->input($m, $bytes))['id'];
+    }
+
+    public function test_extended_sensor_measurements_reach_the_page_and_export_without_a_production_attempt(): void
+    {
+        $id = $this->extendedReport("ram_sample=passed\nram_mib=128\nemmc_sample=passed\nread_status=passed\nread_us=800000\n"
+            ."pcie_count=2\npcie_1=8086:2723 028000 5.0 x1\npcie_2=abcd:1234 010802 Unknown x0\nwifi_sdio=02d0:a9bf\n"
+            ."eth_carrier=1\neth_speed_mbps=1000\neth_duplex=full\neth_rx_errors=0\neth_tx_errors=0\nthrottled_before=0x0");
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)->assertOk()
+            ->assertSee('128 MiB passed')->assertSee('4 patterns')->assertSee('80.0 MiB/s')
+            ->assertSee('5.0 GT/s ×1')->assertSee('abcd:1234')->assertSee('Intel AX200')
+            ->assertSee('SDIO 02d0:a9bf')->assertSee('1000 Mbps')->assertSee('full duplex')
+            ->assertSee('No undervoltage reported')->assertSee('No radio interface exposed')->assertDontSee('Wi-Fi radio detected');
+        $this->get('/diagnostics/'.$id.'/report/json')->assertOk()
+            ->assertJsonPath('diagnostics.0.facts.emmc_read_mib_s', '80.0')
+            ->assertJsonPath('diagnostics.0.facts.ram_mib', '128')
+            ->assertJsonPath('diagnostics.0.facts.pcie_count', '2');
+        $this->assertSame(0, Cm::count());
+    }
+
+    public function test_unavailable_or_malformed_samples_do_not_claim_health_or_speed(): void
+    {
+        $id = $this->extendedReport("ram_sample=passed\nram_mib=9000\nemmc_sample=passed\nread_status=passed\nread_us=0\n"
+            ."pcie_count=1\npcie_1=8086:2723 010802 5.0 x1\npcie_2=8086:2725 028000 5.0 x1\nwifi_sdio=broken\n"
+            ."eth_carrier=0\nthrottled=unknown\nthrottled_before=unknown\nemmc_read_mib_s=999");
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)->assertOk()
+            ->assertSee('RAM check unavailable')->assertSee('Speed unavailable')
+            ->assertSee('Link down')->assertDontSee('Ethernet link was down at collection')
+            ->assertDontSee('Intel AX')->assertDontSee('MiB/s')->assertDontSee('No undervoltage reported');
+        $facts = UsbDiagnosticReport::findOrFail($id)->report['facts'];
+        $this->assertArrayNotHasKey('emmc_read_mib_s', $facts);
+        $this->assertArrayNotHasKey('pcie_2', $facts);
+    }
+
+    public function test_read_failure_and_power_and_ethernet_warnings_are_independent(): void
+    {
+        $id = $this->extendedReport("ram_sample=skipped\nemmc_sample=passed\nread_status=failed\nread_us=200000\n"
+            ."pcie_count=0\neth_carrier=1\neth_rx_errors=2\nthrottled_before=0x0\nthrottled=0x50000");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        $summary = ModuleDiagnostics::summary($report);
+        $this->assertSame('error', $summary['severity']);
+        $this->assertSame('eMMC direct read failed', $summary['title']);
+        $this->assertSame('fail', $summary['status']);
+        $this->assertSame('fail', array_column($summary['checks'], 'status', 'group')['read']);
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)
+            ->assertOk()->assertSee('2 warnings')->assertSee('1 failed')->assertSee('cmp-chip-fail');
+        $this->assertContains('ethernet_errors', array_column($summary['issues'], 'code'));
+        $this->assertContains('undervoltage', array_column($summary['issues'], 'code'));
+        $this->assertArrayNotHasKey('emmc_read_mib_s', $report['facts']);
+        $this->assertStringContainsString('No endpoint detected', collect($summary['checks'])->keyBy('group')['pcie']['value']);
+    }
+
+    public function test_power_history_is_not_confused_with_a_new_or_current_voltage_drop(): void
+    {
+        $id = $this->extendedReport("throttled_before=0x50000\nthrottled=0x50000\neth_carrier=0\nwifi_phy=detected");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        $checks = static fn ($report) => collect(ModuleDiagnostics::summary($report)['checks'])->keyBy('group');
+        $this->assertStringContainsString('Undervoltage before checks', $checks($report)['power']['value']);
+        $this->assertStringContainsString('Wi-Fi radio detected', $checks($report)['wifi']['value']);
+        $report['facts']['throttled_before'] = '0x0';
+        $this->assertStringContainsString('Undervoltage during checks', $checks($report)['power']['value']);
+        $report['facts']['throttled'] = '0x50005';
+        $this->assertStringContainsString('Undervoltage now', $checks($report)['power']['value']);
+        unset($report['facts']['throttled_before']);
+        $report['facts']['throttled'] = '0x50000';
+        $this->assertStringContainsString('Undervoltage since boot', $checks($report)['power']['value']);
+    }
+
+    public function test_only_completed_sensor_checks_pass_and_downloads_use_the_same_results(): void
+    {
+        $id = $this->extendedReport("ram_sample=passed\nram_mib=64\nemmc_sample=passed\nread_status=passed\nread_us=800000\n"
+            ."life_time=0x01 0x00\npre_eol_info=0x01\n"
+            ."pcie_count=1\npcie_1=8086:2723 028000 5.0 x1\neth_carrier=1\neth_speed_mbps=1000\neth_duplex=full\n"
+            ."eth_rx_errors=0\neth_tx_errors=0\nthrottled_before=0x0\ntemperature_mc=42000");
+        $row = UsbDiagnosticReport::findOrFail($id);
+        $result = ModuleDiagnostics::summary($row->report);
+        $this->assertSame('pass', $result['status']);
+        $checks = array_column($result['checks'], 'status', 'group');
+        foreach (['storage', 'memory', 'power', 'read', 'pcie', 'network', 'wifi'] as $group)
+            $this->assertSame('pass', $checks[$group], $group);
+        $this->assertSame('info', $checks['boot']);
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)
+            ->assertOk()->assertSee('Pass')->assertSee('7 passed')->assertSee('Wi-Fi detection')->assertSee('RF not tested');
+        $this->get('/diagnostics/'.$id.'/report/html')->assertOk()->assertSee('Pass')->assertSee('Wi-Fi detection');
+        $this->get('/diagnostics/'.$id.'/report/json')->assertOk()
+            ->assertJsonPath('diagnostics.0.status', 'pass')->assertJsonPath('diagnostics.0.checks.0.status', 'pass');
+        $this->assertStringContainsString('[Pass] Memory', ModuleDiagnostics::format($row->report, self::SERIAL, null));
+    }
+
+    public function test_an_extended_storage_pass_requires_known_wear_even_when_reads_succeed(): void
+    {
+        $id = $this->extendedReport("emmc_sample=passed\nread_status=passed\nread_us=800000\npre_eol_info=0x01");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        foreach ([null, '0x00 0x00'] as $wear) {
+            $report['facts']['life_time'] = $wear;
+            $result = ModuleDiagnostics::summary($report);
+            $checks = array_column($result['checks'], null, 'group');
+            $this->assertSame('not_tested', $checks['storage']['status']);
+            $this->assertStringContainsString('3 × 64 KiB read', $checks['storage']['value']);
+            $this->assertSame('pass', $checks['read']['status']);
+        }
+        unset($report['facts']['sensor_profile']);
+        $this->assertSame('pass', array_column(ModuleDiagnostics::summary($report)['checks'], 'status', 'group')['storage']);
+    }
+
+    public function test_only_confirmed_lite_without_media_can_skip_missing_storage_in_usb_diagnostics(): void
+    {
+        $id = $this->extendedReport("revision_code=d03140\nboard_revision_ext=80000000\nemmc=not_detected\nemmc_sample=skipped");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        unset($report['facts']['card_type']);
+        $report['facts']['block'] = 'missing';
+        $result = ModuleDiagnostics::summary($report);
+        $this->assertSame('not_tested', array_column($result['checks'], 'status', 'group')['storage']);
+        $this->assertSame('partial', $result['status']);
+        $this->assertNotContains('storage_missing', array_column($result['issues'], 'code'));
+        $report['facts']['emmc_sample'] = 'failed';
+        $this->assertSame('fail', ModuleDiagnostics::summary($report)['status']);
+        $report['facts']['emmc_sample'] = 'skipped';
+        $report['facts']['board_revision_ext'] = '00000000';
+        $this->assertSame('fail', ModuleDiagnostics::summary($report)['status']);
+        $report['facts']['board_revision_ext'] = '80000000';
+        $report['context'] = 'discovery';
+        $this->assertContains('storage_missing', array_column(ModuleDiagnostics::summary($report)['issues'], 'code'));
+    }
+
+    public function test_usb_wear_limits_apply_even_to_a_successful_read_and_keep_the_worst_result(): void
+    {
+        $id = $this->extendedReport("emmc_sample=passed\nlife_time=0x08 0x04\npre_eol_info=0x02\n"
+            ."read_status=passed\nread_us=800000\nthrottled=0x10000");
+        $report = UsbDiagnosticReport::findOrFail($id)->report;
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)
+            ->assertOk()->assertSee('Critical')->assertSee('1 critical')->assertSee('cmp-chip-critical')
+            ->assertSee('eMMC life used 70-80%')->assertSee('80.0 MiB/s');
+        $this->get('/diagnostics/'.$id.'/report/html')->assertOk()
+            ->assertSeeHtml('<span class="cmp-chip cmp-chip-critical">Critical</span>')->assertSee('eMMC life used 70-80%');
+        $this->get('/diagnostics/'.$id.'/report/json')->assertOk()
+            ->assertJsonPath('diagnostics.0.status', 'critical')->assertJsonPath('diagnostics.0.checks.0.status', 'critical');
+        $this->assertStringContainsString('[Critical] Storage', ModuleDiagnostics::format($report, self::SERIAL, null));
+        $this->assertSame('emmc_wear', ModuleDiagnostics::summary($report)['issues'][0]['code']);
+
+        foreach ([
+            ['0x05', '0x01', 'pass'], ['0x06', '0x01', 'warning'], ['0x07', '0x01', 'warning'],
+            ['0x08', '0x02', 'critical'], ['0x08', '0x03', 'fail'], ['0x09', '0x01', 'fail'],
+            ['0x0a', '0x01', 'fail'], ['0x0b', '0x01', 'fail'],
+        ] as [$band, $spares, $expected]) {
+            $report['facts']['life_time'] = '0x01 '.$band;
+            $report['facts']['pre_eol_info'] = $spares;
+            $result = ModuleDiagnostics::summary($report);
+            $checks = array_column($result['checks'], 'status', 'group');
+            $this->assertSame($expected, $checks['storage'], $band);
+            $this->assertSame('pass', $checks['read']);
+            $this->assertSame($expected === 'pass' ? 'warning' : $expected, $result['status']);
+        }
+        $report['facts']['life_time'] = '0x08 0x00';
+        $report['facts']['emmc_sample'] = 'failed';
+        $result = ModuleDiagnostics::summary($report);
+        $this->assertSame('fail', $result['status']);
+        $this->assertSame('emmc_sample', $result['issues'][0]['code']);
+        $this->assertSame(0, Cm::count());
+    }
+
+    public function test_disconnected_or_unavailable_checks_are_neutral_and_never_appear_as_passed(): void
+    {
+        $id = $this->extendedReport("eth_carrier=0\nram_sample=skipped\nemmc_sample=passed\nread_status=unavailable\n"
+            ."life_time=0x01 0x00\npre_eol_info=0x01\n"
+            ."pcie_count=1\npcie_1=abcd:1234 028000 Unknown x0\nthrottled=unknown");
+        $result = ModuleDiagnostics::summary(UsbDiagnosticReport::findOrFail($id)->report);
+        $this->assertSame('partial', $result['status']);
+        $checks = array_column($result['checks'], 'status', 'group');
+        foreach (['read', 'network', 'memory', 'pcie', 'power', 'wifi'] as $group)
+            $this->assertSame('not_tested', $checks[$group], $group);
+        $this->assertSame('pass', $checks['storage']);
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)
+            ->assertOk()->assertSee('Partial')->assertSee('Not tested')->assertSee('6 not tested');
+    }
+
+    public function test_worst_check_wins_and_storage_comparison_is_counted_even_if_the_sample_passed(): void
+    {
+        $id = $this->extendedReport("ram_sample=passed\nram_mib=16\nemmc_sample=passed\neth_carrier=0\nthrottled=0x50000\ncompare=sha256");
+        $row = UsbDiagnosticReport::findOrFail($id);
+        $report = $row->report;
+        $this->assertSame('warning', ModuleDiagnostics::summary($report)['status']);
+        $this->actingAs(User::factory()->create())->get('/diagnostics/'.$id)->assertOk()->assertSee('Warning');
+        foreach (ModuleDiagnostics::STORAGE_PARTS as $part => $name)
+            $report['facts'][$part.'_before'] = $report['facts'][$part.'_after'] = str_repeat('a', 64);
+        $report['facts']['boot1_after'] = str_repeat('b', 64);
+        $result = ModuleDiagnostics::summary($report);
+        $this->assertSame('fail', $result['status']);
+        $checks = array_column($result['checks'], 'status', 'group');
+        $this->assertSame('fail', $checks['storage']);
+        $this->assertSame('warning', $checks['power']);
+        $this->assertSame('pass', $checks['memory']);
+        $this->assertSame('not_tested', $checks['network']);
+        $this->assertStringContainsString('[Fail] Storage', ModuleDiagnostics::format($report, self::SERIAL, null));
+    }
+
+    public function test_export_includes_only_verified_format_digests_and_no_raw_issue_evidence(): void
+    {
+        $fields = "compare=sha256\neth_carrier=0\nemmc_sample=passed\n";
+        $expected = [];
+        foreach (ModuleDiagnostics::STORAGE_PARTS as $region => $label) {
+            foreach (['before', 'after'] as $pass) {
+                $key = $region.'_'.$pass;
+                $expected[$key] = hash('sha256', $region);
+                $fields .= $key.'='.$expected[$key]."\n";
+            }
+        }
+        $id = $this->extendedReport($fields);
+        $this->actingAs(User::factory()->create());
+        $url = '/diagnostics/'.$id.'/report/';
+        $json = $this->get($url.'json')->assertOk()->json('diagnostics.0');
+        $this->assertSame('matched', $json['comparison']);
+        foreach ($expected as $key => $hash) $this->assertSame($hash, $json['facts'][$key]);
+        $this->get($url.'html')->assertOk()->assertSee($expected['boot0_after']);
+        $row = UsbDiagnosticReport::findOrFail($id);
+        $report = $row->report;
+        $report['facts']['emmc_before'] = 'private-sentinel';
+        $report['facts']['other_before'] = 'private-sentinel';
+        $report['sections']['kernel'] = 'eth0 tx timeout private-sentinel';
+        $row->update(['report' => $report]);
+        $this->get($url.'json')->assertOk()->assertDontSee('private-sentinel')
+            ->assertJsonPath('diagnostics.0.comparison', 'incomplete')
+            ->assertJsonPath('diagnostics.0.status', 'warning');
+    }
+
+    public function test_extended_fields_are_ignored_on_regular_reports(): void
+    {
+        $report = ModuleDiagnostics::parse(str_replace('[kernel]', "sensor_profile=extended\nread_us=1250000\n"
+            ."ram_mib=128\npcie_count=1\npcie_1=8086:2725 028000 5.0 x1\n[kernel]", $this->bytes($this->metadata())));
+        $this->assertArrayNotHasKey('status', ModuleDiagnostics::summary($report));
+        foreach (['sensor_profile', 'read_us', 'ram_mib', 'pcie_count', 'pcie_1'] as $name)
+            $this->assertArrayNotHasKey($name, $report['facts']);
+    }
+
     public function test_usb_waits_for_ethernet_and_does_not_duplicate_a_delivered_report()
     {
         $receiver = app(UsbDiagnostics::class);

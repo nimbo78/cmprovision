@@ -8,6 +8,8 @@ use App\Models\Cm;
    not proof of authenticity. A catalogue SKU is always inferred, never read from a product label. */
 class ModuleHardware
 {
+    public const EMMC_NOT_FITTED = 'Not fitted (Lite)';
+
     public static function forModule(Cm $cm): array
     {
         $report = $cm->storage_diagnostics;
@@ -16,7 +18,7 @@ class ModuleHardware
         $facts['ram_gib'] = $cm->memory_in_gb;
         $hardware = self::fromFacts($facts);
         if (isset($report['prior_emmc']))
-            $hardware = ['wear_saved' => true] + $report['prior_emmc'] + $hardware;
+            $hardware = ['wear_saved' => true] + EmmcHealth::grade($report['prior_emmc']) + $hardware;
         return $hardware;
     }
 
@@ -63,7 +65,7 @@ class ModuleHardware
         if ($conflict)
             $emmc = 'Conflict: Lite / eMMC detected';
         elseif ($fitted === false)
-            $emmc = 'Not fitted (Lite)';
+            $emmc = self::EMMC_NOT_FITTED;
         elseif ($detected)
             $emmc = ($nominal ?? ($sectors !== null ? round($sectors * 512 / 1e9, 1) : '?')).' GB (detected)';
         elseif ($fitted === true)

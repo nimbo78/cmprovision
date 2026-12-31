@@ -16,8 +16,10 @@ class SensorCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = pathlib.Path(work)
             image = path / "sample"
-            data = bytes(range(256)) * 8192
-            image.write_bytes(data)
+            image.write_bytes(bytes(range(256)) * 8192)
+            with image.open('ab') as stream:
+                stream.truncate(64 * 1024 * 1024)
+            original = hashlib.sha256(image.read_bytes()).digest()
             program = path / "test.c"
             program.write_text(r'''
 #define main sensor_main
@@ -29,16 +31,28 @@ int main(void)
     int fd = open("sample", O_RDONLY);
     assert(fd >= 0);
     assert(!strcmp(sample_ranges(fd, 2 * 1024 * 1024), "passed"));
-    assert(!strcmp(sample_ranges(fd, 2 * 1024 * 1024 + 512), "failed"));
+    assert(!strcmp(sample_ranges(fd, READ_MIB * MIB + 512), "failed"));
     assert(!strcmp(sample_ranges(fd, SAMPLE), "skipped"));
     assert(!strcmp(sample_ranges(fd, UINT64_MAX), "skipped"));
+    uint64_t us = 0;
+    assert(!strcmp(read_speed(fd, SAMPLE, &us), "skipped"));
+    assert(us == 0);
+    const char *result = read_speed(fd, READ_MIB * MIB, &us);
+    if (!strcmp(result, "passed")) {
+        assert(us > 0 && (fcntl(fd, F_GETFL) & O_DIRECT));
+        assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    } else assert(!strcmp(result, "unavailable") && !us);
     close(fd);
-    const char *ram = check_ram();
+    assert(ram_mib(31 * MIB) == 0 && ram_mib(32 * MIB) == 8);
+    assert(ram_mib(256 * MIB) == 64 && ram_mib(UINT64_MAX) == 128);
+    unsigned tested = 0;
+    const char *ram = check_ram(&tested);
     assert(!strcmp(ram, "passed") || !strcmp(ram, "skipped"));
+    assert(!strcmp(ram, "skipped") || (tested >= 8 && tested <= 128));
     return 0;
 }
 ''')
             subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-std=c11", "-O2",
                             "-I", str(SOURCE.parent), str(program), "-o", "test"], cwd=path, check=True)
             subprocess.run(["./test"], cwd=path, timeout=10, check=True)
-            self.assertEqual(hashlib.sha256(data).digest(), hashlib.sha256(image.read_bytes()).digest())
+            self.assertEqual(original, hashlib.sha256(image.read_bytes()).digest())

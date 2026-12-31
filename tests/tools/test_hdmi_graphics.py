@@ -659,7 +659,7 @@ class GraphicsTest(unittest.TestCase):
         data = example()
         row = data["modules"][0]
         row.update(slow_write=True, speed=3*1048576)
-        row["hardware"].update(emmc="32 GB (detected)", wear="80-90%", flash="MLC (inferred)", wear_level="warning")
+        row["hardware"].update(emmc="32 GB (detected)", wear="80-90%", flash="MLC (inferred)", wear_level="critical")
         for size in ((1280, 720), (1920, 1080)):
             _, items = self.draw(data, size=size, view="engineer")
             self.assertIn("Slow write", dict(items))
@@ -667,6 +667,10 @@ class GraphicsTest(unittest.TestCase):
         self.assertEqual("warn", self.graphics.tone(row))
         self.assertIn("SLOW WRITE", board.frame(data, 160, 40, view="engineer", now=102).plain())
         self.assertIn("life used 80-90%", " ".join(board.hardware_lines(row)))
+        row["hardware"].update(wear="70-80%", wear_level="high")
+        self.assertIn("eMMC Critical", " ".join(board.hardware_lines(row)))
+        row["hardware"]["reserve"] = "Urgent"
+        self.assertNotIn("eMMC Critical", " ".join(board.hardware_lines(row)))
 
     def test_emmc_badge_uses_the_worse_reading_and_does_not_replace_the_phase(self):
         data = example()
@@ -683,11 +687,12 @@ class GraphicsTest(unittest.TestCase):
         with patch.object(self.graphics.Painter, "chip", capture):
             for level, reserve, expected in [(None, None, None), ("normal", None, "good"),
                                              ("unknown", None, "muted"), ("warning", None, "warn"),
-                                             ("normal", "Urgent", "bad")]:
+                                             ("high", "Warning", "local"), ("critical", None, "bad"),
+                                             ("high", "Urgent", "bad"), ("normal", "Urgent", "bad")]:
                 row["hardware"].update(wear_level=level, reserve=reserve)
                 for view in ("desk", "engineer"):
                     seen.clear()
-                    _, items = self.draw(data, size=(1280,720), view=view)
+                    _, items = self.draw(data, size=(1280,720), view=view, palette="neutral")
                     self.assertIn("Slow write", dict(items))
                     self.assertEqual(set(seen), {expected} if expected else set())
 

@@ -1,11 +1,30 @@
-        <p class="font-semibold {{ $diagnosis['severity'] === 'error' ? 'text-neg' : ($diagnosis['severity'] === 'warning' ? 'text-warn' : 'text-fg') }}">{{ $diagnosis['title'] }}</p>
+        @php
+            $diagnosticColor = static fn ($result) => match (true) {
+                ($result['status'] ?? '') === 'critical' => 'cmp-text-critical',
+                $result['severity'] === 'error' => 'text-neg',
+                $result['severity'] === 'warning' => 'text-warn',
+                default => 'text-fg',
+            };
+        @endphp
+        @isset($diagnosis['status'])
+            <div class="flex flex-wrap items-center gap-2 mb-2" aria-label="USB Diag result">
+                <x-diagnostic-badge :status="$diagnosis['status']" />
+                <span class="text-sm font-semibold">{{ $diagnosis['breakdown'] }}</span>
+            </div>
+        @endisset
+        @if (!isset($diagnosis['status']) || $diagnosis['issues'])
+            <p class="font-semibold {{ $diagnosticColor($diagnosis) }}">{{ $diagnosis['title'] }}</p>
+        @endif
         <p class="text-sm text-fg-muted mb-2">Snapshot received {{ $receivedAt->local()->format('d.m.Y H:i:s') }} · {{ $report['context'] }} · via {{ ($report['source'] ?? 'ethernet') === 'usb' ? 'USB' : 'Ethernet' }}</p>
         <div class="grid sm:grid-cols-2 gap-2 mb-3">
             @foreach ($diagnosis['checks'] as $check)
                 <div class="bg-head rounded p-2 text-sm min-w-0">
-                    <div class="text-fg-muted">{{ $check['label'] }}</div>
-                    <p class="break-words {{ $check['severity'] === 'error' ? 'text-neg' : ($check['severity'] === 'warning' ? 'text-warn' : 'text-fg') }}">{{ $check['value'] }}</p>
-                    @if ($check['severity'] !== 'info')<span class="text-xs font-semibold">{{ $check['severity'] === 'error' ? 'Error reported' : 'Warning reported' }}</span>@endif
+                    <div class="flex flex-wrap items-center justify-between gap-1 text-fg-muted">
+                        <span>{{ $check['label'] }}</span>
+                        @isset($check['status'])<x-diagnostic-badge :status="$check['status']" />@endisset
+                    </div>
+                    <p class="break-words {{ $diagnosticColor($check) }}">{{ $check['value'] }}</p>
+                    @if (!isset($check['status']) && $check['severity'] !== 'info')<span class="text-xs font-semibold">{{ $check['severity'] === 'error' ? 'Error reported' : 'Warning reported' }}</span>@endif
                 </div>
             @endforeach
         </div>
@@ -24,6 +43,16 @@
             <summary class="cursor-pointer text-sm font-semibold">Device facts and kernel output</summary>
             <div class="cmp-card-scroll mt-2">
                 <table class="cmp-table text-sm">
+                    @if (($facts['sensor_profile'] ?? '') === 'extended')
+                        <tr><th colspan="2" class="text-left">USB Diag measurements</th></tr>
+                        @foreach (['ram_mib' => 'RAM sample (MiB)', 'read_us' => '64 MiB direct read (µs)',
+                            'throttled_before' => 'Firmware flags before checks', 'wifi_sdio' => 'SDIO Wi-Fi ID'] as $key => $label)
+                            <tr><td>{{ $label }}</td><td>{{ $facts[$key] ?? 'Not reported' }}</td></tr>
+                        @endforeach
+                        @for ($i = 1; $i <= (int) ($facts['pcie_count'] ?? 0); ++$i)
+                            <tr><td>PCIe {{ $i }} · ID, class, GT/s, lanes</td><td>{{ $facts['pcie_'.$i] ?? 'Not reported' }}</td></tr>
+                        @endfor
+                    @endif
                     <tr><th colspan="2" class="text-left">Hardware identity</th></tr>
                     @php($hardwareFacts = \App\Support\ModuleHardware::fromFacts($facts))
                     @foreach (['model' => 'Model', 'revision' => 'PCB revision', 'ram' => 'RAM', 'emmc' => 'eMMC', 'wifi' => 'Built-in Wi-Fi', 'sku' => 'Inferred SKU'] as $key => $label)

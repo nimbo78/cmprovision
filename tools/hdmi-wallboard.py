@@ -764,16 +764,21 @@ def storage_ink(module):
     return {'bad': 'fail', 'muted': 'dim'}.get(ink, ink)
 
 
+def storage_label(hw):
+    # Text consoles can have only eight colours, with accent shared by the theme.
+    from display_details import emmc_ink, emmc_label
+    return ('Critical · ' if emmc_ink(hw) == 'accent' else '') + emmc_label(hw)
+
+
 def hardware_lines(module):
     """Display the server's interpretation, including unknowns; never infer a SKU in a renderer."""
-    from display_details import emmc_label
     hw = module.get('hardware')
     if not isinstance(hw, dict) or not hw:
         return []
     value = lambda key: safe(hw.get(key)) or 'Unknown'
     model = value('model').removeprefix('Raspberry Pi ')
     return [model + ' / Rev ' + value('revision'),
-            'RAM ' + value('ram') + ' / eMMC ' + (safe(emmc_label(hw)) or 'Unknown'),
+            'RAM ' + value('ram') + ' / eMMC ' + (safe(storage_label(hw)) or 'Unknown'),
             'Wi-Fi ' + value('wifi'), 'SKU ' + value('sku')]
 
 
@@ -968,11 +973,10 @@ def engineer(c, data, module, now, tick):
     if hardware:
         # Reuse the illustration column so hardware never pushes error evidence or NEXT below the footer.
         hw = module['hardware']
-        from display_details import emmc_label
         c.text(0, y + 2, '[ HARDWARE ]', 'board', 33)
         for offset, (key, label) in enumerate((('model', 'Model'), ('revision', 'Rev'), ('ram', 'RAM'),
                                                ('emmc', 'eMMC'), ('wifi', 'Wi-Fi'), ('sku', 'SKU'))):
-            value = (safe(emmc_label(hw) if key == 'emmc' else hw.get(key)) or 'Unknown').removeprefix('Raspberry Pi ')
+            value = (safe(storage_label(hw) if key == 'emmc' else hw.get(key)) or 'Unknown').removeprefix('Raspberry Pi ')
             c.marquee(0, y + 4 + offset, label + ' ' + value, 33, storage_ink(module) if key == 'emmc' else 'fg')
     else:
         for i, line in enumerate(CHIP):

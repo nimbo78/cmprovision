@@ -10092,10 +10092,10 @@ index 0000000..d14647a
 +    wifi = {"Built-in": "yes", "Not fitted": "no"}.get(value("wifi"), "unknown")
 +    lines = [model + " rev " + value("revision"), sku, "RAM: " + ram, "eMMC: " + emmc, "Wi-Fi: " + wifi]
 +    rows = [(None, line) for line in lines]
-+    from .display_details import emmc_badge
++    from .display_details import emmc_badge, emmc_ink
 +    rows[3] = (emmc_badge(row), lines[3])
 +    if hardware.get("wear"):
-+        ink = {"normal": "good", "warning": "warn", "critical": "bad"}.get(hardware.get("wear_level"))
++        ink = emmc_ink({"wear_level": hardware.get("wear_level")})
 +        rows.append((ink, ("Last used: " if hardware.get("wear_saved") else "Life used: ") + value("wear")))
 +    elif hardware.get("wear_level") == "unknown":
 +        rows.append(("muted", "Wear unknown"))
@@ -15890,7 +15890,7 @@ index 0000000..a4c29c5
 +    snap = demo_snapshot()
 +    snap["panel"] = {"theme": theme, "ports_map": "pages", "color_mode": mode}
 +    snap["modules"][1].update(slow_write=True, hardware=dict(emmc="32 GB (detected)", wear="80-90%",
-+                                                           flash="MLC (inferred)", reserve="Warning", wear_level="warning"))
++                                                           flash="MLC (inferred)", reserve="Warning", wear_level="critical"))
 +    p = card_of(panel_with(tmp_path, snap), 2, 1)
 +    seen = []
 +    for _ in range(28):
@@ -15904,10 +15904,10 @@ index 0000000..a4c29c5
 +
 +def test_card_distinguishes_life_used_from_the_spare_block_warning():
 +    from fpms.integrations.cmprovision import hardware_rows
-+    for level, ink in (("normal", "good"), ("warning", "warn"), ("critical", "bad")):
-+        hw = dict(wear="80-90%", wear_level=level, reserve="Urgent")
++    for level, ink, used in (("normal", "good", "40-50%"), ("warning", "warn", "50-60%"), ("high", "accent", "70-80%"), ("critical", "bad", "80-90%")):
++        hw = dict(wear=used, wear_level=level, reserve="Urgent")
 +        rows = hardware_rows({"hardware": hw})
-+        assert (ink, "Life used: 80-90%") in rows
++        assert (ink, "Life used: " + used) in rows
 +        assert ("bad", "Reserve: Urgent") in rows
 +
 +
@@ -16660,7 +16660,7 @@ index 0000000..a4c29c5
 +def test_devices_have_an_emmc_badge_only_for_reported_storage(tmp_path, theme):
 +    snap = demo_snapshot()
 +    snap["panel"]["theme"] = theme
-+    snap["modules"][0]["hardware"] = dict(emmc="32 GB", wear="50-60%", wear_level="normal", reserve="Urgent")
++    snap["modules"][0]["hardware"] = dict(emmc="32 GB", wear="50-60%", wear_level="warning", reserve="Urgent")
 +    p = panel_with(tmp_path, snap)
 +    p.page = 2
 +    _, ink, _ = drawn(p)
@@ -19750,7 +19750,7 @@ index 0000000..d9d45ce
 +    panel = Panel(tmp_path / "config", tmp_path / "snapshot", can_leave=False)
 +    panel.enabled, panel.age, panel.problem = True, 1, ""
 +    row = dict(name="sensor", serial="demo01", state="run", phase="write", slow_write=True, percent=38,
-+               hardware=dict(emmc="32 GB (detected)", wear="80-90%", wear_level="warning", flash="MLC (inferred)"))
++               hardware=dict(emmc="32 GB (detected)", wear="70-80%", wear_level="high", wear_warning=True, flash="MLC (inferred)"))
 +    panel.data = {"modules": [row], "panel": {"color_mode": mode}, "station": {"hostname": "test-station"}}
 +    menu = TouchMenu(panel)
 +    seen = []
@@ -19771,8 +19771,8 @@ index 0000000..d9d45ce
 +        panel.page, panel.detail = page, card
 +        assert menu.frame().size == (800, 480)
 +        assert any("Slow write" in str(item[2]) and item[3] == "warn" for item in seen if len(item) >= 4)
-+        assert any(item[2:4] == ("eMMC", "warn") for item in seen)
-+    assert any("life used 80-90%" in str(item[2]) and item[4] == "warn" for item in seen if len(item) >= 5)
++        assert any(item[2:4] == ("eMMC", "accent") for item in seen)
++    assert any("life used 70-80%" in str(item[2]) and item[4] == "accent" for item in seen if len(item) >= 5)
 +
 +
 +@pytest.mark.parametrize("mode", ["light", "dark"])

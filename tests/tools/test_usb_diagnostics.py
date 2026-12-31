@@ -94,6 +94,8 @@ class RealAgentTest(unittest.TestCase):
             return dict(action='skip')
         self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
         (self.root/'state/sensor-emmc').write_text('skipped')
+        self.assertEqual('skip', receiver.inspect(self.device, 'unused', call=wait))
+        (self.root/'state/sensor-ready').write_text('ready')
         def app(path, data):
             if data['operation'] == 'status':
                 self.assertEqual('sensor', data['status']['context'])
@@ -112,8 +114,20 @@ class RealAgentTest(unittest.TestCase):
         (self.root/'proc/cmdline').write_text('cmprovision.diagnostics=usb-v1 cmprovision.compare=sha256\n')
         (self.root/'proc/uptime').write_text('1090.0 0.0')
         for key, value in [('network-stage', 'diagnostics'), ('sensor-ram', 'passed'),
-                           ('sensor-emmc', 'passed'), ('compare', 'requested')]:
+                           ('sensor-emmc', 'passed'), ('compare', 'requested'), ('sensor-ready', 'ready'),
+                           ('sensor-profile', 'extended'), ('ram-mib', '128'), ('read-us', '800000'),
+                           ('read-status', 'passed'), ('power-before', 'throttled=0x10000')]:
             (state/key).write_text(value)
+        for name, fields in {
+            'pci/devices/0000:00:00.0': {'class': '0x060400'},
+            'pci/devices/0000:01:00.0': {'class': '0x028000', 'vendor': '0x8086', 'device': '0x2723',
+                                        'current_link_speed': '5.0 GT/s PCIe', 'current_link_width': '1'},
+            'sdio/devices/mmc1:0001:1': {'class': '0x00', 'vendor': '0x02d0', 'device': '0xa9bf'},
+        }.items():
+            path = self.root / 'sys/bus' / name
+            path.mkdir(parents=True)
+            for key, value in fields.items():
+                (path/key).write_text(value + '\n')
         expected = []
         for part in ('emmc', 'boot0', 'boot1', 'eeprom'):
             for stage in ('before', 'after'):
@@ -133,7 +147,9 @@ class RealAgentTest(unittest.TestCase):
                 self.assertEqual('sensor', data['status']['context'])
                 return dict(action='collect', event_id=BOOT, context='sensor')
             lines = base64.b64decode(data['report']).decode().splitlines()
-            for value in ['compare=sha256', *expected]:
+            for value in ['compare=sha256', 'sensor_profile=extended', 'ram_mib=128',
+                          'read_us=800000', 'read_status=passed', 'throttled_before=0x10000',
+                          'pcie_count=1', 'pcie_1=8086:2723 028000 5.0 x1', 'wifi_sdio=02d0:a9bf', *expected]:
                 self.assertIn(value, lines)
             return dict(action='stored')
 

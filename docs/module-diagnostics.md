@@ -85,16 +85,23 @@ On HDMI, look for the **eMMC** badge in the device table. On HyperPixel, check
 the joystick to open a card, then scroll to **Life used**. The badge is separate
 from the provisioning phase. Older reports without health data have no badge.
 
-**eMMC life used** is an estimate of write endurance consumed. For example, 50–60%
-alone does not predict when a module will fail. Green covers ranges below 80%,
-amber means 80–90%, red starts at 90%. Grey means no usable estimate.
+**eMMC life used** estimates write endurance consumed. The badge and USB Diag
+use the lower bound of the reported range. These are screening thresholds.
+
+| Life used | Badge | USB Diag storage check |
+|---|---|---|
+| 0–10% through 40–50% | Green | No wear alert |
+| 50–60% or 60–70% | Yellow | Warning |
+| 70–80% | Orange | Critical |
+| 80–90% or higher | Red | Fail |
+| Unknown | Grey | No wear assessment |
+
 If the spare block status is Warning or Urgent, the badge uses the more severe
 of the two indicators. Check any I/O errors separately even if the badge is green.
 The higher valid EXT_CSD A/B
 [range](https://www.congatec.com/fileadmin/user_upload/Documents/Application_Notes/AN50_eMMC_Lifetime.pdf#page=12)
 wins. For example, `0x05` means 40–50%, `0x0b` means over 100% and `0x00`
-means unknown. Warnings begin at 80–90% or when the independent spare-block
-indicator reports Warning or Urgent. If the device disappears during a write,
+means unknown. If the device disappears during a write,
 **Last eMMC life used** identifies a reading from the same boot, module and target.
 
 The inventory marks NAND technology as inferred (`~` on local displays). The
@@ -178,8 +185,8 @@ session can write to a board, so never use one to test this profile.
 2. Select **Dashboard → USB prep → USB Diag**. For a before and after comparison,
    select **Compare eMMC and EEPROM with SHA-256**. Select **Start USB Diag**.
 3. Wait for **Ready for USB**. With the CM4 powered off, set BOOT and OTG for
-   USB device mode. Leave Ethernet unplugged and connect USB. Use a powered
-   hub if a direct connection causes a voltage drop on the station.
+   USB device mode. Connect USB through a powered data hub. Ethernet is optional.
+   To check negotiation, use a known working cable to a bench port with PoE off.
 4. Keep USB connected until **Latest report** appears for this board. Follow
    the link to see the samples and, if requested, both sets of SHA-256 hashes.
 5. Disconnect the board, then select **Stop USB Diag**. This restores the
@@ -199,12 +206,41 @@ check leaves USB Diag selected and stops USB boot. Leave boards disconnected
 until the issue is resolved. For manual preparation, `--diagnostics-only`
 creates a separate boot directory without changing the running service.
 
-The module skips project selection and EEPROM programming. The USB receiver
-collects the snapshot on its next poll once both samples are ready. RAM is checked with two patterns in an
-8 MiB allocation when enough free memory is available. The read-only check samples
-64 KiB each at the start, middle and end of eMMC. A skipped or unavailable check
-cannot establish that a component works. Wi-Fi detection means the kernel exposed
-a radio. It does not test association. Ethernet is optional for this check.
+The module skips project selection and EEPROM programming. The USB receiver waits
+for all probes and the optional second hash pass. Utility OS 2026.12.6 adds the
+following checks. Older reports retain their original 8 MiB RAM sample.
+
+| Check | How to read the result |
+| --- | --- |
+| RAM | Four patterns cover 8–128 MiB of allocated RAM, at most a quarter of available memory. The report shows the allocation. A pass covers only that range. |
+| eMMC | Three 64 KiB samples cover the start, middle and end. A separate 64 MiB sequential read uses direct I/O and a monotonic timer. The result is in MiB/s. Unsupported direct I/O or a partial read produces no speed estimate. |
+| PCIe | Up to eight endpoints, excluding bridges. The reported link rate and lane count describe negotiation, not measured throughput. An empty slot is allowed. |
+| Wi-Fi | SDIO identifiers, recognized PCIe adapters and any Linux wireless PHY are independent observations. A detected chip can lack a driver in Utility OS. No RF scan, authentication or association is performed. |
+| Ethernet | The module brings up eth0 without requesting an address. Check carrier, speed, duplex and RX/TX errors. Without a cable, link down is expected. |
+| Power | Firmware flags before the checks and at collection distinguish previous undervoltage from new events. They describe the module, not the station or hub. Check the station log separately. |
+
+Unavailable results do not establish that a component works. The report and
+diagnostic files stay in RAM on the sensor. Only the station saves a report.
+
+The latest report on Dashboard and the USB diagnostics list show the overall
+result. Open a report to see the individual checks and counts. Each check
+counts once, even if it raised several warnings. The same results are
+available in the text, HTML and JSON downloads. Full audits include the
+before and after SHA-256 digests of the user area, boot0, boot1 and EEPROM
+when available.
+
+- **Fail** takes priority. It includes a RAM or SHA-256 mismatch, a failed read,
+  at least 80% eMMC life used or an urgent spare-block alert. The wear screen
+  leaves the provisioning result unchanged. An operator decides whether to mark a fault.
+- **Critical** means 70–80% eMMC life used. It takes priority over **Warning**.
+- **Warning** means a reading needs attention, such as a past voltage drop
+  or an incomplete storage comparison.
+- **Not tested** means there was insufficient evidence. An unplugged Ethernet
+  cable and an empty PCIe slot are examples. If no check failed or raised a
+  warning, these gaps give the report a **Partial** result.
+- **Pass** covers the stated test only. Wi-Fi detection confirms that hardware
+  was identified. A direct read confirms the transfer completed, regardless of
+  the measured rate. **Info** rows are excluded from the result.
 
 ## Automatic USB fallback
 
